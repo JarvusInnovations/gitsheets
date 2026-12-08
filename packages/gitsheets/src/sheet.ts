@@ -128,6 +128,19 @@ export interface WillChangeResult {
   readonly nextText: string;
 }
 
+/** `willChange`'s host-prepared input, ready for the core. */
+interface WillChangePrepared {
+  readonly input: RecordLike;
+  readonly prevArg: string | undefined;
+  readonly allowMissing: boolean;
+}
+
+/** `willChange`'s raw core outputs, before the unique-index pre-check. */
+interface WillChangeCore {
+  readonly candidate: { path: string; nextText: string; record: RecordLike };
+  readonly wc: { changed: boolean; path: string; currentBlobHash: string | null; nextText: string };
+}
+
 /**
  * Options for `Sheet.upsert`. For content-typed (markdown) sheets only:
  * `allowMissingBody: true` permits an upsert whose record omits the body
@@ -2405,9 +2418,82 @@ export class Sheet<T extends RecordLike = RecordLike> {
    * Pre-flight idempotency check for `upsert` — the core runs the prepare
    * pipeline (validation, normalization, serialization) and compares the
    * resulting bytes to the current blob, without mutating. Non-tx callers get a
-   * short-lived read-only core transaction.
+   * short-lived read-only core transaction; a batch should use `willChangeAll`.
    */
   async willChange(record: T, opts: UpsertOptions = {}): Promise<WillChangeResult> {
+    const prepared = await this.#willChangeHost(record, opts);
+    const core = await this.#withCoreTx((coreTx) => this.#willChangeCore(coreTx, prepared));
+    return this.#willChangeFinish(core);
+  }
+
+  /**
+   * `willChange` for a batch against one snapshot: every record gets the
+   * outcome `willChange` would give it alone, settled like `Promise.allSettled`,
+   * in input order. Non-tx callers resolve the default branch once and run
+   * every comparison in ONE short-lived read-only core transaction, instead
+   * of a `git` process and a core transaction per record (#387).
+   * See specs/api/sheet.md#sheetwillchangeallrecords-opts.
+   */
+  async willChangeAll(
+    records: readonly T[],
+    opts: UpsertOptions = {},
+  ): Promise<Array<PromiseSettledResult<WillChangeResult>>> {
+    const out: Array<PromiseSettledResult<WillChangeResult>> = new Array(records.length);
+    const reject = (i: number, reason: unknown): void => {
+      out[i] = { status: 'rejected', reason };
+    };
+
+    // Phase 1 (host, async): body-presence guard + Standard Schema validation.
+    const prepared: Array<WillChangePrepared | undefined> = new Array(records.length);
+    for (let i = 0; i < records.length; i++) {
+      try {
+        prepared[i] = await this.#willChangeHost(records[i]!, opts);
+      } catch (error) {
+        reject(i, error);
+      }
+    }
+
+    // Phase 2 (core, sync): one transaction for every surviving record.
+    const core: Array<WillChangeCore | undefined> = new Array(records.length);
+    if (prepared.some((p) => p !== undefined)) {
+      try {
+        await this.#withCoreTx((coreTx) => {
+          for (let i = 0; i < prepared.length; i++) {
+            const p = prepared[i];
+            if (p === undefined) continue;
+            try {
+              core[i] = this.#willChangeCore(coreTx, p);
+            } catch (error) {
+              reject(i, error);
+            }
+          }
+        });
+      } catch (error) {
+        // Resolving the start or opening the sheet failed: every record still
+        // pending gets the error `willChange` would have thrown for it.
+        for (let i = 0; i < prepared.length; i++) {
+          if (prepared[i] !== undefined && core[i] === undefined && out[i] === undefined) {
+            reject(i, error);
+          }
+        }
+      }
+    }
+
+    // Phase 3 (host): unique-index pre-check + result shape.
+    for (let i = 0; i < records.length; i++) {
+      const c = core[i];
+      if (c === undefined) continue;
+      try {
+        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c) };
+      } catch (error) {
+        reject(i, error);
+      }
+    }
+    return out;
+  }
+
+  /** `willChange`'s host-side steps before the core: body guard + consumer validation. */
+  async #willChangeHost(record: T, opts: UpsertOptions): Promise<WillChangePrepared> {
     const config = await this.readConfig();
     const bodyField = config.format.body;
     if (
@@ -2437,23 +2523,25 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
     const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
     const prevArg = typeof previous === 'string' ? previous : undefined;
+    return { input, prevArg, allowMissing };
+  }
 
-    const { candidate, wc } = await this.#withCoreTx((coreTx) => {
-      // prepareUpsert (non-mutating) yields the normalized candidate for the
-      // host-side unique-index pre-check — the same pipeline `upsert` runs, per
-      // specs/api/sheet.md#willChange; willChange yields the byte comparison.
-      const candidate = callCore(() =>
-        coreTx.prepareUpsert(this.#name, input, prevArg, allowMissing),
-      ) as unknown as { path: string; nextText: string; record: RecordLike };
-      const wc = callCore(() => coreTx.willChange(this.#name, input, prevArg, allowMissing)) as unknown as {
-        changed: boolean;
-        path: string;
-        currentBlobHash: string | null;
-        nextText: string;
-      };
-      return { candidate, wc };
-    });
+  /** `willChange`'s core step against an open core transaction (sync, non-mutating). */
+  #willChangeCore(coreTx: CoreTransaction, p: WillChangePrepared): WillChangeCore {
+    // prepareUpsert (non-mutating) yields the normalized candidate for the
+    // host-side unique-index pre-check — the same pipeline `upsert` runs, per
+    // specs/api/sheet.md#willChange; willChange yields the byte comparison.
+    const candidate = callCore(() =>
+      coreTx.prepareUpsert(this.#name, p.input, p.prevArg, p.allowMissing),
+    ) as unknown as WillChangeCore['candidate'];
+    const wc = callCore(() =>
+      coreTx.willChange(this.#name, p.input, p.prevArg, p.allowMissing),
+    ) as unknown as WillChangeCore['wc'];
+    return { candidate, wc };
+  }
 
+  /** `willChange`'s host-side step after the core: unique-index pre-check + result. */
+  #willChangeFinish({ candidate, wc }: WillChangeCore): WillChangeResult {
     this.#uniqueIndexPrecheck(candidate.record, candidate.path);
 
     const out: WillChangeResult = { changed: wc.changed, path: wc.path, nextText: wc.nextText };

@@ -193,21 +193,24 @@ async function batchUpsert(
 ): Promise<string> {
   // Pre-flight: categorize into changed / unchanged / invalid. Unlike the
   // commit path, we never throw here — dry-run needs every invalid row, and the
-  // normal path aborts explicitly after collecting.
+  // normal path aborts explicitly after collecting. One willChangeAll is one
+  // default-branch resolve and one read-only core transaction for the whole
+  // batch, not a `git` process and a transaction per record (#387).
   const changed: Array<Record<string, unknown>> = [];
   const batchPaths = new Set<string>();
   const invalid: InvalidRow[] = [];
   let unchanged = 0;
 
+  const results = await sheet.willChangeAll(records as never[], upsertOpts);
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
-    try {
-      const wc = await sheet.willChange(record as never, upsertOpts);
-      batchPaths.add(wc.path);
-      if (wc.changed) changed.push(record);
+    const r = results[i]!;
+    if (r.status === 'fulfilled') {
+      batchPaths.add(r.value.path);
+      if (r.value.changed) changed.push(record);
       else unchanged++;
-    } catch (error) {
-      const axi = translateError(error);
+    } else {
+      const axi = translateError(r.reason);
       invalid.push({ row: i + 1, id: recordLabel(record), reason: axi.message, code: axi.code });
     }
   }
