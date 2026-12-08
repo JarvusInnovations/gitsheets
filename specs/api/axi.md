@@ -136,6 +136,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 - Input is `--data` or stdin: a single JSON object, a JSON array, or NDJSON (auto-detected). Unparseable input is `INVALID_JSON`.
 - A batch upserts in **one** commit. Unchanged records are skipped; a batch where nothing changed is `result: no-op` with no commit.
+- A batch is preflighted with `sheet.willChangeAll` ([api/sheet.md](sheet.md#sheetwillchangeallrecords-opts)): one read of the default branch and one read-only core transaction for the whole batch, never a `git` process or a transaction per record.
 - One invalid record aborts the whole batch (nothing committed) and names the row; `--dry-run` reports every row's outcome (`will-change`, `no-op`, `invalid`, and `delete` with `--delete-missing`) without committing.
 - `--delete-missing` also deletes existing records not in the input set, in the same commit (an exact re-sync).
 - `--allow-missing-body` maps to `upsert`'s `allowMissingBody` ([api/sheet.md](sheet.md#sheetupsertrecord-opts)).
@@ -160,7 +161,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 #### `normalize`
 
-`normalize <sheet>` re-validates and re-serializes every record and writes back those whose canonical bytes differ, in one commit; all already canonical (or an empty sheet) is `result: no-op`.
+`normalize <sheet>` re-validates and re-serializes every record and writes back those whose canonical bytes differ, in one commit; all already canonical (or an empty sheet) is `result: no-op`. Which records differ is found with one `sheet.willChangeAll` over the sheet, not a check per record.
 
 #### `rollup`
 

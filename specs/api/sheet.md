@@ -150,6 +150,27 @@ if (changed) {
 
 Intended for consumers that want commit-skipping idempotency semantics: "only commit when something actually changed." The agent-facing CLI (`gitsheets-axi`) uses this to make mutations idempotent — an `upsert` of unchanged content exits 0 with `(no-op)` rather than producing an empty commit.
 
+On a sheet not bound to a transaction, each call resolves the default branch and opens (then discards) a short-lived read-only core transaction. That is cheap once and costly in a loop: a batch should use `willChangeAll`.
+
+### `sheet.willChangeAll(records, opts?)`
+
+`willChange` for a batch, against one snapshot. Returns one settled result per record, in input order, shaped like `Promise.allSettled`:
+
+```typescript
+const results = await sheet.willChangeAll(records);
+for (const [i, r] of results.entries()) {
+  if (r.status === 'rejected') console.error(`row ${i + 1}: ${r.reason.message}`);
+  else if (r.value.changed) toWrite.push(records[i]);
+}
+```
+
+- Each record gets exactly the outcome `willChange(record, opts)` would give it, alone, against the same tree: `{ status: 'fulfilled', value: WillChangeResult }`, or `{ status: 'rejected', reason }` carrying the error `willChange` would throw. One invalid record does not stop the others.
+- Records are compared independently against the starting tree, never against each other: two records rendering to the same path both compare to the blob already there.
+- A sheet not bound to a transaction resolves the default branch **once** and runs every comparison in **one** short-lived read-only core transaction, discarded without committing. A tx-bound sheet runs them in its transaction, against its private tree.
+- Does NOT mutate the tree. `opts` matches `willChange`.
+
+The agent-facing CLI's bulk `upsert` and `normalize` preflight through it, so a batch costs one tree read rather than one transaction and one `git` process per record.
+
 ### `sheet.delete(recordOrPath)`
 
 ```typescript
