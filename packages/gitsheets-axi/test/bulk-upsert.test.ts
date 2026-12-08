@@ -1,10 +1,13 @@
 // Bulk upsert (JSON array / NDJSON autodetect → one commit) and the
 // side-channel query exports (--json-out / --ndjson-out / --csv-out).
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { testRepo, type TestRepoHandle } from './test-repo.js';
 import { runCli } from './run-cli.js';
@@ -134,6 +137,177 @@ describe('bulk upsert', () => {
     // No partial commit.
     expect(await commitCount(fixture)).toBe(before);
   });
+});
+
+describe('bulk upsert batch semantics (#387 preflight)', () => {
+  const MIXED = [
+    { slug: 'jane', email: 'jane@x.org', team: 'eng' }, // unchanged
+    { slug: 'bob', email: 'bob@new.org', team: 'eng' }, // changed
+    { slug: 'kim', email: 'kim@x.org' }, // new
+  ];
+
+  async function seeded(): Promise<TestRepoHandle> {
+    const fixture = await seedRepo();
+    await runCli(['upsert', 'users', '--data', THREE], fixture.path);
+    return fixture;
+  }
+
+  it('reports per-record outcomes and commits once with the changed-count message', async () => {
+    const fixture = await seeded();
+    const before = await commitCount(fixture);
+    const { stdout, exitCode } = await runCli(['upsert', 'users', '--data', JSON.stringify(MIXED)], fixture.path);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('result: committed');
+    expect(stdout).toContain('upserted: 2');
+    expect(stdout).toContain('unchanged: 1');
+    expect(await commitCount(fixture)).toBe(before + 1);
+    const { stdout: subject } = await fixture.git('log', '-1', '--format=%s');
+    expect(subject.trim()).toBe('users upsert (2)');
+    const { stdout: files } = await fixture.git('show', '--name-only', '--format=', 'HEAD');
+    expect(files.trim().split('\n').sort()).toEqual(['users/bob.toml', 'users/kim.toml']);
+
+    // Re-running the same batch is a no-op with no commit.
+    const again = await runCli(['upsert', 'users', '--data', JSON.stringify(MIXED)], fixture.path);
+    expect(again.stdout).toContain('result: no-op');
+    expect(again.stdout).toContain('unchanged: 3');
+    expect(await commitCount(fixture)).toBe(before + 1);
+  });
+
+  it('--dry-run reports every row and commits nothing', async () => {
+    const fixture = await seeded();
+    const before = await commitCount(fixture);
+    const rows = [...MIXED, { slug: 'nomail' }, { slug: 'nomail2' }];
+    const { stdout, exitCode } = await runCli(
+      ['upsert', 'users', '--data', JSON.stringify(rows), '--dry-run', '--delete-missing'],
+      fixture.path,
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('result: dry-run');
+    expect(stdout).toContain('willChange: 2');
+    expect(stdout).toContain('noOp: 1');
+    expect(stdout).toContain('invalid: 2');
+    expect(stdout).toContain('willDelete: 1'); // mia is not in the batch
+    expect(stdout).toMatch(/4,slug=nomail,/);
+    expect(stdout).toMatch(/5,slug=nomail2,/);
+    expect(await commitCount(fixture)).toBe(before);
+  });
+
+  it('names the first invalid row and commits nothing', async () => {
+    const fixture = await seeded();
+    const before = await commitCount(fixture);
+    const rows = [...MIXED, { slug: 'nomail' }, { slug: 'nomail2' }];
+    const { stdout, exitCode } = await runCli(['upsert', 'users', '--data', JSON.stringify(rows)], fixture.path);
+    expect(exitCode).not.toBe(0);
+    expect(stdout).toMatch(/Record 4 \(slug=nomail\)/);
+    expect(stdout).toContain('2 record(s) invalid');
+    expect(await commitCount(fixture)).toBe(before);
+  });
+
+  it('--delete-missing upserts and deletes in one commit', async () => {
+    const fixture = await seeded();
+    const before = await commitCount(fixture);
+    const { stdout } = await runCli(
+      ['upsert', 'users', '--data', JSON.stringify(MIXED), '--delete-missing'],
+      fixture.path,
+    );
+    expect(stdout).toContain('upserted: 2');
+    expect(stdout).toContain('deleted: 1');
+    expect(await commitCount(fixture)).toBe(before + 1);
+  });
+});
+
+describe('bulk upsert cost does not grow per record (#387)', () => {
+  // Count what the preflight used to pay per record: a `git` process (via a
+  // PATH shim that logs each invocation) and a core transaction (every one
+  // gitsheets opens ends in exactly one discard() or finalize()).
+  const coreNapi = createRequire(import.meta.url)('@gitsheets/core-napi/index.js') as {
+    CoreTransaction: { prototype: Record<string, (...a: unknown[]) => unknown> };
+  };
+
+  interface Cost {
+    gitSpawns: number;
+    transactions: number;
+    sheetOpens: number;
+  }
+
+  /** Run `fn` with git spawns, core transactions and sheet opens counted. */
+  async function counting(fn: () => Promise<void>): Promise<Cost> {
+    const shimDir = await mkdtemp(join(tmpdir(), 'gs-git-shim-'));
+    const log = join(shimDir, 'calls.log');
+    const gitPath = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    await writeFile(join(shimDir, 'git'), `#!/bin/sh\necho x >> "${log}"\nexec "${gitPath}" "$@"\n`);
+    await chmod(join(shimDir, 'git'), 0o755);
+
+    const proto = coreNapi.CoreTransaction.prototype;
+    const discard = vi.spyOn(proto, 'discard');
+    const finalize = vi.spyOn(proto, 'finalize');
+    const openSheet = vi.spyOn(proto, 'openSheet');
+    const prevPath = process.env['PATH'];
+    process.env['PATH'] = `${shimDir}${delimiter}${prevPath ?? ''}`;
+    try {
+      await fn();
+      let gitSpawns = 0;
+      try {
+        gitSpawns = (await readFile(log, 'utf-8')).trim().split('\n').filter(Boolean).length;
+      } catch {
+        gitSpawns = 0;
+      }
+      return {
+        gitSpawns,
+        transactions: discard.mock.calls.length + finalize.mock.calls.length,
+        sheetOpens: openSheet.mock.calls.length,
+      };
+    } finally {
+      process.env['PATH'] = prevPath;
+      discard.mockRestore();
+      finalize.mockRestore();
+      openSheet.mockRestore();
+      await rm(shimDir, { recursive: true, force: true });
+    }
+  }
+
+  function rows(n: number): string {
+    return Array.from({ length: n }, (_, i) => JSON.stringify({ slug: `u${i}`, email: `u${i}@x.org` })).join('\n');
+  }
+
+  async function measureUpsert(n: number): Promise<Cost> {
+    const fixture = await seedRepo();
+    return counting(async () => {
+      const { stdout, exitCode } = await runCli(['upsert', 'users', '--data', rows(n)], fixture.path);
+      expect(exitCode).toBe(0);
+      expect(stdout).toContain(`upserted: ${n}`);
+    });
+  }
+
+  async function measureNormalize(n: number): Promise<Cost> {
+    const fixture = await seedRepo();
+    await runCli(['upsert', 'users', '--data', rows(n)], fixture.path);
+    return counting(async () => {
+      const { stdout, exitCode } = await runCli(['normalize', 'users'], fixture.path);
+      expect(exitCode).toBe(0);
+      expect(stdout).toContain('result: no-op');
+    });
+  }
+
+  it('a 1,000-record upsert spawns git and opens transactions a constant number of times', async () => {
+    const small = await measureUpsert(3);
+    const large = await measureUpsert(1000);
+    // Same fixed overhead whatever the batch size: no per-record git process,
+    // no per-record transaction.
+    expect(large.gitSpawns).toBe(small.gitSpawns);
+    expect(large.transactions).toBe(small.transactions);
+    expect(large.sheetOpens).toBe(small.sheetOpens);
+    expect(large.gitSpawns).toBeLessThan(30);
+    expect(large.transactions).toBeLessThanOrEqual(3);
+  }, 120_000);
+
+  it('normalize checks a whole sheet without a git process or transaction per record', async () => {
+    const small = await measureNormalize(3);
+    const large = await measureNormalize(300);
+    expect(large.gitSpawns).toBe(small.gitSpawns);
+    expect(large.transactions).toBe(small.transactions);
+    expect(large.sheetOpens).toBe(small.sheetOpens);
+  }, 120_000);
 });
 
 describe('config not committed', () => {

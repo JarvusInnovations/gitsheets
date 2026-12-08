@@ -14,7 +14,7 @@ examples:
 behavior:
   Reads every record in the sheet, re-runs validation + canonical
   serialization, and writes back any record whose bytes differ.
-  Idempotent per-record via Sheet.willChange: records that already
+  Idempotent per-record via Sheet.willChangeAll: records that already
   serialize to identical bytes are skipped. If every record is already
   canonical, exits 0 with result: "no-op" and no commit is produced.
 exit codes:
@@ -106,15 +106,13 @@ export async function normalizeCommand(
 
   // Determine which records would actually change.
   const toWrite: Array<{ record: Record<string, unknown>; path: string }> = [];
-  try {
-    for (const record of records) {
-      const will = await sheet.willChange(record as never, { allowMissingBody: true });
-      if (will.changed) {
-        toWrite.push({ record, path: will.path });
-      }
-    }
-  } catch (error) {
-    throw translateError(error);
+  // One willChangeAll: one read-only core transaction for the whole sheet,
+  // not one per record (#387). The first failing record (in order) aborts.
+  const results = await sheet.willChangeAll(records as never[], { allowMissingBody: true });
+  for (let i = 0; i < records.length; i++) {
+    const r = results[i]!;
+    if (r.status === 'rejected') throw translateError(r.reason);
+    if (r.value.changed) toWrite.push({ record: records[i]!, path: r.value.path });
   }
 
   if (toWrite.length === 0) {
