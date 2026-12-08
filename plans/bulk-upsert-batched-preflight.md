@@ -66,7 +66,7 @@ Out of scope: the core (no Rust change — the fix is host-side), and a
 
 - [x] `willChangeAll` matches `willChange` per record (changed, no-op, new, invalid, body guard) and does not mutate.
 - [x] axi bulk upsert: same counts, one commit, re-run is a no-op with no commit, invalid row aborts with the same error, dry-run unchanged.
-- [x] 1,000-record bulk upsert: `git` spawns and `CoreTransaction.begin` calls do not grow with the batch.
+- [x] 1,000-record bulk upsert and 300-record normalize: `git` spawns, core transactions (counted at `discard`/`finalize`) and sheet opens do not grow with the batch.
 - [x] Full suite green (`npm test`), `npm run type-check`.
 - [x] Before/after wall times recorded in the PR: 1,000 records 25.2 s → 3.9 s (no-op re-run 28.8 s → 1.7 s); 6,000 records 200.5 s → 16.1 s. Guard against the old code: 1,011 git spawns vs 14 (upsert, 1,000), 305 vs 8 (normalize, 300).
 
