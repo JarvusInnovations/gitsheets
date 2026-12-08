@@ -189,7 +189,7 @@ cat repos.array.json | gitsheets-axi upsert repos          # JSON array → one 
 jq -c '.[]' repos.json | gitsheets-axi upsert repos        # NDJSON → one commit
 ```
 
-**Idempotent, per record.** Each record's canonical bytes are compared against what's on disk; unchanged records are skipped. A batch where nothing changed exits 0 with `result: "no-op"` and no commit. In a batch, a **single invalid record aborts the whole transaction** (nothing committed) and the error names the offending row.
+**Idempotent, per record.** Each record's canonical bytes are compared against what's on disk; unchanged records are skipped. A batch where nothing changed exits 0 with `result: "no-op"` and no commit. In a batch, a **single invalid record aborts the whole transaction** (nothing committed) and the error names the offending row. The whole batch is checked in one read of the tree (`sheet.willChangeAll`), so a few thousand records preflight in seconds.
 
 Single-record output on commit:
 
@@ -324,7 +324,7 @@ Default columns: `status` (added/modified/deleted/renamed), `path`, `src_hash`, 
 
 ### `gitsheets-axi normalize <sheet>`
 
-Bulk re-canonicalize every record in a sheet. Per-record idempotency via `sheet.willChange` means only records whose canonical bytes differ from disk get rewritten; if every record is already canonical, exits with `result: "no-op"` and no commit.
+Bulk re-canonicalize every record in a sheet. Per-record idempotency via `sheet.willChangeAll` (one read of the tree for the whole sheet) means only records whose canonical bytes differ from disk get rewritten; if every record is already canonical, exits with `result: "no-op"` and no commit.
 
 Use this when migrating sheets to a new schema or after a normalization-rule change in the sheet config. For single-file fixes, `check --fix` is cheaper.
 

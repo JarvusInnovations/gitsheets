@@ -141,12 +141,13 @@ const store = await openStore(repo, {
 | `sheet.delete(recordOrPath)` | Remove a record + cascade attachments |
 | `sheet.patch(query, partial)` | RFC 7396 merge patch over an existing record. For content-typed sheets with `[gitsheet.format].title` configured (v1.3): a title-only patch rewrites the body's H1; a body-only patch re-derives the title |
 | `sheet.willChange(record, opts?)` | Pre-flight idempotency check — returns `{ changed, path, currentBlobHash?, nextText }` without mutating the tree (v1.3) |
+| `sheet.willChangeAll(records, opts?)` | `willChange` for a batch against one snapshot — one settled result per record, `Promise.allSettled`-shaped, from one read-only core transaction instead of one per record |
 | `sheet.clear()` | Remove every record from the sheet's tree |
 | `sheet.clone()` | Clone the Sheet for staging tentative state |
 
 All write methods route through a transaction — permissive mode auto-opens one; strict mode requires `repo.transact`.
 
-`willChange` runs upsert's full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — "only commit if something actually changed." Throws the same errors upsert would on the same input (`ValidationError`, `IndexError`, `PathTemplateError`).
+`willChange` runs upsert's full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — "only commit if something actually changed." Throws the same errors upsert would on the same input (`ValidationError`, `IndexError`, `PathTemplateError`). Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use `willChangeAll`: it returns `{ status: 'fulfilled', value }` or `{ status: 'rejected', reason }` per record, in input order, each the outcome `willChange` would give that record alone.
 
 ### Attachments
 

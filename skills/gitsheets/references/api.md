@@ -188,6 +188,8 @@ const cloned = await sheet.clone();                // staging copy
 | `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path }`. `opts.allowMissingBody` for markdown sheets — only for an absent/`undefined` body; an explicit `null` body is accepted as-is and written empty (v2.8+). |
 | `sheet.delete(recordOrPath)` | Remove a record + cascade attachment directory |
 | `sheet.patch(query, partial)` | RFC 7396 merge: `null` deletes a field, arrays replace, objects merge |
+| `sheet.willChange(record, opts?)` | Would `upsert` change the bytes? `{ changed, path, currentBlobHash?, nextText }`; throws what `upsert` would. No write |
+| `sheet.willChangeAll(records, opts?)` | `willChange` for a batch against one snapshot, `Promise.allSettled`-shaped and in input order. One read-only core transaction instead of one per record: use it, not a `willChange` loop, for a batch |
 | `sheet.clear()` | Wipe the sheet's tree |
 | `sheet.clone()` | Deep-clone the Sheet handle (for staged comparisons) |
 
