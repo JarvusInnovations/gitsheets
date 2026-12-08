@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1576,7 +1576,9 @@ default</strong>: the TOON preview never shows bodies, so <code>query</code>, <c
 <code>distinct</code> read only frontmatter unless a <code>--filter</code> clause targets the body
 field, <code>--fields</code> names it, or an export flag (<code>--json-out</code> / <code>--ndjson-out</code>,
 whose contract is the verbatim record) is set. <code>read &lt;sheet&gt; &lt;path&gt;</code> is a
-single blob read by path, not a scan. Bulk <code>patch</code> preflights every row inside
+single blob read by path, not a scan. Bulk <code>upsert</code> and <code>normalize</code> check every
+record in one read of the tree (<code>sheet.willChangeAll</code>), not one transaction and
+one <code>git</code> process per record. Bulk <code>patch</code> preflights every row inside
 the one transaction it commits (pruned lookups on the private tree), prints
 progress to stderr every 100 rows for batches over 200, and a <code>--dry-run</code>
 discards that transaction without committing.</p>

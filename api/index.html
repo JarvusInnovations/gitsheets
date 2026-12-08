@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1961,6 +1961,10 @@
 <td>Pre-flight idempotency check — returns <code>{ changed, path, currentBlobHash?, nextText }</code> without mutating the tree (v1.3)</td>
 </tr>
 <tr>
+<td><code>sheet.willChangeAll(records, opts?)</code></td>
+<td><code>willChange</code> for a batch against one snapshot — one settled result per record, <code>Promise.allSettled</code>-shaped, from one read-only core transaction instead of one per record</td>
+</tr>
+<tr>
 <td><code>sheet.clear()</code></td>
 <td>Remove every record from the sheet&rsquo;s tree</td>
 </tr>
@@ -1971,7 +1975,7 @@
 </tbody>
 </table>
 <p>All write methods route through a transaction — permissive mode auto-opens one; strict mode requires <code>repo.transact</code>.</p>
-<p><code>willChange</code> runs upsert&rsquo;s full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — &ldquo;only commit if something actually changed.&rdquo; Throws the same errors upsert would on the same input (<code>ValidationError</code>, <code>IndexError</code>, <code>PathTemplateError</code>).</p>
+<p><code>willChange</code> runs upsert&rsquo;s full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — &ldquo;only commit if something actually changed.&rdquo; Throws the same errors upsert would on the same input (<code>ValidationError</code>, <code>IndexError</code>, <code>PathTemplateError</code>). Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use <code>willChangeAll</code>: it returns <code>{ status: 'fulfilled', value }</code> or <code>{ status: 'rejected', reason }</code> per record, in input order, each the outcome <code>willChange</code> would give that record alone.</p>
 <h3 id="attachments">Attachments<a class="headerlink" href="#attachments" title="Permanent link"> ¶</a></h3>
 <table>
 <thead>
