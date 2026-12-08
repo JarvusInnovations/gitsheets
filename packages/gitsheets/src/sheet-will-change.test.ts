@@ -203,3 +203,139 @@ body = 'body'
     expect(bodyChanged.changed).toBe(true);
   });
 });
+
+describe('Sheet.willChangeAll', () => {
+  async function seededUsers(): Promise<{ fixture: TestRepoHandle; repo: Awaited<ReturnType<typeof openRepo>> }> {
+    const fixture = await seedRepo();
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    await repo.transact({ message: 'seed' }, async (tx) => {
+      await tx.sheet('users').upsert({ slug: 'jane', email: 'jane@x.org' });
+      await tx.sheet('users').upsert({ slug: 'bob', email: 'bob@x.org' });
+    });
+    return { fixture, repo };
+  }
+
+  const BATCH = [
+    { slug: 'jane', email: 'jane@x.org' }, // unchanged
+    { slug: 'bob', email: 'bob@new.org' }, // changed
+    { slug: 'mia', email: 'mia@x.org' }, // new
+    { slug: 'Bad Slug', email: 'x@x.org' }, // invalid (pattern)
+    { slug: 'zed', email: 'zed@x.org' }, // new, after the invalid one
+  ];
+
+  it('gives each record the outcome willChange gives it alone, in order', async () => {
+    const { repo } = await seededUsers();
+    const sheet = await repo.openSheet('users');
+
+    const all = await sheet.willChangeAll(BATCH);
+    expect(all).toHaveLength(BATCH.length);
+
+    for (const [i, record] of BATCH.entries()) {
+      const r = all[i]!;
+      let single: { ok: true; value: unknown } | { ok: false; reason: unknown };
+      try {
+        single = { ok: true, value: await sheet.willChange(record) };
+      } catch (reason) {
+        single = { ok: false, reason };
+      }
+      if (single.ok) {
+        expect(r).toEqual({ status: 'fulfilled', value: single.value });
+      } else {
+        expect(r.status).toBe('rejected');
+        const reason = (r as PromiseRejectedResult).reason as Error;
+        expect(reason.constructor).toBe((single.reason as Error).constructor);
+        expect(reason.message).toBe((single.reason as Error).message);
+      }
+    }
+
+    expect(all.map((r) => (r.status === 'fulfilled' ? r.value.changed : 'invalid'))).toEqual([
+      false,
+      true,
+      true,
+      'invalid',
+      true,
+    ]);
+    expect((all[3] as PromiseRejectedResult).reason).toBeInstanceOf(ValidationError);
+  });
+
+  it('compares duplicates against the starting tree, not each other', async () => {
+    const { repo } = await seededUsers();
+    const sheet = await repo.openSheet('users');
+    const all = await sheet.willChangeAll([
+      { slug: 'mia', email: 'mia@x.org' },
+      { slug: 'mia', email: 'mia@x.org' },
+    ]);
+    expect(all.map((r) => r.status === 'fulfilled' && r.value.changed)).toEqual([true, true]);
+  });
+
+  it('does not mutate the tree or the branch', async () => {
+    const { fixture, repo } = await seededUsers();
+    const before = (await fixture.git('rev-parse', 'HEAD')).stdout.trim();
+    const sheet = await repo.openSheet('users');
+    await sheet.willChangeAll(BATCH);
+    expect((await fixture.git('rev-parse', 'HEAD')).stdout.trim()).toBe(before);
+    const fresh = await repo.openSheet('users');
+    expect((await fresh.queryAll()).map((r) => r['slug']).sort()).toEqual(['bob', 'jane']);
+  });
+
+  it('settles a body-guard failure per record on a content-typed sheet', async () => {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    await mkdir(join(fixture.path, '.gitsheets'), { recursive: true });
+    await writeFile(
+      join(fixture.path, '.gitsheets', 'posts.toml'),
+      `[gitsheet]
+root = 'posts'
+path = '\${{ slug }}'
+
+[gitsheet.format]
+type = 'markdown'
+body = 'body'
+`,
+    );
+    await fixture.git('add', '.gitsheets/');
+    await fixture.git('commit', '-m', 'add posts sheet');
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const sheet = await repo.openSheet('posts');
+
+    const all = await sheet.willChangeAll([
+      { slug: 'a', title: 'A' }, // missing body, no opt-in
+      { slug: 'b', title: 'B', body: 'Hi\n' },
+    ]);
+    expect(all[0]!.status).toBe('rejected');
+    expect((all[0] as PromiseRejectedResult).reason).toBeInstanceOf(TypeError);
+    expect(all[1]).toMatchObject({ status: 'fulfilled', value: { changed: true, path: 'b' } });
+
+    const optIn = await sheet.willChangeAll([{ slug: 'a', title: 'A' }], { allowMissingBody: true });
+    expect(optIn[0]!.status).toBe('fulfilled');
+  });
+
+  it('runs the unique-index check per record', async () => {
+    const { repo } = await seededUsers();
+    const sheet = await repo.openSheet('users');
+    await sheet.defineIndex('byEmail', { unique: true, eager: true }, (r) => r['email'] as string);
+    const all = await sheet.willChangeAll([
+      { slug: 'mia', email: 'jane@x.org' },
+      { slug: 'zed', email: 'zed@x.org' },
+    ]);
+    expect((all[0] as PromiseRejectedResult).reason).toBeInstanceOf(IndexError);
+    expect(all[1]!.status).toBe('fulfilled');
+  });
+
+  it('runs inside the bound transaction on a tx-bound sheet', async () => {
+    const { repo } = await seededUsers();
+    await repo.transact({ message: 'x' }, async (tx) => {
+      const users = tx.sheet('users');
+      await users.upsert({ slug: 'mia', email: 'mia@x.org' });
+      const all = await users.willChangeAll([{ slug: 'mia', email: 'mia@x.org' }]);
+      // Sees the record staged earlier in the same transaction.
+      expect(all[0]).toMatchObject({ status: 'fulfilled', value: { changed: false } });
+    });
+  });
+
+  it('an empty batch is an empty result', async () => {
+    const { repo } = await seededUsers();
+    const sheet = await repo.openSheet('users');
+    expect(await sheet.willChangeAll([])).toEqual([]);
+  });
+});
