@@ -13,7 +13,7 @@
       
       
       
-        <link rel="prev" href="../contracts/">
+        <link rel="prev" href="../references/">
       
       
         <link rel="next" href="../api/">
@@ -460,6 +460,8 @@
       
         
       
+        
+      
     
     
     
@@ -579,6 +581,34 @@
     
   
     Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
   
 
     
@@ -751,7 +781,7 @@
   <a href="#gitsheets-check-sheet-file" class="md-nav__link">
     <span class="md-ellipsis">
       
-        gitsheets check &lt;sheet&gt; &lt;file&gt;
+        gitsheets check &lt;sheet&gt; [file]
       
     </span>
   </a>
@@ -1425,7 +1455,7 @@
   <a href="#gitsheets-check-sheet-file" class="md-nav__link">
     <span class="md-ellipsis">
       
-        gitsheets check &lt;sheet&gt; &lt;file&gt;
+        gitsheets check &lt;sheet&gt; [file]
       
     </span>
   </a>
@@ -1840,8 +1870,11 @@ gitsheets<span class="w"> </span><span class="nb">read</span><span class="w"> </
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>edit<span class="w"> </span>users<span class="w"> </span>jane
 </code></pre></div>
 <p>Validation failures abort with a clear message rather than re-opening the editor — re-edit the input via <code>gitsheets read users &lt;path&gt; --format=toml</code> plus <code>upsert</code> if you need a second pass.</p>
-<h3 id="gitsheets-check-sheet-file"><code>gitsheets check &lt;sheet&gt; &lt;file&gt;</code><a class="headerlink" href="#gitsheets-check-sheet-file" title="Permanent link"> ¶</a></h3>
-<p>Verify a record file in the working tree is parseable, schema-valid, and in canonical form. Designed for two distinct workflows:</p>
+<h3 id="gitsheets-check-sheet-file"><code>gitsheets check &lt;sheet&gt; [file]</code><a class="headerlink" href="#gitsheets-check-sheet-file" title="Permanent link"> ¶</a></h3>
+<p>Without a file, check every <strong>committed</strong> record of the sheet (at <code>--ref</code> when given): its schema and its <a href="../references/">references</a>. Writes nothing; prints <code>&lt;record&gt;: &lt;field&gt;: &lt;message&gt;</code> per issue and exits 22 when there are any.</p>
+<div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>check<span class="w"> </span>datasets
+</code></pre></div>
+<p>With a file, verify a record file in the working tree is parseable, schema-valid, and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:</p>
 <p><strong>CI / pre-commit verification</strong> — exit non-zero if the file isn&rsquo;t canonical; don&rsquo;t touch it:</p>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>check<span class="w"> </span>posts<span class="w"> </span>posts/hello.md
 </code></pre></div>

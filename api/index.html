@@ -460,6 +460,8 @@
       
         
       
+        
+      
     
     
     
@@ -579,6 +581,34 @@
     
   
     Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
   
 
     
@@ -1930,6 +1960,10 @@
 <td><code>Promise&lt;string&gt;</code> — rendered path, no write</td>
 </tr>
 <tr>
+<td><code>sheet.checkRecords()</code></td>
+<td><code>Promise&lt;ValidationIssue[]&gt;</code> — every schema failure and dangling <a href="../references/">reference</a> among the sheet&rsquo;s records at its read tree; writes nothing</td>
+</tr>
+<tr>
 <td><code>sheet.normalizeRecord(record)</code></td>
 <td><code>Promise&lt;T&gt;</code> — canonical form, no write: the core&rsquo;s normalization of the marshalled record (array order and key order exactly as a write commits them; <code>null</code> keys dropped; unrepresentable values throw <code>ValidationError</code>)</td>
 </tr>
@@ -2279,7 +2313,7 @@
 </tr>
 <tr>
 <td><code>ValidationError</code></td>
-<td><code>validation_failed</code> (carries <code>issues: ValidationIssue[]</code>)</td>
+<td><code>validation_failed</code> (carries <code>issues: ValidationIssue[]</code>); <code>reference_unresolved</code> at commit, when a <a href="../references/">reference</a> names nothing or a removed target is still referenced</td>
 </tr>
 <tr>
 <td><code>TransactionError</code></td>
