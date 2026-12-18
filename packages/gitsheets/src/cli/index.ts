@@ -135,7 +135,7 @@ interface MergeDriverArgs extends GlobalArgs {
 
 interface CheckArgs extends GlobalArgs {
   sheet: string;
-  file: string;
+  file?: string;
   fix?: boolean;
 }
 
@@ -167,7 +167,8 @@ function reportError(err: unknown): void {
       for (const i of err.issues) {
         out.write(
           `  issue:  ${i.path.join('.') || '<root>'}: ${i.message} (${i.source})` +
-            `${i.contract ? ` [${i.contract}]` : ''}\n`,
+            `${i.contract ? ` [${i.contract}]` : ''}` +
+            `${i.source === 'reference' ? ` [${i.sheet}/${i.record}]` : ''}\n`,
         );
       }
     }
@@ -249,9 +250,12 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   const { repo, sheet } = await loadRepoAndSheet(argv);
   void sheet; // loadRepoAndSheet validates the config exists
   const encoding = resolveEncoding(argv.encoding);
+  // yargs-parser turns a bare `-` positional into `''` (#392); `-` is the
+  // stdin sentinel and never a file name (specs/api/cli.md "upsert").
+  const input = argv.input === '' ? '-' : argv.input;
   const explicitFormat = validateInputFormat(argv.format);
-  const format: InputFormat = explicitFormat ?? inferInputFormat(argv.input);
-  const text = await readInput(argv.input, encoding);
+  const format: InputFormat = explicitFormat ?? inferInputFormat(input);
+  const text = await readInput(input, encoding);
   const records = parseRecords(text, format);
   if (records.length === 0) return;
 
@@ -270,8 +274,8 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   // consumed by the record input.
   const attachmentSources: Record<string, string> = {}; // name → absolute path
   const tmpDirs: string[] = []; // cleanup at end
-  let stdinConsumed = argv.input === '-' || argv.input === undefined;
-  const inputDir = argv.input && argv.input !== '-' ? dirname(argv.input) : process.cwd();
+  let stdinConsumed = input === '-' || input === undefined;
+  const inputDir = input && input !== '-' ? dirname(input) : process.cwd();
   for (const name of attachmentNames) {
     const source = attachmentMap[name]!;
     if (source === '-') {
@@ -841,6 +845,8 @@ async function runMigrateConfig(argv: MigrateConfigArgs): Promise<void> {
     if (cfg['enum'] !== undefined) schemaProp['enum'] = cfg['enum'];
     if (cfg['default'] !== undefined) schemaProp['default'] = cfg['default'];
     if (cfg['sort'] !== undefined) remainingField['sort'] = cfg['sort'];
+    // A reference is a store-level rule, not shape: it stays on the field (behaviors/references.md).
+    if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       process.stderr.write(
         `gitsheets: warning — ${name}.trueValues/falseValues moved out of validation (use a CSV-ingest helper)\n`,
@@ -1067,12 +1073,18 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
  * Works against the working tree only. Never commits.
  */
 async function runCheck(argv: CheckArgs): Promise<void> {
-  const { sheet } = await loadRepoAndSheet(argv);
+  const { repo, sheet } = await loadRepoAndSheet(argv);
+  if (argv.file === undefined) {
+    if (argv.fix) throw new CliUsageError('check --fix needs a file: the whole-sheet check writes nothing');
+    await runCheckSheet(argv.sheet, sheet);
+    return;
+  }
+  const file = argv.file;
   const config = await sheet.readConfig();
   const { getFormat } = await import('../format/index.js');
   const format = getFormat(config.format.type);
 
-  const absPath = isAbsolute(argv.file) ? argv.file : join(process.cwd(), argv.file);
+  const absPath = isAbsolute(file) ? file : join(process.cwd(), file);
 
   // Read the file from the working tree (not from git). If the path doesn't
   // exist, fail with a clear message rather than a cryptic ENOENT.
@@ -1082,7 +1094,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
   } catch (err) {
     throw new NotFoundError(
       'record_not_found',
-      `gitsheets check: cannot read ${argv.file}: ${err instanceof Error ? err.message : String(err)}`,
+      `gitsheets check: cannot read ${file}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 
@@ -1094,7 +1106,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
   } catch (err) {
     throw new ConfigError(
       'config_invalid',
-      `gitsheets check: failed to parse ${argv.file} as ${config.format.type}: ${err instanceof Error ? err.message : String(err)}`,
+      `gitsheets check: failed to parse ${file} as ${config.format.type}: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
     );
   }
@@ -1107,6 +1119,9 @@ async function runCheck(argv: CheckArgs): Promise<void> {
     record: { ...record },
     schema: config.schema,
     schemaSourcePath: `.gitsheets/${argv.sheet}.toml`,
+    // The sheet config's tree, so the schema's file `$ref`s resolve
+    // (specs/behaviors/validation.md "Schema files").
+    schemaSource: { gitDir: repo.gitDir, treeRef: readRef(argv, repo), configPath: sheet.configPath },
   });
 
   // Normalize the record (deep key sort + per-field array sort rules) and
@@ -1119,20 +1134,41 @@ async function runCheck(argv: CheckArgs): Promise<void> {
   );
 
   if (newText === original) {
-    process.stdout.write(`ok ${argv.file}\n`);
+    process.stdout.write(`ok ${file}\n`);
     return;
   }
 
   if (argv.fix) {
     await writeFile(absPath, newText, 'utf8');
-    process.stdout.write(`fixed ${argv.file}\n`);
+    process.stdout.write(`fixed ${file}\n`);
     return;
   }
 
   process.stderr.write(
-    `gitsheets check: ${argv.file} is not in canonical form. Run with --fix to rewrite.\n`,
+    `gitsheets check: ${file} is not in canonical form. Run with --fix to rewrite.\n`,
   );
   process.exit(1);
+}
+
+/**
+ * `gitsheets check <sheet>` (no file) — every committed record of the sheet
+ * (at `--ref` when given) against its schema and its references, through
+ * `sheet.checkRecords()`. One line per issue on stdout; exit 22 when any.
+ * See specs/api/cli.md and specs/behaviors/references.md.
+ */
+async function runCheckSheet(name: string, sheet: Sheet): Promise<void> {
+  const issues = await sheet.checkRecords();
+  for (const i of issues) {
+    process.stdout.write(`${i.record ?? '<sheet>'}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
+  }
+  if (issues.length > 0) {
+    const records = new Set(issues.map((i) => i.record)).size;
+    throw new ValidationError(
+      'validation_failed',
+      `check: ${issues.length} issue(s) in ${records} record(s) of ${name}`,
+      { issues: [] },
+    );
+  }
 }
 
 async function runEdit(argv: EditArgs): Promise<void> {
@@ -1513,12 +1549,12 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
       runEdit,
     )
     .command<CheckArgs>(
-      'check <sheet> <file>',
-      "Verify a record file in the working tree is parseable, valid, and canonical. --fix rewrites it.",
+      'check <sheet> [file]',
+      'Verify a working-tree record file is parseable, valid, and canonical (--fix rewrites it); with no file, check every committed record\'s schema and references.',
       (y) =>
         y
           .positional('sheet', { type: 'string', demandOption: true })
-          .positional('file', { type: 'string', demandOption: true })
+          .positional('file', { type: 'string' })
           .option('fix', {
             type: 'boolean',
             default: false,

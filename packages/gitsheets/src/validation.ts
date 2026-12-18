@@ -63,20 +63,68 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
 
 // --- Public validate ---
 
+/**
+ * Where a sheet schema was read from: the sheet config's tree path
+ * (`configPath`) in the tree `treeRef` (a tree, commit, or ref) of the
+ * repository at `gitDir`. A schema's file `$ref`s resolve against it
+ * (specs/behaviors/validation.md "Schema files").
+ */
+export interface SchemaSource {
+  gitDir: string;
+  treeRef: string;
+  configPath: string;
+}
+
 export async function validateRecord(opts: {
   record: Record<string, unknown>;
   schema: JSONSchema | null;
   schemaSourcePath?: string;
+  /** Required to resolve file `$ref`s in `schema`; see {@link SchemaSource}. */
+  schemaSource?: SchemaSource | undefined;
+  validator?: StandardSchemaV1 | undefined;
+}): Promise<Record<string, unknown>> {
+  const schema = opts.schema;
+  return validateRecordWith({
+    record: opts.record,
+    // Compile-once + validate in the core; a schema that won't compile surfaces
+    // as a typed ConfigError(config_invalid) via callCore.
+    jsonSchemaIssues: schema
+      ? (record) => {
+          const [recordIssues = []] = callCore(() =>
+            addon.validateBatch(schema, [record], opts.schemaSource),
+          );
+          return recordIssues;
+        }
+      : undefined,
+    validator: opts.validator,
+  });
+}
+
+/** One issue as the core reports it (`JsValidationIssue`). */
+export interface CoreValidationIssue {
+  path: string[];
+  message: string;
+  source: string;
+  schemaPath?: string | null | undefined;
+  code?: string | null | undefined;
+  contract?: string | null | undefined;
+}
+
+/**
+ * @internal — the two-layer pipeline with the JSON-Schema step supplied by
+ * the caller: a tx-bound Sheet runs it through the core sheet opened on the
+ * transaction's tree (its effective schema, schema files included).
+ */
+export async function validateRecordWith(opts: {
+  record: Record<string, unknown>;
+  jsonSchemaIssues?: ((record: Record<string, unknown>) => CoreValidationIssue[]) | undefined;
   validator?: StandardSchemaV1 | undefined;
 }): Promise<Record<string, unknown>> {
   const issues: ValidationIssue[] = [];
   let value: Record<string, unknown> = opts.record;
 
-  if (opts.schema) {
-    // Compile-once + validate in the core; a schema that won't compile surfaces
-    // as a typed ConfigError(config_invalid) via callCore.
-    const [recordIssues = []] = callCore(() => addon.validateBatch(opts.schema, [value]));
-    for (const issue of recordIssues) {
+  if (opts.jsonSchemaIssues) {
+    for (const issue of opts.jsonSchemaIssues(value)) {
       issues.push(coreIssueToIssue(issue));
     }
   }
@@ -106,23 +154,50 @@ export async function validateRecord(opts: {
 }
 
 /** Map a core `JsValidationIssue` onto the package `ValidationIssue` shape. */
-function coreIssueToIssue(issue: {
-  path: string[];
-  message: string;
-  source: string;
-  schemaPath?: string;
-  code?: string;
-}): ValidationIssue {
+function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
   const out: ValidationIssue = {
     path: issue.path,
     message: issue.message,
     source: issue.source === 'standard-schema' ? 'standard-schema' : 'json-schema',
   };
-  if (issue.schemaPath !== undefined) {
+  if (issue.schemaPath != null) {
     Object.assign(out, { schemaPath: issue.schemaPath });
   }
-  if (issue.code !== undefined) {
+  if (issue.code != null) {
     Object.assign(out, { code: issue.code });
+  }
+  if (issue.contract != null) {
+    Object.assign(out, { contract: issue.contract });
+  }
+  return out;
+}
+
+/**
+ * Map a core issue from `checkRecords` (schema or reference) onto the package
+ * `ValidationIssue`, keeping every field the core set (`record`, `contract`,
+ * and a reference issue's `sheet` / `target` / `value`).
+ */
+export function coreReportIssueToIssue(issue: {
+  path: string[];
+  message: string;
+  source: string;
+  schemaPath?: string | null;
+  code?: string | null;
+  contract?: string | null;
+  record?: string | null;
+  sheet?: string | null;
+  target?: string | null;
+  value?: string | null;
+}): ValidationIssue {
+  const out: ValidationIssue = {
+    path: issue.path,
+    message: issue.message,
+    source:
+      issue.source === 'standard-schema' || issue.source === 'reference' ? issue.source : 'json-schema',
+  };
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'value'] as const) {
+    const v = issue[key];
+    if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
   }
   return out;
 }

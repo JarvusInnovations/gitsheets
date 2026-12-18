@@ -2,19 +2,20 @@ import { isAbsolute, join, relative } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { AxiError } from 'axi-sdk-js';
-import { ConfigError, getFormat, NotFoundError, validateRecord } from 'gitsheets';
+import { ConfigError, getFormat, NotFoundError, validateRecord, type Sheet } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
 
-export const CHECK_HELP = `usage: gitsheets-axi check <sheet> <file> [--fix] [--prefix p]
+export const CHECK_HELP = `usage: gitsheets-axi check <sheet> [<file>] [--fix] [--prefix p]
 flags[2]:
   --fix                Rewrite the file in canonical form if not already canonical
   --prefix <p>         Tenant sub-tree scope
 examples:
   gitsheets-axi check users users/jane.toml
   gitsheets-axi check users users/jane.toml --fix
+  gitsheets-axi check datasets          # every committed record: schema + references
 exit codes:
   0   File is canonical (or rewritten if --fix)
   1   Not canonical without --fix (NOT_CANONICAL), fails the sheet's schema
@@ -24,12 +25,16 @@ exit codes:
 behavior:
   Reads from the working tree (not git). Never commits. Designed as a
   post-edit hook for agents that wrote a record directly: run with --fix
-  to land in canonical form; run without to verify pre-commit.
+  to land in canonical form; run without to verify pre-commit. References
+  are not resolved for a file.
+  With no file: checks every committed record of the sheet against its
+  schema and its references (sheet.checkRecords), writes nothing, and fails
+  with VALIDATION_FAILED listing every issue in help.
 `;
 
 interface CheckFlags {
   sheet: string;
-  file: string;
+  file: string | undefined;
   fix: boolean;
   prefix: string | undefined;
 }
@@ -37,7 +42,7 @@ interface CheckFlags {
 function parseCheckFlags(args: string[]): CheckFlags {
   const flags: CheckFlags = {
     sheet: '',
-    file: '',
+    file: undefined,
     fix: false,
     prefix: undefined,
   };
@@ -63,13 +68,17 @@ function parseCheckFlags(args: string[]): CheckFlags {
     }
     positional.push(arg);
   }
-  if (positional.length !== 2) {
-    throw new AxiError('check requires <sheet> <file>', 'VALIDATION_ERROR', [
+  if (positional.length < 1 || positional.length > 2) {
+    throw new AxiError('check requires <sheet> [<file>]', 'VALIDATION_ERROR', [
       'Example: gitsheets-axi check users users/jane.toml',
+      'Example: gitsheets-axi check users',
     ]);
   }
   flags.sheet = positional[0]!;
-  flags.file = positional[1]!;
+  flags.file = positional[1];
+  if (flags.file === undefined && flags.fix) {
+    throw new AxiError('check --fix needs a file: the whole-sheet check writes nothing', 'VALIDATION_ERROR');
+  }
   return flags;
 }
 
@@ -94,12 +103,17 @@ export async function checkCommand(
     throw translateError(error);
   }
 
+  if (flags.file === undefined) {
+    return checkSheet(flags.sheet, sheet);
+  }
+  const file = flags.file;
+
   const config = await sheet.readConfig();
   const format = getFormat(config.format.type);
 
-  const absPath = isAbsolute(flags.file)
-    ? flags.file
-    : join(process.cwd(), flags.file);
+  const absPath = isAbsolute(file)
+    ? file
+    : join(process.cwd(), file);
 
   let original: string;
   try {
@@ -108,7 +122,7 @@ export async function checkCommand(
     throw translateError(
       new NotFoundError(
         'record_not_found',
-        `check: cannot read ${flags.file}: ${err instanceof Error ? err.message : String(err)}`,
+        `check: cannot read ${file}: ${err instanceof Error ? err.message : String(err)}`,
       ),
     );
   }
@@ -121,7 +135,7 @@ export async function checkCommand(
     throw translateError(
       new ConfigError(
         'config_invalid',
-        `check: failed to parse ${flags.file} as ${config.format.type}: ${err instanceof Error ? err.message : String(err)}`,
+        `check: failed to parse ${file} as ${config.format.type}: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       ),
     );
@@ -134,6 +148,12 @@ export async function checkCommand(
       record: { ...record },
       schema: config.schema,
       schemaSourcePath: `.gitsheets/${flags.sheet}.toml`,
+      // The tree the sheet config was read from, so file `$ref`s resolve.
+      schemaSource: {
+        gitDir: repo.gitDir,
+        treeRef: await repo.currentReadTree(),
+        configPath: sheet.configPath,
+      },
     });
   } catch (err) {
     throw translateError(err);
@@ -145,7 +165,7 @@ export async function checkCommand(
     config.format,
   );
 
-  const relPath = relative(process.cwd(), absPath) || flags.file;
+  const relPath = relative(process.cwd(), absPath) || file;
 
   if (newText === original) {
     return renderObject({
@@ -160,7 +180,7 @@ export async function checkCommand(
       await writeFile(absPath, newText, 'utf-8');
     } catch (err) {
       throw new AxiError(
-        `check: could not write ${flags.file}: ${err instanceof Error ? err.message : String(err)}`,
+        `check: could not write ${file}: ${err instanceof Error ? err.message : String(err)}`,
         'WRITE_ERROR',
       );
     }
@@ -174,8 +194,35 @@ export async function checkCommand(
 
   // Not canonical, --fix not passed. AXI behavior: error on stdout, exit 1.
   throw new AxiError(
-    `${flags.file} is not in canonical form`,
+    `${file} is not in canonical form`,
     'NOT_CANONICAL',
-    [`Re-run with \`--fix\` to rewrite ${flags.file}`],
+    [`Re-run with \`--fix\` to rewrite ${file}`],
+  );
+}
+
+/**
+ * The whole-sheet check: every committed record against the schema and its
+ * references (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
+ */
+async function checkSheet(name: string, sheet: Sheet): Promise<string> {
+  let issues;
+  let total = 0;
+  try {
+    issues = await sheet.checkRecords();
+    total = await sheet.count();
+  } catch (error) {
+    throw translateError(error);
+  }
+  if (issues.length === 0) {
+    return renderObject({ result: 'ok', sheet: name, records: total });
+  }
+  const records = new Set(issues.map((i) => i.record)).size;
+  throw new AxiError(
+    `${issues.length} issue(s) in ${records} of ${total} record(s) of ${name}`,
+    'VALIDATION_FAILED',
+    issues.map((i) => {
+      const path = i.path.length > 0 ? i.path.join('.') : '(root)';
+      return `${i.record ?? '(sheet)'}: ${path}: ${i.message}`;
+    }),
   );
 }

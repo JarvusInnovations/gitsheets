@@ -158,6 +158,7 @@ Verify a record file in the working tree is parseable, schema-valid, and canonic
 ```bash
 gitsheets check posts posts/hello.md            # report-only; exit 1 if not canonical
 gitsheets check posts posts/hello.md --fix      # rewrite to canonical; exit 0
+gitsheets check datasets                        # no file: every committed record, schema + references; exit 22 on any issue
 ```
 
 ### Two use cases

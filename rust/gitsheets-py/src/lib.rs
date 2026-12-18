@@ -123,6 +123,11 @@ fn raise_core_error(py: Python<'_>, err: &gitsheets_core::Error) -> PyErr {
             let _ = d.set_item("code", issue.code.clone());
             let _ = d.set_item("contract", issue.contract.clone());
             let _ = d.set_item("record", issue.record.clone());
+            if let Some(r) = &issue.reference {
+                let _ = d.set_item("sheet", r.sheet.clone());
+                let _ = d.set_item("target", r.target.clone());
+                let _ = d.set_item("value", r.value.clone());
+            }
             let _ = list.append(d);
         }
         let _ = value.setattr("issues", list);
@@ -447,15 +452,32 @@ fn render_paths_batch(
 
 /// Validate a batch of records against a JSON Schema (compiled once). Returns the
 /// issues per record (an empty inner list ⇒ valid).
+///
+/// `git_dir`, `tree_ref` and `config_path` say where the schema was read from,
+/// so its file `$ref`s resolve (specs/behaviors/validation.md "Schema files");
+/// pass all three or none.
 #[pyfunction]
+#[pyo3(signature = (schema, records, *, git_dir=None, tree_ref=None, config_path=None))]
 fn validate_batch<'py>(
     py: Python<'py>,
     schema: &Bound<'py, PyAny>,
     records: &Bound<'py, PyAny>,
+    git_dir: Option<String>,
+    tree_ref: Option<String>,
+    config_path: Option<String>,
 ) -> PyResult<Bound<'py, PyList>> {
     let schema_val = py_to_value(schema)?;
     let values = py_records_to_values(records)?;
-    let compiled = CompiledSchema::compile(&schema_val).map_err(|e| raise_core_error(py, &e))?;
+    let compiled = match (git_dir, tree_ref, config_path) {
+        (None, None, None) => CompiledSchema::compile(&schema_val),
+        (Some(g), Some(t), Some(c)) => CompiledSchema::compile_at(tree_cache(), &g, &t, &c, &schema_val),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "validate_batch: pass git_dir, tree_ref and config_path together, or none of them",
+            ))
+        }
+    }
+    .map_err(|e| raise_core_error(py, &e))?;
     let out = PyList::empty(py);
     for record in &values {
         let issues = PyList::empty(py);
@@ -1413,6 +1435,50 @@ fn rollup_status<'py>(
     Ok(out)
 }
 
+/// The whole-sheet check (spec: `behaviors/references.md` "Whole-sheet
+/// check"): every record of `sheet` at `tree_ref` against the sheet's
+/// effective JSON Schema, and every reference against the same tree. Returns
+/// the issue dicts (`path`, `message`, `source`, `schema_path`, `code`,
+/// `contract`, `record`, plus `sheet` / `target` / `value` on a reference
+/// issue). Writes nothing; raises only for a bad definition.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, open_root=".".to_string(), prefix=String::new()))]
+fn check_records<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    open_root: String,
+    prefix: String,
+) -> PyResult<Bound<'py, PyList>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let config_path = gitsheets_core::sheet::join_path(&[&open_root, ".gitsheets", &format!("{sheet}.toml")]);
+    let s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let issues = gitsheets_core::reference::check_records(&ctx, &mut tree, &s, &open_root)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let out = PyList::empty(py);
+    for issue in issues {
+        let d = PyDict::new(py);
+        d.set_item("path", issue.path)?;
+        d.set_item("message", issue.message)?;
+        d.set_item("source", issue.source.as_str())?;
+        d.set_item("schema_path", issue.schema_path)?;
+        d.set_item("code", issue.code)?;
+        d.set_item("contract", issue.contract)?;
+        d.set_item("record", issue.record)?;
+        if let Some(r) = issue.reference {
+            d.set_item("sheet", r.sheet)?;
+            d.set_item("target", r.target)?;
+            d.set_item("value", r.value)?;
+        }
+        out.append(d)?;
+    }
+    Ok(out)
+}
+
 /// Ad-hoc aggregation (spec: `behaviors/aggregation.md`): the records under
 /// `base` matching `filter` (pruned by `template`, read body-less, the filter
 /// applied in the core — the forms `record_query` takes) folded in canonical
@@ -2172,6 +2238,7 @@ fn _gitsheets(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(record_query_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(record_aggregate, m)?)?;
     m.add_function(wrap_pyfunction!(rollup_status, m)?)?;
+    m.add_function(wrap_pyfunction!(check_records, m)?)?;
     m.add_function(wrap_pyfunction!(tree_read_blob, m)?)?;
     m.add_function(wrap_pyfunction!(tree_entry_hash, m)?)?;
     m.add_function(wrap_pyfunction!(blob_read, m)?)?;

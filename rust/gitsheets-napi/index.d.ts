@@ -44,6 +44,13 @@ export interface JsValidationIssue {
    * verification — specs/behaviors/contracts.md "Consumer verification").
    */
   record?: string
+  /**
+   * Reference issues (`source: 'reference'`, specs/behaviors/references.md):
+   * the referring sheet, the target sheet, and the unresolved value.
+   */
+  sheet?: string
+  target?: string
+  value?: string
 }
 /**
  * Render a path template against a **batch** of records, returning one path per
@@ -61,8 +68,23 @@ export declare function renderPathsBatch(template: string, records: Array<JsValu
  * `validateRecord`, this returns issues per record so a parity harness can diff
  * the full pass/fail + path/keyword picture against `ajv`. A schema that won't
  * compile surfaces as a structured, typed `ConfigError` (`config_invalid`).
+ *
+ * `source` says where the schema was read from — the config's tree path in a
+ * tree of a repository — so its file `$ref`s resolve
+ * (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
+ * a file `$ref` is `config_invalid`.
  */
-export declare function validateBatch(schema: JsValue, records: Array<JsValue>): Array<Array<JsValidationIssue>>
+export declare function validateBatch(schema: JsValue, records: Array<JsValue>, source?: JsSchemaSource | undefined | null): Array<Array<JsValidationIssue>>
+/**
+ * Where a schema was read from: `configPath` (the sheet config's tree path)
+ * in the tree `treeRef` (a tree, commit, or ref) of the repository at
+ * `gitDir`.
+ */
+export interface JsSchemaSource {
+  gitDir: string
+  treeRef: string
+  configPath: string
+}
 /**
  * The contract identity primitive (specs/behaviors/contracts.md "Canonical
  * form" / "Contract identity"): canonicalize `input` → SHA-256 hex of the
@@ -471,6 +493,11 @@ export declare function rollupAggregate(gitDir: string, treeRef: string, name: s
  * rollup --check`. Writes nothing.
  */
 export declare function rollupStatus(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsRollupEntry>
+/**
+ * The whole-sheet check (schema + references) at `treeRef` — `git sheet
+ * check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+ */
+export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsValidationIssue>
 /** Options for [`sync_branch`]. */
 export interface JsSyncOptions {
   /** Local branch (bare name or qualified ref). */
@@ -737,6 +764,13 @@ export declare class CoreTransaction {
    */
   stageUpsert(name: string): JsStageOutcome
   /**
+   * The JSON-Schema layer alone against the opened sheet's effective schema
+   * (contracts + `[gitsheet.schema]`, schema files resolved from this
+   * transaction's tree): the issues, empty when valid. Non-mutating. The
+   * host runs it before a consumer Standard Schema validator.
+   */
+  validateShape(name: string, record: JsValue): Array<JsValidationIssue>
+  /**
    * Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
    * then a byte comparison to the existing blob. Non-mutating.
    */
@@ -843,6 +877,11 @@ export declare class CoreTransaction {
    * non-rollup sheet.
    */
   rollupStatus(name: string): Array<JsRollupEntry>
+  /**
+   * The whole-sheet check (schema + references) over this transaction's
+   * tree, writing nothing (specs/behaviors/references.md).
+   */
+  checkRecords(name: string, openRoot: string): Array<JsValidationIssue>
   /** The parent commit hash captured at open (null on a fresh repo). */
   parentCommitHash(): string | null
   /**

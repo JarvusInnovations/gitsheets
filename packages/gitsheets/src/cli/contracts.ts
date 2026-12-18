@@ -30,7 +30,7 @@ import type { ValidationIssue } from '../errors.js';
 import { openRepo } from '../repository.js';
 import type { RecordLike } from '../path-template/index.js';
 import { parseToml, stringifyRecord } from '../toml.js';
-import type { JSONSchema } from '../validation.js';
+import type { JSONSchema, SchemaSource } from '../validation.js';
 import { buildTxOpts, openCliRepo, readRef, type GlobalArgs } from './shared.js';
 
 const exec = promisify(execFile);
@@ -239,9 +239,10 @@ function streamValidateBatch(
   records: RecordLike[],
   label: (record: RecordLike, index: number) => string,
   prefix: string,
+  source: SchemaSource,
 ): boolean {
   if (records.length === 0) return false;
-  const issuesPerRecord = callCore(() => addon.validateBatch(schema, records)) as ValidationIssue[][];
+  const issuesPerRecord = callCore(() => addon.validateBatch(schema, records, source)) as ValidationIssue[][];
   let anyFailed = false;
   issuesPerRecord.forEach((issues, i) => {
     if (issues.length === 0) return;
@@ -322,6 +323,7 @@ async function runContractsAdopt(argv: AdoptArgs): Promise<void> {
         records,
         (r, i) => `${sheetName} ${recordPathOf(r) ?? `#${i}`}`,
         'contracts adopt',
+        { gitDir: repo.gitDir, treeRef: ref, configPath: sheet.configPath },
       );
       if (failed) anyFailed = true;
     }
@@ -417,6 +419,7 @@ async function runContractsVerify(argv: VerifyArgs): Promise<void> {
       records,
       (r, i) => `${sheetName} ${recordPathOf(r) ?? `#${i}`}`,
       'contracts verify',
+      { gitDir: repo.gitDir, treeRef: ref, configPath: sheet.configPath },
     );
     if (failed) hardFailure = true;
 

@@ -65,6 +65,10 @@ Before a transaction's tree is committed, gitsheets regenerates the rollup recor
 
 "Changed" is always measured against the new commit's **first parent**. [Additional parents](#additional-parents) never feed the pass. In [replace mode](#replacing-the-tip) the pass also regenerates every partition the replaced commit changed relative to that same first parent, so a replacement that reverts part of the replaced commit's work does not inherit a rollup computed from records that are no longer there.
 
+### Reference pass
+
+After the rollup pass, and before the tree is written, gitsheets checks the [references](references.md) the transaction could have broken: every reference held by a record it wrote must resolve in the resulting tree, and every target it removed or re-identified must no longer be referenced. A failure is `ValidationError` (`reference_unresolved`) and aborts the commit like any other: no commit, no ref movement. A tree in which no sheet declares a reference costs one scan of the sheet configs. As with the rollup pass, "removed" and "written" are measured against the new commit's **first parent**; in [replace mode](#replacing-the-tip) that is the replaced tip's first parent, so the replaced commit's own changes are checked again.
+
 ## Commit message format
 
 ```text
@@ -292,5 +296,6 @@ The v1.0 design (this spec + [#129](https://github.com/JarvusInnovations/gitshee
 - [api/cli.md](../api/cli.md), [api/axi.md](../api/axi.md) — `--trailer`, `--also-parent`, `--replace`, `commit`, `head`
 - [push-sync.md](push-sync.md) — `push --to`, and why `sync` / `merge` are not for a branch with additional parents
 - [rollups.md](rollups.md) — the rollup pass in replace mode
+- [references.md](references.md) — the reference pass
 - [GitHub #129](https://github.com/JarvusInnovations/gitsheets/issues/129) — implementation issue
 - [GitHub PR #38](https://github.com/JarvusInnovations/gitsheets/pull/38) — historical prototype

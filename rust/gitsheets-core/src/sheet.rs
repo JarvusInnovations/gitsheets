@@ -163,6 +163,10 @@ impl Sheet {
         let raw = canonical::parse(&text)?;
         let config = config::parse_config(&raw, config_blob_path)?;
 
+        // Reference declarations: targets present, no body fields, not on a
+        // rollup sheet (specs/behaviors/references.md "Config rules").
+        crate::reference::validate_declarations(ctx, tree, config_blob_path, &config)?;
+
         let base = join_path(&[open_root, &config.root, prefix]);
 
         let mut engine = Engine::new()?;
@@ -192,6 +196,7 @@ impl Sheet {
             ctx,
             tree,
             open_root,
+            config_blob_path,
             &config.implements,
             &config.schema,
         )?;
@@ -250,6 +255,19 @@ impl Sheet {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The JSON-Schema layer alone — the sheet's effective schema (declared
+    /// contracts composed with `[gitsheet.schema]`, its schema files resolved
+    /// from the tree the sheet was opened on) — returning every issue (empty ⇒
+    /// valid, or no schema). For a host that runs its consumer validator
+    /// between this layer and the write pipeline
+    /// (`specs/behaviors/validation.md` "Order").
+    pub fn validate_shape(&self, record: &Value) -> Vec<crate::error::ValidationIssue> {
+        match &self.schema {
+            Some(schema) => schema.validate(record),
+            None => Vec::new(),
+        }
     }
 
     pub fn config(&self) -> &SheetConfig {

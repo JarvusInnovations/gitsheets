@@ -42,7 +42,32 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### Contract assertions beyond record shape
 
 - **What:** Contracts asserting sheet-level semantics — path-template/key structure (a consumer doing keyed lookups depends on `${{ slug }}` semantics), required indexes.
-- **Why deferred:** Record schema covers the motivating cases; key-semantics assertions are where scope creep would live. Needs concrete consumer demand first.
+- **Why deferred:** Record schema covers the motivating cases; key-semantics assertions are where scope creep would live. Needs concrete consumer demand first. [References](behaviors/references.md) fall here too: a contract does not carry a sheet's references, because they name sheets of the producer's repository that a consumer does not have.
+
+### Reference expansion on read
+
+- **What:** Reading a record with its references expanded: the organization record in place of its title, on `query` / `get` or as a CLI flag ([behaviors/references.md](behaviors/references.md)).
+- **Why deferred:** v1 references are an integrity rule. Expansion is a read-shape feature with its own questions (depth, cycles, bodies, what a pinned read expands against), and a consumer can look the target up itself in one call. Speculative until a consumer asks.
+
+### Reference cascade rules
+
+- **What:** Per-reference `on delete` behavior beyond refusing: cascade the delete, clear the field, or rewrite the referrers when a target's key or identifying field changes.
+- **Why deferred:** v1 is restrict-only: a delete or re-key that would dangle is refused, and the caller rewrites the referrers in the same transaction. A cascade rewrites records the caller did not name, which is a policy a store should not pick by default ([behaviors/references.md § Principles](behaviors/references.md#principles)). Speculative.
+
+### References across repositories
+
+- **What:** A reference whose target sheet lives in another repository or a data submodule.
+- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative.
+
+### Reference checks on merge and sync
+
+- **What:** Running the reference pass on the tree `repo.merge` / `repo.sync` produce, refusing (or reporting as a conflict) a combination that leaves a reference dangling.
+- **Why deferred:** Each side was checked at its own commit; only the combination can dangle (one side deletes a target, the other adds a referrer). Refusing a merge needs a conflict shape for it, and `checkRecords` already reports the result. Speculative until a consumer hits it.
+
+### Prefix-scoped references
+
+- **What:** References resolved within one `prefix` (one tenant's slice of the target), instead of the target's whole root.
+- **Why deferred:** The pass works from committed configs, which carry no prefix; a per-tenant rule needs the referrer's prefix to be recoverable from its path. Speculative.
 
 ### Persisted indexes
 

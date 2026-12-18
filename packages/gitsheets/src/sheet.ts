@@ -44,8 +44,11 @@ import { Transaction, transactionContext } from './transaction.js';
 
 type CompiledSortPlan = InstanceType<typeof addon.CompiledSortPlan>;
 import {
+  coreReportIssueToIssue,
   validateRecord,
+  validateRecordWith,
   type JSONSchema,
+  type SchemaSource,
   type StandardSchemaV1,
 } from './validation.js';
 import { getFormat, resolveFormatConfig, type Format, type FormatConfig } from './format/index.js';
@@ -67,6 +70,12 @@ export type SortRule =
 export interface SheetFieldConfig {
   /** Optional sort rule for array-valued fields (canonical normalization). */
   readonly sort?: SortRule;
+  /**
+   * Optional reference: the field's values name records of `sheet`, by its
+   * key or by `field`. Checked at commit by the core. See
+   * specs/behaviors/references.md.
+   */
+  readonly reference?: { readonly sheet: string; readonly field?: string };
 }
 
 export interface SheetConfig {
@@ -443,6 +452,14 @@ function parseConfigEntry(
       if (sort !== undefined) {
         validateSortRule(sort, configPath, fname);
         Object.assign(entry, { sort: sort as SortRule });
+      }
+      // The core validates the shape at open; carried here for introspection.
+      const reference = (fcfg as RecordLike)['reference'];
+      if (reference !== undefined && typeof reference === 'object' && reference !== null) {
+        const { sheet, field } = reference as RecordLike;
+        if (typeof sheet === 'string') {
+          Object.assign(entry, { reference: typeof field === 'string' ? { sheet, field } : { sheet } });
+        }
       }
       fieldsClean[fname] = entry;
     }
@@ -1022,6 +1039,38 @@ export class Sheet<T extends RecordLike = RecordLike> {
       return this.#transaction.parentCommitHash ?? EMPTY_TREE_HASH;
     }
     return this.#readRef ?? EMPTY_TREE_HASH;
+  }
+
+  /**
+   * The JSON-Schema and Standard Schema layers, host-side, ahead of the
+   * core's write pipeline (specs/behaviors/validation.md "Order"). The
+   * JSON-Schema step runs where the config was read: a tx-bound sheet through
+   * the core sheet opened on the transaction's tree, a standalone sheet
+   * against its read tree — so the schema's file `$ref`s resolve
+   * ("Schema files").
+   */
+  async #validateHostSide(record: RecordLike, config: SheetConfig): Promise<RecordLike> {
+    if (this.#transaction !== undefined) {
+      this.#ensureCoreSheetOpened();
+      const coreTx = this.#transaction.coreTx;
+      return (await validateRecordWith({
+        record,
+        jsonSchemaIssues: (r) => callCore(() => coreTx.validateShape(this.#name, r)),
+        validator: this.#validator,
+      })) as RecordLike;
+    }
+    const schemaSource: SchemaSource = {
+      gitDir: this.#gitDir,
+      treeRef: this.#configTreeRef(),
+      configPath: this.#configPath,
+    };
+    return (await validateRecord({
+      record,
+      schema: config.schema,
+      schemaSourcePath: this.#configPath,
+      schemaSource,
+      validator: this.#validator,
+    })) as RecordLike;
   }
 
   /** Open this sheet in the bound core transaction (idempotent). Tx-bound only. */
@@ -1819,12 +1868,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     let validated: T = record;
     if (this.#validator !== undefined) {
       const config = await this.readConfig();
-      validated = (await validateRecord({
-        record: stripSymbols(record as RecordLike),
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      })) as T;
+      validated = (await this.#validateHostSide(stripSymbols(record as RecordLike), config)) as T;
       // Carry the original path annotation forward for rename detection.
       const existing = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
       if (typeof existing === 'string') {
@@ -2248,6 +2292,33 @@ export class Sheet<T extends RecordLike = RecordLike> {
     return entries.map((e) => ({ path: e.path, status: e.status as RollupStatusEntry['status'] }));
   }
 
+  /**
+   * Every problem with the records this sheet holds at its read tree, without
+   * writing: each record against the effective JSON Schema, and every
+   * reference against the same tree. Never throws for a bad record; throws
+   * for a bad definition. See specs/api/sheet.md and
+   * specs/behaviors/references.md.
+   */
+  async checkRecords(): Promise<ValidationIssue[]> {
+    const issues =
+      this.#transaction !== undefined
+        ? (this.#ensureCoreSheetOpened(),
+          callCore(() =>
+            this.#transaction!.coreTx.checkRecords(this.#name, openRootFromConfigPath(this.#configPath)),
+          ))
+        : callCore(() =>
+            addon.checkRecords(
+              this.#gitDir,
+              this.#readRef ?? EMPTY_TREE_HASH,
+              this.#name,
+              this.#configPath,
+              openRootFromConfigPath(this.#configPath),
+              this.#prefix,
+            ),
+          );
+    return issues.map(coreReportIssueToIssue);
+  }
+
   /** A rollup sheet's rows, read through its source in the core. */
   #rollupRows(
     coreFilter: RecordLike,
@@ -2361,12 +2432,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // re-runs JSON Schema on the transformed value — cheap, idempotent).
     let input: RecordLike = stripSymbols(record as RecordLike);
     if (this.#validator !== undefined) {
-      input = await validateRecord({
-        record: input,
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      });
+      input = await this.#validateHostSide(input, config);
     }
 
     const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
@@ -2514,12 +2580,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
       (bodyField !== undefined && (record as Record<string, unknown>)[bodyField] === null);
     let input: RecordLike = stripSymbols(record as RecordLike);
     if (this.#validator !== undefined) {
-      input = await validateRecord({
-        record: input,
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      });
+      input = await this.#validateHostSide(input, config);
     }
     const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
     const prevArg = typeof previous === 'string' ? previous : undefined;

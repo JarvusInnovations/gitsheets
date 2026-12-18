@@ -17,6 +17,8 @@
 pub enum IssueSource {
     JsonSchema,
     StandardSchema,
+    /// The commit-time reference pass (`specs/behaviors/references.md`).
+    Reference,
 }
 
 impl IssueSource {
@@ -25,6 +27,7 @@ impl IssueSource {
         match self {
             IssueSource::JsonSchema => "json-schema",
             IssueSource::StandardSchema => "standard-schema",
+            IssueSource::Reference => "reference",
         }
     }
 }
@@ -48,6 +51,22 @@ pub struct ValidationIssue {
     /// structural validation — see `specs/behaviors/contracts.md` "Consumer
     /// verification"). `None` for a single-record write-time issue.
     pub record: Option<String>,
+    /// For a reference issue (`source == Reference`): the referring sheet,
+    /// the target sheet, and the unresolved value. Surfaced flat on the
+    /// bindings as `sheet` / `target` / `value`.
+    pub reference: Option<ReferenceIssue>,
+}
+
+/// The reference-specific fields of a [`ValidationIssue`]
+/// (`specs/behaviors/references.md` "Integrity at commit").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceIssue {
+    /// The referring sheet.
+    pub sheet: String,
+    /// The target sheet.
+    pub target: String,
+    /// The unresolved value, rendered as a string.
+    pub value: String,
 }
 
 /// The error class a variant maps to on the Node surface. These names match the
@@ -96,6 +115,13 @@ pub enum Error {
     // ── ValidationError ──────────────────────────────────────────────────
     /// `validation_failed` — record failed JSON Schema / Standard Schema.
     ValidationFailed {
+        message: String,
+        issues: Vec<ValidationIssue>,
+    },
+    /// `reference_unresolved` — at commit, a written record holds a reference
+    /// naming no target record, or a removed target is still referenced
+    /// (`specs/behaviors/references.md`).
+    ReferenceUnresolved {
         message: String,
         issues: Vec<ValidationIssue>,
     },
@@ -205,6 +231,7 @@ impl Error {
             Error::ConfigMissing { .. } => "config_missing",
             Error::ConfigInvalid { .. } => "config_invalid",
             Error::ValidationFailed { .. } => "validation_failed",
+            Error::ReferenceUnresolved { .. } => "reference_unresolved",
             Error::TransactionInProgress { .. } => "transaction_in_progress",
             Error::TransactionRequired { .. } => "transaction_required",
             Error::ParentMoved { .. } => "parent_moved",
@@ -235,7 +262,9 @@ impl Error {
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::ConfigMissing { .. } | Error::ConfigInvalid { .. } => ErrorClass::ConfigError,
-            Error::ValidationFailed { .. } => ErrorClass::ValidationError,
+            Error::ValidationFailed { .. } | Error::ReferenceUnresolved { .. } => {
+                ErrorClass::ValidationError
+            }
             Error::TransactionInProgress { .. }
             | Error::TransactionRequired { .. }
             | Error::ParentMoved { .. }
@@ -274,6 +303,7 @@ impl Error {
             | Error::ContractMissing { .. }
             | Error::ContractInvalid { .. } => 500,
             Error::ValidationFailed { .. }
+            | Error::ReferenceUnresolved { .. }
             | Error::PathRenderFailed { .. }
             | Error::PathInvalidChars { .. }
             | Error::ContractUnsatisfied { .. }
@@ -300,6 +330,7 @@ impl Error {
             Error::ConfigMissing { message }
             | Error::ConfigInvalid { message }
             | Error::ValidationFailed { message, .. }
+            | Error::ReferenceUnresolved { message, .. }
             | Error::TransactionInProgress { message }
             | Error::TransactionRequired { message }
             | Error::ParentMoved { message }
@@ -331,6 +362,7 @@ impl Error {
     pub fn issues(&self) -> &[ValidationIssue] {
         match self {
             Error::ValidationFailed { issues, .. } => issues,
+            Error::ReferenceUnresolved { issues, .. } => issues,
             Error::ContractUnsatisfied { issues, .. } => issues,
             _ => &[],
         }
@@ -411,6 +443,15 @@ mod tests {
                     issues: vec![],
                 },
                 "validation_failed",
+                ErrorClass::ValidationError,
+                422,
+            ),
+            (
+                Error::ReferenceUnresolved {
+                    message: "x".into(),
+                    issues: vec![],
+                },
+                "reference_unresolved",
                 ErrorClass::ValidationError,
                 422,
             ),
@@ -506,6 +547,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: None,
                 record: None,
+                reference: None,
             }],
         };
         assert_eq!(err.issues().len(), 1);
@@ -535,6 +577,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: Some("example.com/c/v1".into()),
                 record: Some("people/jane".into()),
+                reference: None,
             }],
         };
         assert_eq!(err.issues().len(), 1);

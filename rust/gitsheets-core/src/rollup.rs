@@ -979,7 +979,7 @@ impl Sheet {
 // ── the commit-time pass ───────────────────────────────────────────────────────
 
 /// The id of the subtree at `path` in the tree `root` (`None` when absent).
-fn subtree_at(ctx: &Context<'_>, root: ObjectId, path: &str) -> Result<Option<ObjectId>> {
+pub(crate) fn subtree_at(ctx: &Context<'_>, root: ObjectId, path: &str) -> Result<Option<ObjectId>> {
     let mut tree = MutableTree::new(root);
     let barg = record::base_arg(path);
     match tree.get_subtree(ctx, &barg).map_err(record::map_ht)? {
@@ -1049,7 +1049,7 @@ fn changed_blobs(
 }
 
 /// Changed blob paths under `base` between the trees `old` and `new`.
-fn changed_under(ctx: &Context<'_>, old: ObjectId, new: ObjectId, base: &str) -> Result<BTreeSet<String>> {
+pub(crate) fn changed_under(ctx: &Context<'_>, old: ObjectId, new: ObjectId, base: &str) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     let (o, n) = (subtree_at(ctx, old, base)?, subtree_at(ctx, new, base)?);
     if o != n {

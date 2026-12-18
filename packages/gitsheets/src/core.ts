@@ -196,7 +196,7 @@ export function mapCoreError(raw: StructuredCoreError): GitsheetsError {
         cause: raw,
       });
     case 'ValidationError':
-      return new ValidationError('validation_failed', raw.message, {
+      return new ValidationError(code === 'reference_unresolved' ? code : 'validation_failed', raw.message, {
         issues: raw.issues ?? [],
         cause: raw,
       });

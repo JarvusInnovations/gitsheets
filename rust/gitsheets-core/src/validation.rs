@@ -44,6 +44,8 @@ use jsonschema::{Draft, Validator};
 use serde_json::Value as Json;
 
 use crate::error::{Error, IssueSource, Result, ValidationIssue};
+use crate::schema_refs::{self, SchemaFiles};
+use crate::record::{self, Context, TreeCache};
 use crate::value::Value;
 
 /// A schema compiled once (on sheet-open) and reused to validate every record.
@@ -72,13 +74,57 @@ impl CompiledSchema {
     /// and raise [`Error::ConfigInvalid`] on any keyword outside the known
     /// Draft-07 vocabulary — restoring ajv's strict-mode guard. See
     /// [`reject_unknown_keywords`].
+    ///
+    /// A schema holding a file `$ref` cannot compile here — it needs the tree
+    /// it was read from ([`Self::compile_with_files`]) — and fails with a
+    /// `config_invalid` saying so.
     pub fn compile(schema: &Value) -> Result<Self> {
         let json = value_to_json(schema);
         reject_unknown_keywords(&json)?;
+        schema_refs::require_no_file_refs(&json)?;
         Ok(CompiledSchema {
-            validator: build_validator(&json)?,
+            validator: build_validator(&json, &SchemaFiles::default())?,
             contract_names: Vec::new(),
         })
+    }
+
+    /// [`Self::compile`] for a schema whose file `$ref`s have been loaded from
+    /// its tree ([`schema_refs::load_schema_files`]) —
+    /// `specs/behaviors/validation.md` "Schema files". With an empty `files`
+    /// this is exactly [`Self::compile`] minus the file-ref refusal.
+    pub fn compile_with_files(schema: &Value, files: &SchemaFiles) -> Result<Self> {
+        let json = value_to_json(schema);
+        reject_unknown_keywords(&json)?;
+        if files.is_empty() {
+            schema_refs::require_no_file_refs(&json)?;
+        }
+        Ok(CompiledSchema {
+            validator: build_validator(&json, files)?,
+            contract_names: Vec::new(),
+        })
+    }
+
+    /// Compile `schema` as read from the config blob at `config_path` in the
+    /// tree `tree_ref` of the repository at `git_dir` — the standalone
+    /// validate entry points' `schemaSource`. The repository is opened only
+    /// when the schema holds a file `$ref`; otherwise this is [`Self::compile`].
+    pub fn compile_at(
+        cache: &TreeCache,
+        git_dir: &str,
+        tree_ref: &str,
+        config_path: &str,
+        schema: &Value,
+    ) -> Result<Self> {
+        let json = value_to_json(schema);
+        if schema_refs::require_no_file_refs(&json).is_ok() {
+            return Self::compile(schema);
+        }
+        reject_unknown_keywords(&json)?;
+        let repo = record::open_repo(git_dir)?;
+        let ctx = Context::new(&repo, cache);
+        let mut tree = record::resolve_tree(&repo, tree_ref)?;
+        let files = schema_refs::load_schema_files(&ctx, &mut tree, config_path, &json)?;
+        Self::compile_with_files(schema, &files)
     }
 
     /// Build a compiled schema from an already-checked composed `allOf`
@@ -90,9 +136,13 @@ impl CompiledSchema {
     /// on the whole tree. `contract_names` is the ordered list of declared
     /// contract names, aligned with the first N `allOf` branches (the final
     /// branch is always the local schema).
-    pub(crate) fn compile_composed(json: Json, contract_names: Vec<String>) -> Result<Self> {
+    pub(crate) fn compile_composed(
+        json: Json,
+        contract_names: Vec<String>,
+        files: &SchemaFiles,
+    ) -> Result<Self> {
         Ok(CompiledSchema {
-            validator: build_validator(&json)?,
+            validator: build_validator(&json, files)?,
             contract_names,
         })
     }
@@ -117,6 +167,7 @@ impl CompiledSchema {
                 contract,
                 // Single-record write-time validation — no multi-record report.
                 record: None,
+                reference: None,
             });
         }
         issues
@@ -158,12 +209,15 @@ impl CompiledSchema {
 /// document, configured to mirror the host `ajv` setup (see the module docs):
 /// Draft 7 pinned, formats asserted, unknown formats ignored (not rejected). A
 /// build failure (bad regex, malformed structure, an incoherent composition)
-/// is [`Error::ConfigInvalid`].
-fn build_validator(json: &Json) -> Result<Validator> {
-    jsonschema::options()
+/// is [`Error::ConfigInvalid`]. File `$ref`s resolve through `files` (a no-op
+/// when empty).
+fn build_validator(json: &Json, files: &SchemaFiles) -> Result<Validator> {
+    let opts = jsonschema::options()
         .with_draft(Draft::Draft7)
         .should_validate_formats(true)
-        .should_ignore_unknown_formats(true)
+        .should_ignore_unknown_formats(true);
+    files
+        .configure(opts)
         .build(json)
         .map_err(|e| Error::ConfigInvalid {
             message: format!("schema failed to compile: {e}"),

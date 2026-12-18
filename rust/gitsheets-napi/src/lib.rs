@@ -359,6 +359,11 @@ pub struct JsValidationIssue {
     /// report (`ContractError.issues` from consumer-side contract
     /// verification — specs/behaviors/contracts.md "Consumer verification").
     pub record: Option<String>,
+    /// Reference issues (`source: 'reference'`, specs/behaviors/references.md):
+    /// the referring sheet, the target sheet, and the unresolved value.
+    pub sheet: Option<String>,
+    pub target: Option<String>,
+    pub value: Option<String>,
 }
 
 /// Marshal a core `ValidationIssue` to its napi wire shape. Shared by
@@ -372,6 +377,9 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         code: issue.code,
         contract: issue.contract,
         record: issue.record,
+        sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
+        target: issue.reference.as_ref().map(|r| r.target.clone()),
+        value: issue.reference.map(|r| r.value),
     }
 }
 
@@ -407,13 +415,29 @@ pub fn render_paths_batch(env: Env, template: String, records: Vec<JsValue>) -> 
 /// `validateRecord`, this returns issues per record so a parity harness can diff
 /// the full pass/fail + path/keyword picture against `ajv`. A schema that won't
 /// compile surfaces as a structured, typed `ConfigError` (`config_invalid`).
+///
+/// `source` says where the schema was read from — the config's tree path in a
+/// tree of a repository — so its file `$ref`s resolve
+/// (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
+/// a file `$ref` is `config_invalid`.
 #[napi]
 pub fn validate_batch(
     env: Env,
     schema: JsValue,
     records: Vec<JsValue>,
+    source: Option<JsSchemaSource>,
 ) -> Result<Vec<Vec<JsValidationIssue>>> {
-    let compiled = match CompiledSchema::compile(&schema.0) {
+    let compiled = match source {
+        None => CompiledSchema::compile(&schema.0),
+        Some(src) => CompiledSchema::compile_at(
+            tree_cache(),
+            &src.git_dir,
+            &src.tree_ref,
+            &src.config_path,
+            &schema.0,
+        ),
+    };
+    let compiled = match compiled {
         Ok(c) => c,
         Err(err) => return Err(raise_core_error(&env, &err)),
     };
@@ -423,6 +447,16 @@ pub fn validate_batch(
         out.push(issues);
     }
     Ok(out)
+}
+
+/// Where a schema was read from: `configPath` (the sheet config's tree path)
+/// in the tree `treeRef` (a tree, commit, or ref) of the repository at
+/// `gitDir`.
+#[napi(object)]
+pub struct JsSchemaSource {
+    pub git_dir: String,
+    pub tree_ref: String,
+    pub config_path: String,
 }
 
 /// The contract identity primitive (specs/behaviors/contracts.md "Canonical
@@ -1808,6 +1842,11 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
             if let Some(r) = &issue.record {
                 io.set_named_property("record", env.create_string(r)?)?;
             }
+            if let Some(r) = &issue.reference {
+                io.set_named_property("sheet", env.create_string(&r.sheet)?)?;
+                io.set_named_property("target", env.create_string(&r.target)?)?;
+                io.set_named_property("value", env.create_string(&r.value)?)?;
+            }
             arr.set_element(i as u32, io)?;
         }
         obj.set_named_property("issues", arr)?;
@@ -2089,6 +2128,19 @@ impl CoreTransaction {
             blob_hash: outcome.blob_hash,
             path: outcome.path,
         })
+    }
+
+    /// The JSON-Schema layer alone against the opened sheet's effective schema
+    /// (contracts + `[gitsheet.schema]`, schema files resolved from this
+    /// transaction's tree): the issues, empty when valid. Non-mutating. The
+    /// host runs it before a consumer Standard Schema validator.
+    #[napi]
+    pub fn validate_shape(&mut self, name: String, record: JsValue) -> Result<Vec<JsValidationIssue>> {
+        let sheet = self
+            .sheets
+            .get(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        Ok(sheet.validate_shape(&record.0).into_iter().map(issue_to_js).collect())
     }
 
     /// Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
@@ -2574,6 +2626,24 @@ impl CoreTransaction {
         survey_entries(&env, sheet, &ctx, tree, &name)
     }
 
+    /// The whole-sheet check (schema + references) over this transaction's
+    /// tree, writing nothing (specs/behaviors/references.md).
+    #[napi]
+    pub fn check_records(&mut self, env: Env, name: String, open_root: String) -> Result<Vec<JsValidationIssue>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        match gitsheets_core::reference::check_records(&ctx, tree, sheet, &open_root) {
+            Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+            Err(err) => Err(raise_core_error(&env, &err)),
+        }
+    }
+
     /// The parent commit hash captured at open (null on a fresh repo).
     #[napi]
     pub fn parent_commit_hash(&self) -> Option<String> {
@@ -2782,6 +2852,28 @@ pub fn rollup_status(
     let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
     let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
     survey_entries(&env, &mut sheet, &ctx, &mut tree, &name)
+}
+
+/// The whole-sheet check (schema + references) at `treeRef` — `git sheet
+/// check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+#[napi]
+pub fn check_records(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+) -> Result<Vec<JsValidationIssue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    match gitsheets_core::reference::check_records(&ctx, &mut tree, &sheet, &open_root) {
+        Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
 }
 
 // ── repo.sync() — the object-database half (specs/behaviors/push-sync.md) ──────

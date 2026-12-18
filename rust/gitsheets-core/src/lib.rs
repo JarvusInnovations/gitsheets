@@ -32,7 +32,9 @@ pub mod merge;
 pub mod path_template;
 pub mod query;
 pub mod record;
+pub mod reference;
 pub mod rollup;
+pub mod schema_refs;
 pub mod sheet;
 pub mod store;
 pub mod sync;
@@ -43,13 +45,13 @@ pub mod value;
 pub use aggregate::{Aggregates, AggregateSpec, Form};
 pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
-pub use config::{FieldConfig, FormatConfig, FormatKind, SheetConfig, SortDir, SortRule};
+pub use config::{FieldConfig, FormatConfig, FormatKind, ReferenceConfig, SheetConfig, SortDir, SortRule};
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
     verify_sheet_contract, ConformanceReport, ContractHashInput, Rung, VerifyMode,
 };
 pub use diff::{apply_merge_patch, create_patch, MergePatch, PatchOp, PatchOpKind, PatchValue};
-pub use error::{Error, ErrorClass, IssueSource, Result, ValidationIssue};
+pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, ValidationIssue};
 pub use index::{MultiIndex, UniqueIndex};
 pub use merge::{merge_record_texts, merge_sheets, merge_values, MergeConflict, MergeOptions, MergeOutcome, MergeResult, Prefer, RecordMergeOutcome};
 pub use query::{matches as query_matches, query_candidate_paths, query_records, Filter, FilterPred};
@@ -91,6 +93,24 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("pattern".into()),
                 contract: None,
                 record: None,
+                reference: None,
+            }],
+        },
+        "reference_unresolved" => Error::ReferenceUnresolved {
+            message: msg,
+            issues: vec![ValidationIssue {
+                path: vec!["organization".into()],
+                message: "organization: \"Nobody\" matches no organizations record (by title)".into(),
+                source: IssueSource::Reference,
+                schema_path: None,
+                code: Some("reference".into()),
+                contract: None,
+                record: Some("zip-codes".into()),
+                reference: Some(ReferenceIssue {
+                    sheet: "datasets".into(),
+                    target: "organizations".into(),
+                    value: "Nobody".into(),
+                }),
             }],
         },
         "transaction_in_progress" => Error::TransactionInProgress { message: msg },
@@ -138,6 +158,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("pattern".into()),
                 contract: Some("example.com/contracts/v1".into()),
                 record: Some("people/jane".into()),
+                reference: None,
             }],
         },
         "aggregation_failed" => Error::AggregationFailed {
@@ -170,6 +191,7 @@ mod tests {
             "config_missing",
             "config_invalid",
             "validation_failed",
+            "reference_unresolved",
             "transaction_in_progress",
             "transaction_required",
             "parent_moved",
@@ -198,3 +220,6 @@ mod tests {
 
 #[cfg(test)]
 mod commit_shape_tests;
+
+#[cfg(test)]
+mod schema_refs_tests;
