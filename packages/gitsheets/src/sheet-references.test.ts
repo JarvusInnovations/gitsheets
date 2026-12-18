@@ -129,3 +129,78 @@ describe('references', () => {
     expect(config.fields['category']?.reference).toEqual({ sheet: 'cats' });
   });
 });
+
+// References alongside a schema held in a JSON file (`$ref`, validation.md
+// "Schema files"): both checks see the same tree.
+describe('references with a $ref schema file', () => {
+  const REF_FILES: Record<string, string> = {
+    '.gitsheets/schemas/dataset.schema.json': JSON.stringify({
+      type: 'object',
+      required: ['slug', 'organization'],
+      properties: { slug: { type: 'string' }, organization: { type: 'string' }, year: { type: 'integer' } },
+    }),
+    '.gitsheets/datasets.toml':
+      "[gitsheet]\nroot = 'datasets'\npath = '${{ slug }}'\n\n[gitsheet.fields.organization]\nreference = { sheet = 'orgs', field = 'title' }\n\n[gitsheet.schema]\n\"$ref\" = './schemas/dataset.schema.json'\n",
+  };
+
+  it('checkRecords validates through the schema file and resolves references, standing and tx-bound', async () => {
+    const fixture = await seed({
+      ...REF_FILES,
+      'datasets/trees.toml': 'organization = "City of Philadelphia"\nslug = "trees"\n',
+      'datasets/bad.toml': 'organization = "Gone"\nslug = "bad"\nyear = "1999"\n',
+    });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const summary = (issues: { record?: string; path: string[]; source: string }[]) =>
+      issues.map((i) => `${i.record}:${i.path.join('.')}:${i.source}`);
+    const expected = ['bad:year:json-schema', 'bad:organization:reference'];
+    expect(summary(await (await repo.openSheet('datasets')).checkRecords())).toEqual(expected);
+    let txIssues: { record?: string; path: string[]; source: string }[] = [];
+    await repo.transact({ message: 'peek' }, async (tx) => {
+      txIssues = await tx.sheet('datasets').checkRecords();
+    });
+    expect(summary(txIssues)).toEqual(expected);
+  });
+
+  it('a tx-bound write is shape-checked through the file and reference-checked at commit, in one transaction', async () => {
+    const fixture = await seed(REF_FILES);
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+
+    // Target and referrer together: both checks pass.
+    const ok = await repo.transact({ message: 'add' }, async (tx) => {
+      await tx.sheet('orgs').upsert({ slug: 'patco', title: 'PATCO' });
+      await tx.sheet('datasets').upsert({ slug: 'rail', organization: 'PATCO', year: 2020 });
+    });
+    expect(ok.commitHash).toMatch(/^[0-9a-f]{40}$/);
+
+    // The schema file's shape rule fails the write itself.
+    const shape = await repo
+      .transact({ message: 'bad shape' }, async (tx) => {
+        await tx.sheet('datasets').upsert({ slug: 'bus', organization: 'PATCO', year: 'soon' });
+      })
+      .catch((e: unknown) => e);
+    expect((shape as ValidationError).code).toBe('validation_failed');
+
+    // Shape-valid but dangling: refused at commit.
+    const dangling = await repo
+      .transact({ message: 'dangling' }, async (tx) => {
+        await tx.sheet('datasets').upsert({ slug: 'bus', organization: 'Nobody', year: 2021 });
+      })
+      .catch((e: unknown) => e);
+    expect((dangling as ValidationError).code).toBe('reference_unresolved');
+
+    // A schema file written earlier in the same transaction governs the write,
+    // and the reference pass still runs on the result.
+    const tightened = JSON.stringify({
+      type: 'object',
+      required: ['slug', 'organization', 'year'],
+      properties: { slug: { type: 'string' }, organization: { type: 'string' }, year: { type: 'integer' } },
+    });
+    const missingYear = await repo
+      .transact({ message: 'tighten' }, async (tx) => {
+        tx.writeFile('.gitsheets/schemas/dataset.schema.json', tightened);
+        await tx.sheet('datasets').upsert({ slug: 'bus', organization: 'PATCO' });
+      })
+      .catch((e: unknown) => e);
+    expect((missingYear as ValidationError).code).toBe('validation_failed');
+  });
+});

@@ -111,3 +111,35 @@ def test_check_records_reports_dangling_references(repo):
         ("old", ["organization"], "reference", "Gone")
     ]
     assert gitsheets.check_records(git_dir, "HEAD", "orgs") == []
+
+
+def test_check_records_and_a_write_resolve_a_schema_file(repo):
+    """check_records and a transact write both validate through a `$ref`
+    schema file read from the tree, alongside the reference pass."""
+    git_dir = os.path.join(repo, ".git")
+    os.makedirs(os.path.join(repo, ".gitsheets", "schemas"))
+    with open(os.path.join(repo, ".gitsheets", "schemas", "dataset.schema.json"), "w") as fh:
+        fh.write('{"type": "object", "required": ["slug"], "properties": {"slug": {"type": "string"}, "year": {"type": "integer"}}}')
+    with open(os.path.join(repo, ".gitsheets", "datasets.toml"), "a") as fh:
+        fh.write("\n[gitsheet.schema]\n\"$ref\" = './schemas/dataset.schema.json'\n")
+    with open(os.path.join(repo, "datasets", "y.toml"), "w") as fh:
+        fh.write('organization = "City of Philadelphia"\nslug = "y"\nyear = "1999"\n')
+    _git(["add", "."], cwd=repo)
+    _git(["commit", "-q", "-m", "schema file"], cwd=repo)
+
+    issues = gitsheets.check_records(git_dir, "HEAD", "datasets")
+    assert [(i["record"], i["path"], i["source"]) for i in issues] == [
+        ("old", ["organization"], "reference"),
+        ("y", ["year"], "json-schema"),
+    ]
+
+    with pytest.raises(gitsheets.ValidationError) as e:
+        with _tx(git_dir) as tx:
+            tx.open_sheet("datasets", ".gitsheets/datasets.toml")
+            tx.upsert("datasets", {"slug": "z", "organization": "City of Philadelphia", "year": "soon"})
+    assert e.value.code == "validation_failed"
+    with pytest.raises(gitsheets.ValidationError) as e:
+        with _tx(git_dir) as tx:
+            tx.open_sheet("datasets", ".gitsheets/datasets.toml")
+            tx.upsert("datasets", {"slug": "z", "organization": "Nobody", "year": 2020})
+    assert e.value.code == "reference_unresolved"

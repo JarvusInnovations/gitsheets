@@ -277,3 +277,55 @@ describe('CLI check <sheet> (no file) — committed records, schema + references
     );
   });
 });
+
+describe('CLI check argument handling (file vs. whole sheet)', () => {
+  async function seedRef(): Promise<TestRepoHandle> {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    const files: Record<string, string> = {
+      '.gitsheets/schemas/item.schema.json': JSON.stringify({
+        type: 'object',
+        required: ['slug'],
+        properties: { slug: { type: 'string' }, n: { type: 'integer' } },
+      }),
+      '.gitsheets/items.toml': "[gitsheet]\nroot = 'items'\npath = '${{ slug }}'\n\n[gitsheet.schema]\n\"$ref\" = './schemas/item.schema.json'\n",
+      'items/a.toml': 'n = 1\nslug = "a"\n',
+      'items/b.toml': 'n = "x"\nslug = "b"\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(join(fixture.path, path, '..'), { recursive: true });
+      await writeFile(join(fixture.path, path), text);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'seed');
+    return fixture;
+  }
+
+  it('check <sheet> validates committed records through a $ref schema file', async () => {
+    const fixture = await seedRef();
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'check', 'items']);
+    const { stdout } = cap.restore();
+    expect(code).toBe(22);
+    expect(stdout).toMatch(/^b: n: /);
+    expect(stdout.trim().split('\n')).toHaveLength(1);
+  });
+
+  it('check <sheet> <file> still checks one working-tree file through the same schema', async () => {
+    const fixture = await seedRef();
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'check', 'items', join(fixture.path, 'items', 'a.toml')]);
+    const { stdout } = cap.restore();
+    expect(code).toBe(0);
+    expect(stdout).toContain('ok');
+  });
+
+  it('check <sheet> --fix without a file is a usage error', async () => {
+    const fixture = await seedRef();
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'check', 'items', '--fix']);
+    const { stderr } = cap.restore();
+    expect(code).toBe(2);
+    expect(stderr).toContain('check --fix needs a file');
+  });
+});
