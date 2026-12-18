@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -931,10 +931,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#validaterecord-record-schema-validator" class="md-nav__link">
+  <a href="#validaterecord-record-schema-validator-schemasource" class="md-nav__link">
     <span class="md-ellipsis">
       
-        validateRecord({ record, schema, validator? })
+        validateRecord({ record, schema, validator?, schemaSource? })
       
     </span>
   </a>
@@ -1644,10 +1644,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#validaterecord-record-schema-validator" class="md-nav__link">
+  <a href="#validaterecord-record-schema-validator-schemasource" class="md-nav__link">
     <span class="md-ellipsis">
       
-        validateRecord({ record, schema, validator? })
+        validateRecord({ record, schema, validator?, schemaSource? })
       
     </span>
   </a>
@@ -2320,8 +2320,8 @@
 <h2 id="utility">Utility<a class="headerlink" href="#utility" title="Permanent link"> ¶</a></h2>
 <h3 id="mergepatchtarget-patch"><code>mergePatch(target, patch)</code><a class="headerlink" href="#mergepatchtarget-patch" title="Permanent link"> ¶</a></h3>
 <p>RFC 7396 JSON Merge Patch as a pure function. Useful when you want the patch semantic without going through <code>Sheet.patch</code>. See <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/patch-semantics.md"><code>specs/behaviors/patch-semantics.md</code></a>.</p>
-<h3 id="validaterecord-record-schema-validator"><code>validateRecord({ record, schema, validator? })</code><a class="headerlink" href="#validaterecord-record-schema-validator" title="Permanent link"> ¶</a></h3>
-<p>Run the same validation pipeline <code>Sheet.upsert</code> uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws <code>ValidationError</code> on failure. See <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md"><code>specs/behaviors/validation.md</code></a>.</p>
+<h3 id="validaterecord-record-schema-validator-schemasource"><code>validateRecord({ record, schema, validator?, schemaSource? })</code><a class="headerlink" href="#validaterecord-record-schema-validator-schemasource" title="Permanent link"> ¶</a></h3>
+<p>Run the same validation pipeline <code>Sheet.upsert</code> uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws <code>ValidationError</code> on failure. When <code>schema</code> has a <code>$ref</code> to a <a href="../validation/#schema-files">schema file</a>, pass <code>schemaSource: { gitDir, treeRef, configPath }</code> (the repository, the tree or commit the config was read from, and the config&rsquo;s path in it) so the ref resolves; without it such a schema throws <code>ConfigError(config_invalid)</code>. See <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md"><code>specs/behaviors/validation.md</code></a>.</p>
 <h3 id="canonicalcontracthashinput-options"><code>canonicalContractHash(input, options?)</code><a class="headerlink" href="#canonicalcontracthashinput-options" title="Permanent link"> ¶</a></h3>
 <p>The <a href="../contracts/">contract</a> identity primitive: canonicalize a contract document — parsed data, or JSON/TOML text with <code>{ format }</code> — through the canonical TOML encoder and return the SHA-256 hex of the resulting bytes. Two parties holding the same logical document compute the same hash regardless of serialization.</p>
 <h3 id="toml-round-tripping">TOML round-tripping<a class="headerlink" href="#toml-round-tripping" title="Permanent link"> ¶</a></h3>

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -630,6 +630,17 @@
     <span class="md-ellipsis">
       
         TOML conventions for JSON Schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#schema-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema files
       
     </span>
   </a>
@@ -1234,6 +1245,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#schema-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema files
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1399,6 +1421,24 @@ with no exemption list. See
 <li><strong>Escape hatch:</strong> for deeply nested schemas that get awkward in TOML, set <code>[gitsheet.schema] = { $ref = './schemas/&lt;sheet&gt;.schema.json' }</code> and put the full schema in a JSON file alongside.</li>
 </ul>
 <p>The single-TOML-file approach is the default. Use the JSON-file escape hatch sparingly.</p>
+<h3 id="schema-files">Schema files<a class="headerlink" href="#schema-files" title="Permanent link"> ¶</a></h3>
+<p>A <code>$ref</code> that doesn&rsquo;t start with <code>#</code> loads a JSON file from the same git tree as the sheet config:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># .gitsheets/items.toml</span>
+<span class="k">[gitsheet]</span>
+<span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'items'</span>
+<span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'${{ slug }}'</span>
+
+<span class="k">[gitsheet.schema]</span>
+<span class="s2">"$ref"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'./schemas/item.schema.json'</span><span class="w">   </span><span class="c1"># → .gitsheets/schemas/item.schema.json</span>
+</code></pre></div>
+<ul>
+<li>The path is relative to the file holding the <code>$ref</code>: the sheet config, or the schema file for a <code>$ref</code> inside one. <code>./x.json</code>, <code>x.json</code> and <code>../schemas/x.json</code> all work, with an optional <code>#/definitions/...</code> fragment. Schema files can <code>$ref</code> other schema files.</li>
+<li>Files are read from the commit the sheet reads (inside a transaction, from the transaction&rsquo;s tree), never from your working directory. <strong>Commit the schema file</strong> before it takes effect.</li>
+<li>Not supported, and reported as <code>ConfigError(config_invalid)</code> when the sheet opens: URLs (<code>https://...</code>, <code>file:...</code>), absolute paths (<code>/schemas/x.json</code>), paths that leave the repository tree, missing files, and files that aren&rsquo;t JSON.</li>
+<li>Schema files get the same strict-mode keyword check as <code>[gitsheet.schema]</code>.</li>
+<li>When the whole schema is a <code>$ref</code>, the <code>required</code> list your path template needs lives in the referenced file.</li>
+<li><code>validateRecord({ record, schema })</code> on its own can&rsquo;t know where a schema came from. Pass <code>schemaSource: { gitDir, treeRef, configPath }</code> when the schema has file refs.</li>
+</ul>
 <h2 id="validation-engine">Validation engine<a class="headerlink" href="#validation-engine" title="Permanent link"> ¶</a></h2>
 <ul>
 <li><strong><code>ajv</code></strong> in <code>strict: true</code> mode. Unknown JSON Schema keywords produce a <code>ConfigError(config_invalid)</code> at sheet-open time rather than silently being ignored.</li>

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1749,7 +1749,9 @@ gitsheets<span class="w"> </span>upsert<span class="w"> </span>users<span class=
 gitsheets<span class="w"> </span>upsert<span class="w"> </span>users<span class="w"> </span>users.toml<span class="w"> </span>--format<span class="o">=</span>toml
 </code></pre></div>
 <p><code>input</code> is inline JSON (single record <code>{...}</code> or array <code>[{...}, ...]</code>),
-a file path, or <code>-</code> for stdin.</p>
+a file path, or <code>-</code> for stdin (leaving <code>input</code> off also reads stdin). JSON
+input from a file or stdin can also be JSON Lines, one record per line, as in
+a <code>.jsonl</code> file.</p>
 <p>Flags:</p>
 <ul>
 <li><code>--format &lt;json|toml|csv&gt;</code> — input format. Default: inferred from extension (<code>*.toml</code> → TOML, <code>*.csv</code> → CSV), otherwise JSON.</li>
