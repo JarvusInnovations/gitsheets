@@ -1,10 +1,11 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/validation.md
   - specs/api/python-binding.md
 issues: [391]
+pr: 394
 ---
 
 # Plan: schema `$ref` to a JSON file (#391)
@@ -56,13 +57,13 @@ or working-directory fetch.
 
 ## Validation
 
-- [ ] A failing test reproduces #391 first (CLI upsert into a root-`$ref` sheet), then passes.
-- [ ] Core tests: root `$ref`, nested `$ref` with fragment, `../` outside `.gitsheets/`, a file referencing another file, a cycle; each refused form gives `config_invalid` naming the `$ref`; a typo'd keyword in a file is refused; template coherence reads the referenced `required`.
-- [ ] Refs resolve from the commit, not the working directory (an uncommitted edit to the file has no effect).
-- [ ] Node: `Sheet.upsert` with and without a Standard Schema validator, `validateRecord` with `schemaSource`, and without it (clear `config_invalid`).
-- [ ] CLI `upsert` exits non-zero on a schema compile error (the issue saw exit 0).
-- [ ] Python: a transaction upsert into a `$ref` sheet, and `validate_batch` with the location arguments.
-- [ ] Full checks pass: `cargo test -p gitsheets-core`, clippy, napi `npm test`, `npm run build`, `npm run type-check`, `npm test`, Python `pytest`.
+- [x] A failing test reproduces #391 first (CLI upsert into a root-`$ref` sheet), then passes.
+- [x] Core tests: root `$ref`, nested `$ref` with fragment, `../` outside `.gitsheets/`, a file referencing another file, a cycle; each refused form gives `config_invalid` naming the `$ref`; a typo'd keyword in a file is refused; template coherence reads the referenced `required`.
+- [x] Refs resolve from the commit, not the working directory (an uncommitted edit to the file has no effect).
+- [x] Node: `Sheet.upsert` with and without a Standard Schema validator, `validateRecord` with `schemaSource`, and without it (clear `config_invalid`).
+- [x] CLI `upsert` exits non-zero on a schema compile error (the issue saw exit 0).
+- [x] Python: a transaction upsert into a `$ref` sheet, and `validate_batch` with the location arguments.
+- [x] Full checks pass: `cargo test -p gitsheets-core`, clippy, napi `npm test`, `npm run build`, `npm run type-check`, `npm test`, Python `pytest`.
 
 ## Risks / unknowns
 
@@ -74,4 +75,30 @@ or working-directory fetch.
 
 ## Notes
 
+- **Reproduced first.** The new core tests run against the unfixed core
+  failed with the issue's exact "No base URI is available"; the CLI repro from
+  the issue now upserts.
+- **Tx-bound host step goes through the core sheet.** Approach item 3 said
+  every host site passes `schemaSource`; while building it, the tx-bound
+  sites turned out to read config from the transaction's tree
+  (`plans/tx-sheet-config-from-tx-tree.md`), which a `treeRef` cannot name.
+  So tx-bound sheets run the JSON-Schema step through
+  `CoreTransaction.validateShape` (the opened core sheet's effective schema),
+  and standalone sheets, CLI `check`, `contracts adopt` / `verify` and the
+  AXI commands pass `schemaSource`. A side effect, in line with
+  validation.md "Rule": on a tx-bound sheet with a consumer validator,
+  declared contracts now run before that validator, not only in the core's
+  later pass. The spec's "Where it resolves" bullet was corrected in the same
+  branch to name the transaction's tree.
+- **Exit code.** The issue saw exit 0; the CLI exits 64 (`ConfigError`) on a
+  schema-file failure here, and a test pins non-zero. The 0 was likely the
+  `npx` wrapper or the shell pipeline in the report.
+- **Not supported, by design:** URI-scheme refs (no fetching), absolute
+  paths, refs above the tree root, TOML schema files, and `$ref` in contract
+  documents (deferred: contract closure vendoring).
+- **Core change, napi release order.** `gitsheets-core` changed, so per the
+  release rules a `core-napi-v*` release must precede the next JS release.
+
 ## Follow-ups
+
+- None.
