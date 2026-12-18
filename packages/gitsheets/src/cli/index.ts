@@ -249,9 +249,12 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   const { repo, sheet } = await loadRepoAndSheet(argv);
   void sheet; // loadRepoAndSheet validates the config exists
   const encoding = resolveEncoding(argv.encoding);
+  // yargs-parser turns a bare `-` positional into `''` (#392); `-` is the
+  // stdin sentinel and never a file name (specs/api/cli.md "upsert").
+  const input = argv.input === '' ? '-' : argv.input;
   const explicitFormat = validateInputFormat(argv.format);
-  const format: InputFormat = explicitFormat ?? inferInputFormat(argv.input);
-  const text = await readInput(argv.input, encoding);
+  const format: InputFormat = explicitFormat ?? inferInputFormat(input);
+  const text = await readInput(input, encoding);
   const records = parseRecords(text, format);
   if (records.length === 0) return;
 
@@ -270,8 +273,8 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   // consumed by the record input.
   const attachmentSources: Record<string, string> = {}; // name → absolute path
   const tmpDirs: string[] = []; // cleanup at end
-  let stdinConsumed = argv.input === '-' || argv.input === undefined;
-  const inputDir = argv.input && argv.input !== '-' ? dirname(argv.input) : process.cwd();
+  let stdinConsumed = input === '-' || input === undefined;
+  const inputDir = input && input !== '-' ? dirname(input) : process.cwd();
   for (const name of attachmentNames) {
     const source = attachmentMap[name]!;
     if (source === '-') {
