@@ -89,7 +89,7 @@ deliberately-different version-source rules:
 
 - **`gitsheets`** (the JS package) — released on **`v*`** tags via the develop→main
   Release-PR flow (`release-prepare`/`-validate`/`-publish` workflows; use the
-  **`release-flow`** skill). Merging the `Release: vX.Y.Z` PR cuts the tag;
+  **`jarvus-release-flow`** skill). Merging the `Release: vX.Y.Z` PR cuts the tag;
   `publish-npm.yml` then builds, tests, and publishes from that tag.
 - **`@gitsheets/core-napi`** (+ its 6 platform packages) — released on
   **`core-napi-v*`** tags via `core-napi.yml`: native per-platform builds + npm
@@ -127,7 +127,7 @@ Rules learned the hard way (v2.3.0's failed publish — see
 
 Sequence for a batch that touches core: merge the feature PRs → tag `core-napi-v*`
 on develop → wait for the 7 packages to land on npm → PR the manifest/lockfile sync →
-merge → run the release-flow skill on the auto-opened `Release: v*` PR. The `py-v*`
+merge → run the jarvus-release-flow skill on the auto-opened `Release: v*` PR. The `py-v*`
 track is independent of this npm sequencing (it builds the core from source at the
 tagged commit) but shares the parity gate: only tag rust-core-green commits.
 

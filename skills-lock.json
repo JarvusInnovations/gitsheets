@@ -1,17 +1,24 @@
 {
-  "version": 2,
   "skills": {
     "jarvus-axi": {
-      "source": "JarvusInnovations/agent-skills",
-      "sourceType": "github",
+      "computedHash": "129c85079e810aae5b48db5da3fe6534f9d4570ef0ebe0dba3b870ae915d769c",
       "skillPath": "skills/jarvus-axi/SKILL.md",
-      "computedHash": "129c85079e810aae5b48db5da3fe6534f9d4570ef0ebe0dba3b870ae915d769c"
+      "source": "JarvusInnovations/agent-skills",
+      "sourceType": "github"
+    },
+    "jarvus-release-flow": {
+      "commit": "cae0c00e74a76792f36a1d7c53ff2c90f7079174",
+      "computedHash": "aa0eb56a4a146c566910e71e7b83c32532c1c8abcc105585cfcb9a8fee1bac8a",
+      "skillPath": "skills/jarvus-release-flow/SKILL.md",
+      "source": "JarvusInnovations/agent-skills",
+      "sourceType": "github"
     },
     "specops": {
-      "source": "JarvusInnovations/specops",
-      "sourceType": "github",
+      "computedHash": "d1ed59e127dfa0ee193faf1ce0ae231e7bc8c0bb2df63cd34b2840d2dea8595d",
       "skillPath": "skills/specops/SKILL.md",
-      "computedHash": "d1ed59e127dfa0ee193faf1ce0ae231e7bc8c0bb2df63cd34b2840d2dea8595d"
+      "source": "JarvusInnovations/specops",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
