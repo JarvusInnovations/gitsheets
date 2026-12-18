@@ -27,6 +27,7 @@ use crate::canonical;
 use crate::error::{Error, Result, ValidationIssue};
 use crate::path_template::is_windows_invalid;
 use crate::record;
+use crate::schema_refs::{self, SchemaFiles};
 use crate::sheet::{join_path, Sheet};
 use crate::validation::{self, CompiledSchema};
 use crate::value::{self, Value};
@@ -333,20 +334,33 @@ pub fn check_contract_document(name: &str, json: &Json) -> Result<()> {
 /// top-level `required` list (local schema + each loaded contract) — the
 /// input to `Sheet::open`'s template-coherence check, gathered here so the
 /// contracts are loaded once.
+///
+/// File `$ref`s in the local schema (`specs/behaviors/validation.md` "Schema
+/// files") are loaded from `tree` relative to `config_path`, and the local
+/// schema's `required` is read through a root `$ref` chain.
 pub(crate) fn compile_effective_schema(
     ctx: &Context<'_>,
     tree: &mut MutableTree,
     open_root: &str,
+    config_path: &str,
     implements: &[String],
     local_schema: &Option<Value>,
 ) -> Result<Option<EffectiveSchema>> {
+    let local_json = local_schema.as_ref().map(validation::value_to_json);
+    let files = match &local_json {
+        Some(json) => {
+            validation::reject_unknown_keywords(json)?;
+            schema_refs::load_schema_files(ctx, tree, config_path, json)?
+        }
+        None => SchemaFiles::default(),
+    };
     if implements.is_empty() {
-        return match local_schema {
-            Some(s) => Ok(Some(EffectiveSchema {
-                compiled: CompiledSchema::compile(s)?,
-                required: top_level_required(&validation::value_to_json(s)),
+        return match (local_schema, &local_json) {
+            (Some(s), Some(json)) => Ok(Some(EffectiveSchema {
+                compiled: CompiledSchema::compile_with_files(s, &files)?,
+                required: schema_refs::root_required(json, &files),
             })),
-            None => Ok(None),
+            _ => Ok(None),
         };
     }
 
@@ -357,22 +371,19 @@ pub(crate) fn compile_effective_schema(
         required.extend(top_level_required(&doc));
         all_of.push(doc);
     }
-    let local_json = match local_schema {
-        Some(s) => {
-            let json = validation::value_to_json(s);
-            validation::reject_unknown_keywords(&json)?;
-            json
-        }
+    let local_json = match local_json {
+        Some(json) => json,
         // No local schema declared: an always-pass schema so `allOf` reduces
         // to exactly the declared contracts' constraints.
         None => Json::Object(serde_json::Map::new()),
     };
-    required.extend(top_level_required(&local_json));
+    required.extend(schema_refs::root_required(&local_json, &files));
     all_of.push(local_json);
 
     let mut composed = serde_json::Map::new();
     composed.insert("allOf".to_string(), Json::Array(all_of));
-    let compiled = CompiledSchema::compile_composed(Json::Object(composed), implements.to_vec())?;
+    let compiled =
+        CompiledSchema::compile_composed(Json::Object(composed), implements.to_vec(), &files)?;
     required.sort();
     required.dedup();
     Ok(Some(EffectiveSchema { compiled, required }))

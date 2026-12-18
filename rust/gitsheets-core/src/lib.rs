@@ -33,6 +33,7 @@ pub mod path_template;
 pub mod query;
 pub mod record;
 pub mod rollup;
+pub mod schema_refs;
 pub mod sheet;
 pub mod store;
 pub mod sync;
@@ -198,3 +199,6 @@ mod tests {
 
 #[cfg(test)]
 mod commit_shape_tests;
+
+#[cfg(test)]
+mod schema_refs_tests;

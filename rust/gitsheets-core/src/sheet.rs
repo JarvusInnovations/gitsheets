@@ -192,6 +192,7 @@ impl Sheet {
             ctx,
             tree,
             open_root,
+            config_blob_path,
             &config.implements,
             &config.schema,
         )?;
@@ -250,6 +251,19 @@ impl Sheet {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The JSON-Schema layer alone — the sheet's effective schema (declared
+    /// contracts composed with `[gitsheet.schema]`, its schema files resolved
+    /// from the tree the sheet was opened on) — returning every issue (empty ⇒
+    /// valid, or no schema). For a host that runs its consumer validator
+    /// between this layer and the write pipeline
+    /// (`specs/behaviors/validation.md` "Order").
+    pub fn validate_shape(&self, record: &Value) -> Vec<crate::error::ValidationIssue> {
+        match &self.schema {
+            Some(schema) => schema.validate(record),
+            None => Vec::new(),
+        }
     }
 
     pub fn config(&self) -> &SheetConfig {
