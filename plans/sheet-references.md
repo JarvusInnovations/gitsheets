@@ -143,6 +143,14 @@ references.
   and Python with the same message; deleting an organization in use was
   refused naming its 16 referrers. A one-record upsert commit with both
   references took 0.7 s of wall time end to end in the CLI.
+- Rebased onto #394 (schema `$ref` files, `upsert -`, JSON Lines). The whole-sheet
+  check needed no code change for `$ref` schemas: it validates with the schema
+  the core compiled at sheet open, which #394 resolves from the same tree.
+  Tests pin the overlaps: `checkRecords` (standing and tx-bound), `check <sheet>`
+  in both CLIs and Python `check_records` through a `$ref` schema file; a
+  tx-bound write checked against the schema file and then for references in one
+  transaction, including a schema file written earlier in that transaction; the
+  CLI's `check` arguments (`<sheet>`, `<sheet> <file>`, `--fix` without a file).
 - In the CLI, `upsert` prints each staged record's blob line before the
   commit runs, so a refused commit still shows that line above the error.
   This predates references (any commit-time failure does it) and is left
