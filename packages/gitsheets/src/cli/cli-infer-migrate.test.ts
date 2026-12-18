@@ -150,6 +150,9 @@ enum = ['pending', 'shipped', 'delivered']
 
 [gitsheet.fields.tags]
 sort = true
+
+[gitsheet.fields.parent]
+reference = { sheet = 'orders' }
 `,
     );
     await fixture.git('add', '.gitsheets/');
@@ -179,6 +182,8 @@ sort = true
     // sort stays under fields
     const fields = gs['fields'] as Record<string, Record<string, unknown>>;
     expect(fields['tags']?.['sort']).toBe(true);
+    // a reference stays under fields too (behaviors/references.md)
+    expect(fields['parent']?.['reference']).toEqual({ sheet: 'orders' });
 
     // tags didn't get a schema entry (no type/enum/default to migrate)
     expect(props['tags']).toBeUndefined();
