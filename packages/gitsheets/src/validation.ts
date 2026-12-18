@@ -172,6 +172,36 @@ function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
   return out;
 }
 
+/**
+ * Map a core issue from `checkRecords` (schema or reference) onto the package
+ * `ValidationIssue`, keeping every field the core set (`record`, `contract`,
+ * and a reference issue's `sheet` / `target` / `value`).
+ */
+export function coreReportIssueToIssue(issue: {
+  path: string[];
+  message: string;
+  source: string;
+  schemaPath?: string | null;
+  code?: string | null;
+  contract?: string | null;
+  record?: string | null;
+  sheet?: string | null;
+  target?: string | null;
+  value?: string | null;
+}): ValidationIssue {
+  const out: ValidationIssue = {
+    path: issue.path,
+    message: issue.message,
+    source:
+      issue.source === 'standard-schema' || issue.source === 'reference' ? issue.source : 'json-schema',
+  };
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'value'] as const) {
+    const v = issue[key];
+    if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
+  }
+  return out;
+}
+
 function standardIssueToIssue(issue: StandardSchemaIssue): ValidationIssue {
   const path: string[] = [];
   for (const seg of issue.path ?? []) {

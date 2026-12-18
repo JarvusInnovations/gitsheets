@@ -4,7 +4,8 @@
 export interface ValidationIssue {
   readonly path: string[];
   readonly message: string;
-  readonly source: 'json-schema' | 'standard-schema';
+  /** Which layer raised it: a per-write validation layer, or the commit-time reference pass. */
+  readonly source: 'json-schema' | 'standard-schema' | 'reference';
   readonly schemaPath?: string;
   readonly code?: string;
   /** The contract name, when the failing branch is a declared contract composed via `allOf`. */
@@ -12,15 +13,23 @@ export interface ValidationIssue {
   /**
    * The record's sheet-relative path, in a multi-record conformance report
    * (`ContractError.issues` from consumer-side contract verification — see
-   * specs/behaviors/contracts.md "Consumer verification").
+   * specs/behaviors/contracts.md "Consumer verification"), a reference
+   * issue, or `sheet.checkRecords()`.
    */
   readonly record?: string;
+  /** Reference issues: the referring sheet (specs/behaviors/references.md). */
+  readonly sheet?: string;
+  /** Reference issues: the target sheet. */
+  readonly target?: string;
+  /** Reference issues: the unresolved value, as a string. */
+  readonly value?: string;
 }
 
 const STATUS_BY_CODE = {
   config_missing: 500,
   config_invalid: 500,
   validation_failed: 422,
+  reference_unresolved: 422,
   transaction_in_progress: 409,
   transaction_required: 409,
   parent_moved: 409,
@@ -76,7 +85,7 @@ export class ConfigError extends GitsheetsError {
   }
 }
 
-export type ValidationErrorCode = 'validation_failed';
+export type ValidationErrorCode = 'validation_failed' | 'reference_unresolved';
 
 interface ValidationErrorOptions extends GitsheetsErrorOptions {
   readonly issues: readonly ValidationIssue[];
