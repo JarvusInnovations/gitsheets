@@ -71,10 +71,23 @@ For nested objects: `[gitsheet.schema.properties.address]` declares the address 
 - **Properties:** `[gitsheet.schema.properties.<name>]`
 - **Arrays of types:** `type = ['string', 'null']` (TOML supports arrays of strings cleanly)
 - **Enums:** `enum = ['draft', 'active', 'archived']`
-- **`$ref`:** prefer inline definitions for record-shape schemas. For shared schemas across sheets, `$ref` to a sibling file is permitted: `$ref = './schemas/address.schema.json'` resolves relative to the `.gitsheets/<sheet>.toml`.
+- **`$ref`:** prefer inline definitions for record-shape schemas. For shared schemas across sheets, `$ref` to a JSON file is permitted: `$ref = './schemas/address.schema.json'` resolves relative to the `.gitsheets/<sheet>.toml` (see [Schema files](#schema-files-ref-to-a-json-file)).
 - **Escape hatch:** if `[gitsheet.schema]` is awkward in TOML for a complex schema, set `[gitsheet.schema]` to `{ $ref = './schemas/<sheet>.schema.json' }` and put the full schema in a JSON file alongside.
 
 The single-TOML-file approach is the default. Use the escape hatch sparingly.
+
+## Schema files (`$ref` to a JSON file)
+
+A `$ref` whose value does not start with `#` names another schema document: a JSON file **in the same git tree the sheet config was read from**.
+
+- **Where it resolves.** Against the tree path of the document that holds the `$ref`: the sheet config (`<root>/.gitsheets/<sheet>.toml`) for a `$ref` in `[gitsheet.schema]`, or the referencing file for a `$ref` inside a schema file. The tree is the one the config came from: the commit a sheet reads (default branch, `ref`, `at`), or, for a transaction-bound sheet, the transaction's tree (so a schema file written earlier in the same transaction counts, as a config written there does — [api/transaction.md](../api/transaction.md)). The working directory, the process's current directory, and the network are never consulted, so a schema file must be committed (or written in the transaction) to take effect, and every binding resolves it identically.
+- **Supported forms.** A relative path, with or without a leading `./`, that may climb with `../` (`./schemas/item.schema.json`, `schemas/item.schema.json`, `../schemas/item.schema.json`), optionally followed by a JSON-Pointer fragment (`./defs.schema.json#/definitions/address`). It may appear anywhere a `$ref` may: the whole `[gitsheet.schema]` (the escape hatch) or any subschema. A schema file may itself `$ref` further files, resolved relative to its own location; cycles are fine.
+- **Refused**, as `ConfigError` (`config_invalid`) at sheet open, naming the config and the `$ref`: a reference with a URI scheme (`https:`, `http:`, `file:`, `urn:`, …; gitsheets never fetches); an absolute path (`/schemas/x.json`); a path that climbs above the tree root; a file missing from the tree; a file that is not UTF-8 JSON (an object or a boolean schema).
+- **Strict mode covers schema files.** Every loaded file is walked for unknown keywords exactly like `[gitsheet.schema]`; a typo in a schema file is `ConfigError` (`config_invalid`) naming the file.
+- **Template coherence follows a root `$ref`.** Under Draft 7 a `$ref` replaces its siblings, so when `[gitsheet.schema]` is a `$ref`, the top-level `required` list the [template check](#template-coherence) reads is the referenced document's (following a chain of root-level `$ref`s).
+- **Contracts are unchanged.** A contract document stays self-contained ([behaviors/contracts.md](contracts.md)); file refs belong to a sheet's own `[gitsheet.schema]`. A sheet with contracts composes them with its schema as before, and its schema's file refs resolve as above.
+
+Every place a binding compiles a sheet's schema resolves file refs the same way, in the core: sheet open and every write; the Standard Schema path's JSON-Schema step; `check`; `contracts adopt`. The standalone `validateRecord({ record, schema })` helper resolves file refs when given `schemaSource: { gitDir, treeRef, configPath }` (the repository, the tree or commit the schema was read from, and the config's tree path); without it, a schema holding a file ref is `ConfigError` (`config_invalid`) saying the schema's location is needed. The Python `validate_batch(schema, records, git_dir=, tree_ref=, config_path=)` primitive takes the same three values.
 
 ## Validation engine
 
