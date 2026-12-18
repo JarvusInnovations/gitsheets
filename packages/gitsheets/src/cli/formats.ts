@@ -14,6 +14,39 @@ import type { RecordLike } from '../path-template/index.js';
 export type InputFormat = 'json' | 'toml' | 'csv';
 export type OutputFormat = 'json' | 'toml' | 'csv' | 'tsv';
 
+/**
+ * JSON input: one value (an object or an array of objects), else JSON Lines.
+ * When both fail, a text whose first line is a complete JSON value by itself
+ * is JSON Lines, and the error names the line that failed; otherwise the
+ * whole-document error stands.
+ */
+function parseJsonRecords(trimmed: string): RecordLike[] {
+  let whole: unknown;
+  try {
+    whole = JSON.parse(trimmed);
+  } catch (wholeErr) {
+    const lines = trimmed.split(/\r?\n/);
+    const records: RecordLike[] = [];
+    let firstLineParsed = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!.trim();
+      if (line.length === 0) continue;
+      try {
+        records.push(JSON.parse(line) as RecordLike);
+        firstLineParsed = true;
+      } catch (lineErr) {
+        if (!firstLineParsed) throw wholeErr;
+        throw new SyntaxError(
+          `JSON Lines input, line ${i + 1}: ${lineErr instanceof Error ? lineErr.message : String(lineErr)}`,
+        );
+      }
+    }
+    return records;
+  }
+  if (Array.isArray(whole)) return whole as RecordLike[];
+  return [whole as RecordLike];
+}
+
 /** Map a file extension (without the dot) to an input format. */
 export function inferInputFormat(input: string | undefined): InputFormat {
   if (!input || input === '-') return 'json';
@@ -26,7 +59,9 @@ export function inferInputFormat(input: string | undefined): InputFormat {
 /**
  * Parse input text into an array of records, given the format.
  *
- * - JSON: a single object, an array, or JSONL (one object per line).
+ * - JSON: a single object, an array, or JSON Lines (one object per line).
+ *   The whole text is parsed first; JSON Lines only when that fails, so a
+ *   pretty-printed object stays one record (specs/api/cli.md "upsert").
  * - TOML: either a single record (the document maps to one record), an array
  *   of records under `[[records]]`, or any top-level table where every value
  *   is itself a table (each becomes a record keyed by table name).
@@ -38,21 +73,7 @@ export function parseRecords(text: string, format: InputFormat): RecordLike[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
 
-  if (format === 'json') {
-    if (trimmed.startsWith('[')) {
-      const arr = JSON.parse(trimmed);
-      if (!Array.isArray(arr)) throw new Error('expected JSON array of records');
-      return arr as RecordLike[];
-    }
-    if (trimmed.startsWith('{')) {
-      return [JSON.parse(trimmed) as RecordLike];
-    }
-    // JSONL fallback
-    return trimmed
-      .split('\n')
-      .filter((line) => line.trim().length > 0)
-      .map((line) => JSON.parse(line) as RecordLike);
-  }
+  if (format === 'json') return parseJsonRecords(trimmed);
 
   if (format === 'toml') {
     const parsed = parseToml(text);

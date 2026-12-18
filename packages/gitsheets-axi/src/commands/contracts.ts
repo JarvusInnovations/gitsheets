@@ -285,7 +285,12 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
 
       if (config.schema) {
         try {
-          await validateRecord({ record: plain, schema: config.schema, schemaSourcePath: `.gitsheets/${sheetName}.toml` });
+          await validateRecord({
+            record: plain,
+            schema: config.schema,
+            schemaSourcePath: `.gitsheets/${sheetName}.toml`,
+            schemaSource: { gitDir: repo.gitDir, treeRef, configPath: sheet.configPath },
+          });
         } catch (error) {
           if (!(error instanceof ValidationError)) throw translateError(error);
           for (const issue of error.issues) {

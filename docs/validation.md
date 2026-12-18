@@ -67,6 +67,27 @@ For nested objects: `[gitsheet.schema.properties.address]` declares the address 
 
 The single-TOML-file approach is the default. Use the JSON-file escape hatch sparingly.
 
+### Schema files
+
+A `$ref` that doesn't start with `#` loads a JSON file from the same git tree as the sheet config:
+
+```toml
+# .gitsheets/items.toml
+[gitsheet]
+root = 'items'
+path = '${{ slug }}'
+
+[gitsheet.schema]
+"$ref" = './schemas/item.schema.json'   # → .gitsheets/schemas/item.schema.json
+```
+
+- The path is relative to the file holding the `$ref`: the sheet config, or the schema file for a `$ref` inside one. `./x.json`, `x.json` and `../schemas/x.json` all work, with an optional `#/definitions/...` fragment. Schema files can `$ref` other schema files.
+- Files are read from the commit the sheet reads (inside a transaction, from the transaction's tree), never from your working directory. **Commit the schema file** before it takes effect.
+- Not supported, and reported as `ConfigError(config_invalid)` when the sheet opens: URLs (`https://...`, `file:...`), absolute paths (`/schemas/x.json`), paths that leave the repository tree, missing files, and files that aren't JSON.
+- Schema files get the same strict-mode keyword check as `[gitsheet.schema]`.
+- When the whole schema is a `$ref`, the `required` list your path template needs lives in the referenced file.
+- `validateRecord({ record, schema })` on its own can't know where a schema came from. Pass `schemaSource: { gitDir, treeRef, configPath }` when the schema has file refs.
+
 ## Validation engine
 
 - **`ajv`** in `strict: true` mode. Unknown JSON Schema keywords produce a `ConfigError(config_invalid)` at sheet-open time rather than silently being ignored.

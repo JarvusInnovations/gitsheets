@@ -108,7 +108,9 @@ gitsheets upsert users users.toml --format=toml
 ```
 
 `input` is inline JSON (single record `{...}` or array `[{...}, ...]`),
-a file path, or `-` for stdin.
+a file path, or `-` for stdin (leaving `input` off also reads stdin). JSON
+input from a file or stdin can also be JSON Lines, one record per line, as in
+a `.jsonl` file.
 
 Flags:
 

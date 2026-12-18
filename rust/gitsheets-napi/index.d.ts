@@ -61,8 +61,23 @@ export declare function renderPathsBatch(template: string, records: Array<JsValu
  * `validateRecord`, this returns issues per record so a parity harness can diff
  * the full pass/fail + path/keyword picture against `ajv`. A schema that won't
  * compile surfaces as a structured, typed `ConfigError` (`config_invalid`).
+ *
+ * `source` says where the schema was read from — the config's tree path in a
+ * tree of a repository — so its file `$ref`s resolve
+ * (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
+ * a file `$ref` is `config_invalid`.
  */
-export declare function validateBatch(schema: JsValue, records: Array<JsValue>): Array<Array<JsValidationIssue>>
+export declare function validateBatch(schema: JsValue, records: Array<JsValue>, source?: JsSchemaSource | undefined | null): Array<Array<JsValidationIssue>>
+/**
+ * Where a schema was read from: `configPath` (the sheet config's tree path)
+ * in the tree `treeRef` (a tree, commit, or ref) of the repository at
+ * `gitDir`.
+ */
+export interface JsSchemaSource {
+  gitDir: string
+  treeRef: string
+  configPath: string
+}
 /**
  * The contract identity primitive (specs/behaviors/contracts.md "Canonical
  * form" / "Contract identity"): canonicalize `input` → SHA-256 hex of the
@@ -736,6 +751,13 @@ export declare class CoreTransaction {
    * `prepareUpsert` for `name`. Marks the transaction mutated.
    */
   stageUpsert(name: string): JsStageOutcome
+  /**
+   * The JSON-Schema layer alone against the opened sheet's effective schema
+   * (contracts + `[gitsheet.schema]`, schema files resolved from this
+   * transaction's tree): the issues, empty when valid. Non-mutating. The
+   * host runs it before a consumer Standard Schema validator.
+   */
+  validateShape(name: string, record: JsValue): Array<JsValidationIssue>
   /**
    * Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
    * then a byte comparison to the existing blob. Non-mutating.

@@ -160,3 +160,32 @@ describe('check', () => {
     expect(stdout).toContain('NOT_FOUND');
   });
 });
+
+describe('check with a schema $ref to a JSON file (#391)', () => {
+  it('validates through the referenced schema file', async () => {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    await mkdir(join(fixture.path, '.gitsheets', 'schemas'), { recursive: true });
+    await writeFile(
+      join(fixture.path, '.gitsheets', 'items.toml'),
+      `[gitsheet]\nroot = 'items'\npath = '\${{ slug }}'\n\n[gitsheet.schema]\n"$ref" = './schemas/item.schema.json'\n`,
+    );
+    await writeFile(
+      join(fixture.path, '.gitsheets', 'schemas', 'item.schema.json'),
+      JSON.stringify({ type: 'object', required: ['slug'], properties: { slug: { type: 'string' }, n: { type: 'integer' } } }),
+    );
+    await fixture.git('add', '.gitsheets/');
+    await fixture.git('commit', '-m', 'add items sheet');
+    await mkdir(join(fixture.path, 'items'), { recursive: true });
+
+    await writeFile(join(fixture.path, 'items', 'a.toml'), 'n = 1\nslug = "a"\n', 'utf-8');
+    const ok = await runCli(['check', 'items', 'items/a.toml'], fixture.path);
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout).toContain('result: ok');
+
+    await writeFile(join(fixture.path, 'items', 'b.toml'), 'n = "x"\nslug = "b"\n', 'utf-8');
+    const bad = await runCli(['check', 'items', 'items/b.toml'], fixture.path);
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stdout).not.toContain('No base URI');
+  });
+});

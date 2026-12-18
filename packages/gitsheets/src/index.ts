@@ -110,6 +110,7 @@ export type {
 export { validateRecord } from './validation.js';
 export type {
   JSONSchema,
+  SchemaSource,
   StandardSchemaV1,
   StandardSchemaProps,
   StandardSchemaTypes,

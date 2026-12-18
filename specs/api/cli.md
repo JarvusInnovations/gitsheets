@@ -60,6 +60,14 @@ git sheet upsert users - < records.csv --format=csv
 git sheet upsert users '{"slug":"jane","email":"jane@x.org"}'
 ```
 
+`input` is one of:
+
+- **Inline JSON** — an argument whose first non-blank character is `{` or `[`.
+- **`-`, or no `input` at all** — read stdin to its end. `-` is the stdin sentinel in every flag combination (`--patch -`, `--delete-missing -`, piped or redirected); it is never a file name.
+- **A file path** — anything else, read with `--encoding`.
+
+JSON input (the default format, and the format for any input whose extension is not `.toml` or `.csv`, stdin included) is a single object, an array of objects, or **JSON Lines** (one object per line, as in a `.jsonl` / `.ndjson` file). The whole text is parsed as one JSON value first; only when that fails is it read as JSON Lines, so a pretty-printed object is one record. When neither parse succeeds and the first non-blank line is a complete JSON value by itself, the text is taken to be JSON Lines and the error names the line that failed; otherwise the error is the whole-document parse error.
+
 Flags:
 
 - `--format <json|toml|csv>` — input format. Default: inferred from extension (`*.toml` → TOML, `*.csv` → CSV), otherwise JSON.

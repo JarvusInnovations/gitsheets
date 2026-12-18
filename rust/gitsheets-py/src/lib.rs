@@ -447,15 +447,32 @@ fn render_paths_batch(
 
 /// Validate a batch of records against a JSON Schema (compiled once). Returns the
 /// issues per record (an empty inner list ⇒ valid).
+///
+/// `git_dir`, `tree_ref` and `config_path` say where the schema was read from,
+/// so its file `$ref`s resolve (specs/behaviors/validation.md "Schema files");
+/// pass all three or none.
 #[pyfunction]
+#[pyo3(signature = (schema, records, *, git_dir=None, tree_ref=None, config_path=None))]
 fn validate_batch<'py>(
     py: Python<'py>,
     schema: &Bound<'py, PyAny>,
     records: &Bound<'py, PyAny>,
+    git_dir: Option<String>,
+    tree_ref: Option<String>,
+    config_path: Option<String>,
 ) -> PyResult<Bound<'py, PyList>> {
     let schema_val = py_to_value(schema)?;
     let values = py_records_to_values(records)?;
-    let compiled = CompiledSchema::compile(&schema_val).map_err(|e| raise_core_error(py, &e))?;
+    let compiled = match (git_dir, tree_ref, config_path) {
+        (None, None, None) => CompiledSchema::compile(&schema_val),
+        (Some(g), Some(t), Some(c)) => CompiledSchema::compile_at(tree_cache(), &g, &t, &c, &schema_val),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "validate_batch: pass git_dir, tree_ref and config_path together, or none of them",
+            ))
+        }
+    }
+    .map_err(|e| raise_core_error(py, &e))?;
     let out = PyList::empty(py);
     for record in &values {
         let issues = PyList::empty(py);

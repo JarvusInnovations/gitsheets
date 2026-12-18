@@ -249,9 +249,12 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   const { repo, sheet } = await loadRepoAndSheet(argv);
   void sheet; // loadRepoAndSheet validates the config exists
   const encoding = resolveEncoding(argv.encoding);
+  // yargs-parser turns a bare `-` positional into `''` (#392); `-` is the
+  // stdin sentinel and never a file name (specs/api/cli.md "upsert").
+  const input = argv.input === '' ? '-' : argv.input;
   const explicitFormat = validateInputFormat(argv.format);
-  const format: InputFormat = explicitFormat ?? inferInputFormat(argv.input);
-  const text = await readInput(argv.input, encoding);
+  const format: InputFormat = explicitFormat ?? inferInputFormat(input);
+  const text = await readInput(input, encoding);
   const records = parseRecords(text, format);
   if (records.length === 0) return;
 
@@ -270,8 +273,8 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
   // consumed by the record input.
   const attachmentSources: Record<string, string> = {}; // name → absolute path
   const tmpDirs: string[] = []; // cleanup at end
-  let stdinConsumed = argv.input === '-' || argv.input === undefined;
-  const inputDir = argv.input && argv.input !== '-' ? dirname(argv.input) : process.cwd();
+  let stdinConsumed = input === '-' || input === undefined;
+  const inputDir = input && input !== '-' ? dirname(input) : process.cwd();
   for (const name of attachmentNames) {
     const source = attachmentMap[name]!;
     if (source === '-') {
@@ -1067,7 +1070,7 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
  * Works against the working tree only. Never commits.
  */
 async function runCheck(argv: CheckArgs): Promise<void> {
-  const { sheet } = await loadRepoAndSheet(argv);
+  const { repo, sheet } = await loadRepoAndSheet(argv);
   const config = await sheet.readConfig();
   const { getFormat } = await import('../format/index.js');
   const format = getFormat(config.format.type);
@@ -1107,6 +1110,9 @@ async function runCheck(argv: CheckArgs): Promise<void> {
     record: { ...record },
     schema: config.schema,
     schemaSourcePath: `.gitsheets/${argv.sheet}.toml`,
+    // The sheet config's tree, so the schema's file `$ref`s resolve
+    // (specs/behaviors/validation.md "Schema files").
+    schemaSource: { gitDir: repo.gitDir, treeRef: readRef(argv, repo), configPath: sheet.configPath },
   });
 
   // Normalize the record (deep key sort + per-field array sort rules) and

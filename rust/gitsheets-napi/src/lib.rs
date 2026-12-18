@@ -407,13 +407,29 @@ pub fn render_paths_batch(env: Env, template: String, records: Vec<JsValue>) -> 
 /// `validateRecord`, this returns issues per record so a parity harness can diff
 /// the full pass/fail + path/keyword picture against `ajv`. A schema that won't
 /// compile surfaces as a structured, typed `ConfigError` (`config_invalid`).
+///
+/// `source` says where the schema was read from — the config's tree path in a
+/// tree of a repository — so its file `$ref`s resolve
+/// (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
+/// a file `$ref` is `config_invalid`.
 #[napi]
 pub fn validate_batch(
     env: Env,
     schema: JsValue,
     records: Vec<JsValue>,
+    source: Option<JsSchemaSource>,
 ) -> Result<Vec<Vec<JsValidationIssue>>> {
-    let compiled = match CompiledSchema::compile(&schema.0) {
+    let compiled = match source {
+        None => CompiledSchema::compile(&schema.0),
+        Some(src) => CompiledSchema::compile_at(
+            tree_cache(),
+            &src.git_dir,
+            &src.tree_ref,
+            &src.config_path,
+            &schema.0,
+        ),
+    };
+    let compiled = match compiled {
         Ok(c) => c,
         Err(err) => return Err(raise_core_error(&env, &err)),
     };
@@ -423,6 +439,16 @@ pub fn validate_batch(
         out.push(issues);
     }
     Ok(out)
+}
+
+/// Where a schema was read from: `configPath` (the sheet config's tree path)
+/// in the tree `treeRef` (a tree, commit, or ref) of the repository at
+/// `gitDir`.
+#[napi(object)]
+pub struct JsSchemaSource {
+    pub git_dir: String,
+    pub tree_ref: String,
+    pub config_path: String,
 }
 
 /// The contract identity primitive (specs/behaviors/contracts.md "Canonical
@@ -2089,6 +2115,19 @@ impl CoreTransaction {
             blob_hash: outcome.blob_hash,
             path: outcome.path,
         })
+    }
+
+    /// The JSON-Schema layer alone against the opened sheet's effective schema
+    /// (contracts + `[gitsheet.schema]`, schema files resolved from this
+    /// transaction's tree): the issues, empty when valid. Non-mutating. The
+    /// host runs it before a consumer Standard Schema validator.
+    #[napi]
+    pub fn validate_shape(&mut self, name: String, record: JsValue) -> Result<Vec<JsValidationIssue>> {
+        let sheet = self
+            .sheets
+            .get(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        Ok(sheet.validate_shape(&record.0).into_iter().map(issue_to_js).collect())
     }
 
     /// Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
