@@ -359,6 +359,11 @@ pub struct JsValidationIssue {
     /// report (`ContractError.issues` from consumer-side contract
     /// verification — specs/behaviors/contracts.md "Consumer verification").
     pub record: Option<String>,
+    /// Reference issues (`source: 'reference'`, specs/behaviors/references.md):
+    /// the referring sheet, the target sheet, and the unresolved value.
+    pub sheet: Option<String>,
+    pub target: Option<String>,
+    pub value: Option<String>,
 }
 
 /// Marshal a core `ValidationIssue` to its napi wire shape. Shared by
@@ -372,6 +377,9 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         code: issue.code,
         contract: issue.contract,
         record: issue.record,
+        sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
+        target: issue.reference.as_ref().map(|r| r.target.clone()),
+        value: issue.reference.map(|r| r.value),
     }
 }
 
@@ -1834,6 +1842,11 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
             if let Some(r) = &issue.record {
                 io.set_named_property("record", env.create_string(r)?)?;
             }
+            if let Some(r) = &issue.reference {
+                io.set_named_property("sheet", env.create_string(&r.sheet)?)?;
+                io.set_named_property("target", env.create_string(&r.target)?)?;
+                io.set_named_property("value", env.create_string(&r.value)?)?;
+            }
             arr.set_element(i as u32, io)?;
         }
         obj.set_named_property("issues", arr)?;
@@ -2613,6 +2626,24 @@ impl CoreTransaction {
         survey_entries(&env, sheet, &ctx, tree, &name)
     }
 
+    /// The whole-sheet check (schema + references) over this transaction's
+    /// tree, writing nothing (specs/behaviors/references.md).
+    #[napi]
+    pub fn check_records(&mut self, env: Env, name: String, open_root: String) -> Result<Vec<JsValidationIssue>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        match gitsheets_core::reference::check_records(&ctx, tree, sheet, &open_root) {
+            Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+            Err(err) => Err(raise_core_error(&env, &err)),
+        }
+    }
+
     /// The parent commit hash captured at open (null on a fresh repo).
     #[napi]
     pub fn parent_commit_hash(&self) -> Option<String> {
@@ -2821,6 +2852,28 @@ pub fn rollup_status(
     let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
     let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
     survey_entries(&env, &mut sheet, &ctx, &mut tree, &name)
+}
+
+/// The whole-sheet check (schema + references) at `treeRef` — `git sheet
+/// check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+#[napi]
+pub fn check_records(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+) -> Result<Vec<JsValidationIssue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    match gitsheets_core::reference::check_records(&ctx, &mut tree, &sheet, &open_root) {
+        Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
 }
 
 // ── repo.sync() — the object-database half (specs/behaviors/push-sync.md) ──────

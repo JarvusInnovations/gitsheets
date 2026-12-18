@@ -122,7 +122,9 @@ function formatValidationIssues(
   if (!issues || issues.length === 0) return ['(no issue details)'];
   return issues.map((issue) => {
     const path = issue.path.length > 0 ? issue.path.join('.') : '(root)';
-    return `${path}: ${issue.message}`;
+    // A reference issue (behaviors/references.md) names the referring record.
+    const where = issue.source === 'reference' ? ` [${issue.sheet}/${issue.record}]` : '';
+    return `${path}: ${issue.message}${where}`;
   });
 }
 

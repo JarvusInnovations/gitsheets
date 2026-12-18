@@ -163,6 +163,10 @@ impl Sheet {
         let raw = canonical::parse(&text)?;
         let config = config::parse_config(&raw, config_blob_path)?;
 
+        // Reference declarations: targets present, no body fields, not on a
+        // rollup sheet (specs/behaviors/references.md "Config rules").
+        crate::reference::validate_declarations(ctx, tree, config_blob_path, &config)?;
+
         let base = join_path(&[open_root, &config.root, prefix]);
 
         let mut engine = Engine::new()?;

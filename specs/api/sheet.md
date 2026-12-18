@@ -99,6 +99,12 @@ Returns `Promise<T>` — the record with canonical normalization applied (sorted
 
 It runs the core's normalization — the same code the write path applies — on the record as marshalled into the core, and returns the core's value marshalled back. So the result is exactly the value an upsert would serialize: array order (`sort = true` by the pinned ICU collator, directives and raw-JS comparators in the core engine) and key order match the committed bytes. Marshalling applies both ways ([normalization.md § Normalization runs on the marshalled record](../behaviors/normalization.md#normalization-runs-on-the-marshalled-record)): the result is a fresh plain object, `null` / `undefined` keys are absent from it, and a record the core cannot represent — including a `null` / `undefined` record itself — throws `ValidationError` (`validation_failed`, no issues) naming the marshal failure. A raw-JS comparator that throws is `ConfigError` (`config_invalid`) naming the field, as on write.
 
+### `sheet.checkRecords()`
+
+Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target` and `value` ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
+
+It never throws for a bad record: a record that fails to parse is an issue at path `[]` with `code: 'parse'`. It throws for a bad definition (`ConfigError`, `ContractError`) as opening the sheet would. The consumer validator (Standard Schema) does not run: the check covers what the repository itself declares. This is the adoption path for references on existing data ([behaviors/references.md § Whole-sheet check](../behaviors/references.md#whole-sheet-check)); it backs `check <sheet>` in both CLIs and `check_records` in Python.
+
 ## Writing
 
 All write methods stage to the current transaction's tree (or, in permissive mode, auto-open and commit a single-mutation transaction). See [behaviors/transactions.md](../behaviors/transactions.md).
@@ -122,7 +128,7 @@ const { blob, path } = await sheet.upsert({
 
 `opts.allowMissingBody?: boolean` — content-typed sheets only. Permits an upsert whose record omits the configured body field (absent or `undefined`); without it, a missing body throws `TypeError` so a body-less upsert can't silently erase on-disk content. An explicit `null` body needs no opt-in: it is written as an empty body. See [behaviors/content-types.md](../behaviors/content-types.md#upsert-with-a-body-less-record).
 
-Throws `ValidationError` on invalid input. Throws `PathTemplateError` if the template can't render against the record.
+Throws `ValidationError` on invalid input. Throws `PathTemplateError` if the template can't render against the record. A reference that does not resolve ([behaviors/references.md](../behaviors/references.md)) is found at commit, not here: in permissive mode the auto-transaction's commit throws `ValidationError` (`reference_unresolved`); inside `repo.transact`, the transaction's commit does.
 
 ### `sheet.willChange(record, opts?)`
 
@@ -353,3 +359,4 @@ See [api/errors.md](errors.md). Common: `ValidationError`, `NotFoundError`, `Pat
 - [behaviors/attachments.md](../behaviors/attachments.md)
 - [behaviors/aggregation.md](../behaviors/aggregation.md)
 - [behaviors/rollups.md](../behaviors/rollups.md)
+- [behaviors/references.md](../behaviors/references.md)

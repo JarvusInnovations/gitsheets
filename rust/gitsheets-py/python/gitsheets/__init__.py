@@ -110,6 +110,7 @@ record_query = _tree_ref_defaults(_core.record_query)
 record_query_candidates = _tree_ref_defaults(_core.record_query_candidates)
 record_aggregate = _tree_ref_defaults(_core.record_aggregate)
 rollup_status = _tree_ref_defaults(_core.rollup_status)
+check_records = _tree_ref_defaults(_core.check_records)
 verify_sheet_contract = _tree_ref_defaults(_core.verify_sheet_contract)
 record_index_unique = _tree_ref_defaults(_core.record_index_unique)
 record_index_multi = _tree_ref_defaults(_core.record_index_multi)
@@ -191,6 +192,7 @@ __all__ = [
     "record_query_candidates",
     "record_aggregate",
     "rollup_status",
+    "check_records",
     "tree_read_blob",
     "tree_entry_hash",
     "blob_read",

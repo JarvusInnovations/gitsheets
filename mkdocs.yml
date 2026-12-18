@@ -25,6 +25,7 @@ nav:
       - Path templates: path-templates.md
       - Validation: validation.md
       - Contracts: contracts.md
+      - References: references.md
       - CLI: cli.md
       - API reference: api.md
       - gitsheets-axi (agent CLI): axi.md

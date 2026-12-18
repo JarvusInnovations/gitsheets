@@ -8,7 +8,7 @@ A sheet is declared by a TOML file at `.gitsheets/<sheet-name>.toml` in the data
 - [Top-level `[gitsheet]`](#top-level-gitsheet) — root, path
 - [Path template syntax](#path-template-syntax) — `${{ field }}`, expressions, recursive `**`
 - [`[gitsheet.schema]`](#gitsheetschema) — JSON Schema validation
-- [`[gitsheet.fields.<name>]`](#gitsheetfieldsname) — per-field rules (sort)
+- [`[gitsheet.fields.<name>]`](#gitsheetfieldsname) — per-field rules (sort, reference)
 - [`[gitsheet.format]`](#gitsheetformat) — TOML (default) / markdown / mdx
 - [Body field collision](#body-field-collision) — markdown sheets
 - [`[gitsheet.rollup]`](#gitsheetrollup) — rollup sheets (stored per-partition aggregates)
@@ -165,9 +165,26 @@ Notes:
 
 ## `[gitsheet.fields.<name>]`
 
-Per-field rules that affect *how the record is written*, not whether it's valid. Independent of `[gitsheet.schema]`.
+Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Two keys: `sort` (array order on write) and `reference` (the field names records of another sheet, checked at commit).
 
-Currently the only key is `sort` (for array-valued fields):
+### `reference`
+
+```toml
+[gitsheet.fields.organization]
+reference = { sheet = 'organizations', field = 'title' }   # matches organizations' `title`
+
+[gitsheet.fields.maintainer]
+reference = { sheet = 'people' }                          # by key: the record path under people's root (the slug for `${{ slug }}`)
+```
+
+- A string or integer is one reference; an array is one per element; an absent field is none; `""` must resolve like any value.
+- Checked when a transaction commits, against the resulting tree: records it writes must resolve; a target it deletes, renames or re-identifies must not still be referenced. Failure: `ValidationError` code `reference_unresolved`, issues with `source: 'reference'`, `record`, `sheet`, `target`, `value`. No cascades: rewrite the referrers in the same transaction.
+- Untouched records are not checked, so references can be added over existing data; `sheet.checkRecords()` / `gitsheets check <sheet>` (no file) lists what dangles.
+- Never put a reference in `[gitsheet.schema]` — strict mode rejects unknown keywords. Merge, sync and plain `git commit` don't run the check.
+
+### `sort`
+
+For array-valued fields:
 
 ```toml
 [gitsheet.fields.tags]
@@ -190,7 +207,7 @@ sort = { 'priority' = 'DESC', 'updatedAt' = 'ASC' }    # explicit directions
 
 The sort is applied on canonical normalization (every write goes through this, and `sheet.normalizeRecord` runs the same code). Array order on disk is byte-stable.
 
-`fields` and `schema` are different concepts: `fields` controls *bytes-on-disk* (sort rules), `schema` controls *validity* (type/required/pattern/etc.).
+`fields` and `schema` are different concepts: `fields` holds per-field store rules (sort order on disk, references to other sheets), `schema` controls per-record *validity* (type/required/pattern/etc.).
 
 ## `[gitsheet.format]`
 

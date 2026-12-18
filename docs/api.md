@@ -131,6 +131,7 @@ const store = await openStore(repo, {
 | `sheet.loadBody(record)` | `Promise<T>` — hydrate a body-less record (content-typed sheets) |
 | `sheet.refresh()` | Rebind this sheet's read snapshot to the default branch's current tree (out-of-band movement; own commits auto-refresh) |
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
+| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` — every schema failure and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing |
 | `sheet.normalizeRecord(record)` | `Promise<T>` — canonical form, no write: the core's normalization of the marshalled record (array order and key order exactly as a write commits them; `null` keys dropped; unrepresentable values throw `ValidationError`) |
 
 ### Writing
@@ -336,7 +337,7 @@ Subclasses:
 | Class | Common codes |
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
-| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`) |
+| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit, when a [reference](references.md) names nothing or a removed target is still referenced |
 | `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held` |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
 | `RefError` | `ref_not_found`, `not_an_ancestor` |

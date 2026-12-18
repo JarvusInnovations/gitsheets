@@ -109,6 +109,7 @@ gitsheets-axi patch <sheet> <q> <p>      # RFC 7396 merge patch (idempotent)
 gitsheets-axi rename <sheet> <old> <new> # move a record (and its attachments) to a new path
 gitsheets-axi delete <sheet> <path>      # remove a record (idempotent)
 gitsheets-axi check <sheet> <file>       # verify + optionally --fix
+gitsheets-axi check <sheet>              # every committed record: schema + references
 gitsheets-axi diff <sheet> [<src-ref>]   # TOON change summary
 gitsheets-axi normalize <sheet>          # bulk re-canonicalize
 gitsheets-axi init <sheet>               # commit a starter config

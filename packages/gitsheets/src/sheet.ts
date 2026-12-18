@@ -44,6 +44,7 @@ import { Transaction, transactionContext } from './transaction.js';
 
 type CompiledSortPlan = InstanceType<typeof addon.CompiledSortPlan>;
 import {
+  coreReportIssueToIssue,
   validateRecord,
   validateRecordWith,
   type JSONSchema,
@@ -69,6 +70,12 @@ export type SortRule =
 export interface SheetFieldConfig {
   /** Optional sort rule for array-valued fields (canonical normalization). */
   readonly sort?: SortRule;
+  /**
+   * Optional reference: the field's values name records of `sheet`, by its
+   * key or by `field`. Checked at commit by the core. See
+   * specs/behaviors/references.md.
+   */
+  readonly reference?: { readonly sheet: string; readonly field?: string };
 }
 
 export interface SheetConfig {
@@ -445,6 +452,14 @@ function parseConfigEntry(
       if (sort !== undefined) {
         validateSortRule(sort, configPath, fname);
         Object.assign(entry, { sort: sort as SortRule });
+      }
+      // The core validates the shape at open; carried here for introspection.
+      const reference = (fcfg as RecordLike)['reference'];
+      if (reference !== undefined && typeof reference === 'object' && reference !== null) {
+        const { sheet, field } = reference as RecordLike;
+        if (typeof sheet === 'string') {
+          Object.assign(entry, { reference: typeof field === 'string' ? { sheet, field } : { sheet } });
+        }
       }
       fieldsClean[fname] = entry;
     }
@@ -2275,6 +2290,33 @@ export class Sheet<T extends RecordLike = RecordLike> {
             ),
           );
     return entries.map((e) => ({ path: e.path, status: e.status as RollupStatusEntry['status'] }));
+  }
+
+  /**
+   * Every problem with the records this sheet holds at its read tree, without
+   * writing: each record against the effective JSON Schema, and every
+   * reference against the same tree. Never throws for a bad record; throws
+   * for a bad definition. See specs/api/sheet.md and
+   * specs/behaviors/references.md.
+   */
+  async checkRecords(): Promise<ValidationIssue[]> {
+    const issues =
+      this.#transaction !== undefined
+        ? (this.#ensureCoreSheetOpened(),
+          callCore(() =>
+            this.#transaction!.coreTx.checkRecords(this.#name, openRootFromConfigPath(this.#configPath)),
+          ))
+        : callCore(() =>
+            addon.checkRecords(
+              this.#gitDir,
+              this.#readRef ?? EMPTY_TREE_HASH,
+              this.#name,
+              this.#configPath,
+              openRootFromConfigPath(this.#configPath),
+              this.#prefix,
+            ),
+          );
+    return issues.map(coreReportIssueToIssue);
   }
 
   /** A rollup sheet's rows, read through its source in the core. */
