@@ -174,6 +174,9 @@ module.exports = {
   rollupQuery: wrap(addon.rollupQuery),
   rollupGet: wrap(addon.rollupGet),
   rollupStatus: wrap(addon.rollupStatus),
+  // The whole-sheet check (behaviors/references.md): schema + references
+  // over every record at a tree, writing nothing.
+  checkRecords: wrap(addon.checkRecords),
   rollupAggregate: wrap(addon.rollupAggregate),
   treeReadBlob: wrap(addon.treeReadBlob),
   treeEntryHash: wrap(addon.treeEntryHash),
