@@ -188,7 +188,9 @@ scoped per prefix (per tenant) are deferred.
 every record of the sheet at the sheet's snapshot and returns the issues: each
 record against the sheet's effective JSON Schema, and every reference of every
 record against the same snapshot. It writes nothing and never throws for a bad
-record. This is how a project adopts references on existing data: declare
+record. The schema is the one the sheet opened with, so its file `$ref`s resolve from
+the same tree ([validation.md § Schema files](validation.md#schema-files-ref-to-a-json-file)).
+This is how a project adopts references on existing data: declare
 them, run the check, fix what it lists. The CLIs expose it as `check <sheet>`
 with no file ([api/cli.md](../api/cli.md#git-sheet-check-sheet-file),
 [api/axi.md](../api/axi.md#check)), and Python as `check_records`
