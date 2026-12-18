@@ -222,3 +222,58 @@ body = 'body'
     }
   });
 });
+
+describe('CLI check <sheet> (no file) — committed records, schema + references', () => {
+  async function seedReferences(): Promise<TestRepoHandle> {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    const files: Record<string, string> = {
+      '.gitsheets/orgs.toml': "[gitsheet]\nroot = 'orgs'\npath = '${{ slug }}'\n",
+      '.gitsheets/datasets.toml':
+        "[gitsheet]\nroot = 'datasets'\npath = '${{ slug }}'\n\n[gitsheet.fields.organization]\nreference = { sheet = 'orgs', field = 'title' }\n",
+      'orgs/city.toml': 'slug = "city"\ntitle = "City"\n',
+      'datasets/ok.toml': 'organization = "City"\nslug = "ok"\n',
+      'datasets/old.toml': 'organization = "Gone"\nslug = "old"\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(join(fixture.path, path, '..'), { recursive: true });
+      await writeFile(join(fixture.path, path), text);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'seed');
+    return fixture;
+  }
+
+  it('prints one line per dangling reference and exits 22', async () => {
+    const fixture = await seedReferences();
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'check', 'datasets']);
+    const { stdout, stderr } = cap.restore();
+    expect(code).toBe(22);
+    expect(stdout).toBe('old: organization: "Gone" matches no orgs record (by title)\n');
+    expect(stderr).toContain('check: 1 issue(s) in 1 record(s) of datasets');
+  });
+
+  it('exits 0 with no output on a clean sheet', async () => {
+    const fixture = await seedReferences();
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'check', 'orgs']);
+    const { stdout } = cap.restore();
+    expect(code).toBe(0);
+    expect(stdout).toBe('');
+  });
+
+  it('a refused upsert prints the reference issue with its record', async () => {
+    const fixture = await seedReferences();
+    const input = join(fixture.path, 'bus.json');
+    await writeFile(input, JSON.stringify({ slug: 'bus', organization: 'Nobody' }));
+    const cap = captureStreams();
+    const code = await main(['--git-dir', fixture.gitDir, 'upsert', 'datasets', input]);
+    const { stderr } = cap.restore();
+    expect(code).toBe(22);
+    expect(stderr).toContain('code:   reference_unresolved');
+    expect(stderr).toContain(
+      'issue:  organization: "Nobody" matches no orgs record (by title) (reference) [datasets/bus]',
+    );
+  });
+});
