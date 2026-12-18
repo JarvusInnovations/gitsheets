@@ -187,5 +187,72 @@ describe('check with a schema $ref to a JSON file (#391)', () => {
     const bad = await runCli(['check', 'items', 'items/b.toml'], fixture.path);
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stdout).not.toContain('No base URI');
+
+    // The whole-sheet check (no file) resolves the same `$ref` from the tree.
+    await fixture.git('add', 'items/');
+    await fixture.git('commit', '-m', 'add items');
+    const sheetCheck = await runCli(['check', 'items'], fixture.path);
+    expect(sheetCheck.exitCode).toBe(1);
+    expect(sheetCheck.stdout).toContain('VALIDATION_FAILED');
+    expect(sheetCheck.stdout).toContain('1 issue(s) in 1 of 2 record(s) of items');
+    expect(sheetCheck.stdout).toContain('b: n:');
+    expect(sheetCheck.stdout).not.toContain('No base URI');
+  });
+});
+
+describe('check <sheet> (no file) — committed records, schema + references', () => {
+  async function seedReferences(): Promise<TestRepoHandle> {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    const files: Record<string, string> = {
+      '.gitsheets/orgs.toml': "[gitsheet]\nroot = 'orgs'\npath = '${{ slug }}'\n",
+      '.gitsheets/datasets.toml':
+        "[gitsheet]\nroot = 'datasets'\npath = '${{ slug }}'\n\n[gitsheet.fields.organization]\nreference = { sheet = 'orgs', field = 'title' }\n",
+      'orgs/city.toml': 'slug = "city"\ntitle = "City"\n',
+      'datasets/ok.toml': 'organization = "City"\nslug = "ok"\n',
+      'datasets/old.toml': 'organization = "Gone"\nslug = "old"\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(join(fixture.path, path, '..'), { recursive: true });
+      await writeFile(join(fixture.path, path), text);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'seed');
+    return fixture;
+  }
+
+  it('lists every dangling reference under VALIDATION_FAILED', async () => {
+    const fixture = await seedReferences();
+    const { stdout, exitCode } = await runCli(['check', 'datasets'], fixture.path);
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain('VALIDATION_FAILED');
+    expect(stdout).toContain('1 issue(s) in 1 of 2 record(s) of datasets');
+    expect(stdout).toContain('old: organization: \\"Gone\\" matches no orgs record (by title)');
+  });
+
+  it('reports result: ok on a clean sheet', async () => {
+    const fixture = await seedReferences();
+    const { stdout, exitCode } = await runCli(['check', 'orgs'], fixture.path);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('result: ok');
+    expect(stdout).toContain('records: 1');
+  });
+
+  it('rejects --fix without a file', async () => {
+    const fixture = await seedReferences();
+    const { stdout, exitCode } = await runCli(['check', 'datasets', '--fix'], fixture.path);
+    expect(exitCode).toBe(2);
+    expect(stdout).toContain('VALIDATION_ERROR');
+  });
+
+  it('a refused upsert surfaces the reference issue', async () => {
+    const fixture = await seedReferences();
+    const { stdout, exitCode } = await runCli(
+      ['upsert', 'datasets', '--data', JSON.stringify({ slug: 'bus', organization: 'Nobody' })],
+      fixture.path,
+    );
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain('VALIDATION_FAILED');
+    expect(stdout).toContain('matches no orgs record (by title)');
   });
 });
