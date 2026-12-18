@@ -350,7 +350,7 @@ gitsheets: <error-class>: <message>
   cause:  <optional cause>
 ```
 
-Some error classes add lines between `code:` and `cause:`. A `ValidationError` adds one `issue:` line per issue (`<path>` is the dotted field path, `<root>` for the record itself; `<source>` is `json-schema`, `standard-schema`, or `reference`; the bracketed contract name appears when the issue comes from a contract). A `reference` issue's message names the referring record, the value, and the target sheet:
+Some error classes add lines between `code:` and `cause:`. A `ValidationError` adds one `issue:` line per issue (`<path>` is the dotted field path, `<root>` for the record itself; `<source>` is `json-schema`, `standard-schema`, or `reference`; the bracketed contract name appears when the issue comes from a contract). A `reference` issue's message names the value and the target sheet, and the line ends with the referring `[<sheet>/<record>]`:
 
 ```text
 gitsheets: ValidationError: <message>

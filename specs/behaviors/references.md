@@ -156,9 +156,9 @@ with `source: 'reference'`:
 | `sheet` | The referring sheet |
 | `target` | The target sheet |
 | `value` | The unresolved value, as a string |
-| `message` | e.g. `organization: "City of Philly" matches no organizations record (by title)`, or for a removed target `category: "Health" is still referenced; its categories record was removed or changed` |
+| `message` | e.g. `"City of Philly" matches no organizations record (by title)`, or for a removed target `"Health" is still referenced; the categories record it named (by name) was removed or changed` |
 
-The error message names the first issue and the count.
+The error message is the first issue as `<sheet>/<record>: <field path>: <message>`, followed by the count of further issues.
 
 ### Where the pass does not run
 
