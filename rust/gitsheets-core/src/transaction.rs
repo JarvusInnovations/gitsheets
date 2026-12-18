@@ -404,6 +404,14 @@ impl Transaction {
             return Err(e);
         }
 
+        // The reference pass: every reference this transaction wrote must
+        // resolve, and no target it removed may still be referenced
+        // (specs/behaviors/references.md "Integrity at commit").
+        if let Err(e) = self.reference_pass() {
+            self.release();
+            return Err(e);
+        }
+
         let tree_hash = match self.root.write(&Context::new(&self.repo, &self.cache)) {
             Ok(h) => h,
             Err(e) => {
@@ -544,6 +552,23 @@ impl Transaction {
             ),
             None => crate::rollup::run_pass(&ctx, &mut self.root, &[(parent_tree, current)], ".", false),
         }
+    }
+
+    /// The commit-time reference pass over the private tree, against the
+    /// first parent's tree (none for an orphan or a fresh repo: every
+    /// referring sheet is checked in full).
+    fn reference_pass(&mut self) -> Result<()> {
+        let ctx = Context::new(&self.repo, &self.cache);
+        let current = self.root.write(&ctx).map_err(record::map_ht)?;
+        let parent_tree = match self.parent_commit_hash {
+            Some(parent) => Some(
+                holo_repo::create_tree_from_ref(&self.repo, &parent.to_string())
+                    .map_err(record::map_ht)?
+                    .hash,
+            ),
+            None => None,
+        };
+        crate::reference::run_pass(&ctx, parent_tree, current, ".")
     }
 
     /// Discard the transaction without committing (handler threw). Releases the

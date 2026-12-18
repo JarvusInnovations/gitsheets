@@ -37,11 +37,24 @@ pub enum SortDir {
     Desc,
 }
 
-/// Per-field configuration (`[gitsheet.fields.<name>]`). Only `sort` is
-/// meaningful in v1.0.
+/// Per-field configuration (`[gitsheet.fields.<name>]`): the per-field rules
+/// that are not record shape — `sort` (normalization) and `reference`
+/// (`specs/behaviors/references.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldConfig {
     pub sort: Option<SortRule>,
+    pub reference: Option<ReferenceConfig>,
+}
+
+/// A parsed `[gitsheet.fields.<name>].reference`: the field's values name
+/// records of the `sheet` sheet, by its key (`field = None`) or by the value
+/// of a target field (`specs/behaviors/references.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceConfig {
+    /// The target sheet's name (`.gitsheets/<sheet>.toml` beside this one).
+    pub sheet: String,
+    /// The target field that identifies a record; `None` → the target's key.
+    pub field: Option<String>,
 }
 
 /// The storage format a sheet's records are written as.
@@ -210,6 +223,9 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
             if let Some(sort) = fcfg_table.get("sort") {
                 entry.sort = Some(parse_sort_rule(sort, source, fname)?);
             }
+            if let Some(reference) = fcfg_table.get("reference") {
+                entry.reference = Some(parse_reference(reference, source, fname)?);
+            }
             fields.insert(fname.clone(), entry);
         }
     }
@@ -296,6 +312,32 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         format,
         implements,
         rollup,
+    })
+}
+
+fn parse_reference(raw: &Value, source: &str, field: &str) -> Result<ReferenceConfig> {
+    let invalid = |m: &str| Error::ConfigInvalid {
+        message: format!("{source}: gitsheet.fields.{field}.reference {m}"),
+    };
+    let table = as_table(raw)
+        .ok_or_else(|| invalid("must be a table like { sheet = '<target sheet>', field = '<target field>' }"))?;
+    for key in table.keys() {
+        if key != "sheet" && key != "field" {
+            return Err(invalid(&format!("has unknown key {key:?} — expected `sheet` and optionally `field`")));
+        }
+    }
+    let sheet = match table.get("sheet") {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => return Err(invalid("needs `sheet`, the target sheet's name (a non-empty string)")),
+    };
+    let target_field = match table.get("field") {
+        None => None,
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(_) => return Err(invalid("`field` must be a non-empty string naming a field of the target sheet")),
+    };
+    Ok(ReferenceConfig {
+        sheet,
+        field: target_field,
     })
 }
 
@@ -544,6 +586,34 @@ mod tests {
     fn implements_non_string_entry_is_config_invalid() {
         let err = cfg("[gitsheet]\npath = '${{ slug }}'\nimplements = [1]\n").unwrap_err();
         assert_eq!(err.code(), "config_invalid");
+    }
+
+    #[test]
+    fn parses_references_inline_and_table() {
+        let c = cfg("[gitsheet]\npath = '${{ slug }}'\n[gitsheet.fields.org]\nreference = { sheet = 'orgs', field = 'title' }\n[gitsheet.fields.owner.reference]\nsheet = 'people'\n").unwrap();
+        assert_eq!(
+            c.fields["org"].reference,
+            Some(ReferenceConfig { sheet: "orgs".into(), field: Some("title".into()) })
+        );
+        assert_eq!(
+            c.fields["owner"].reference,
+            Some(ReferenceConfig { sheet: "people".into(), field: None })
+        );
+    }
+
+    #[test]
+    fn malformed_references_are_config_invalid() {
+        for bad in [
+            "reference = 'orgs'",
+            "reference = { field = 'title' }",
+            "reference = { sheet = '' }",
+            "reference = { sheet = 'orgs', field = 1 }",
+            "reference = { sheet = 'orgs', on_delete = 'cascade' }",
+        ] {
+            let err = cfg(&format!("[gitsheet]\npath = '${{{{ slug }}}}'\n[gitsheet.fields.org]\n{bad}\n")).unwrap_err();
+            assert_eq!(err.code(), "config_invalid", "{bad}");
+            assert!(err.message().contains("gitsheet.fields.org.reference"), "{bad}: {}", err.message());
+        }
     }
 
     #[test]

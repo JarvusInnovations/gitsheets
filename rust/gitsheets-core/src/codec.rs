@@ -232,6 +232,7 @@ fn serialize_markdown(record: &Value, format: &FormatConfig) -> Result<String> {
                         code: None,
                         contract: None,
                         record: None,
+                        reference: None,
                     }],
                 });
             }
