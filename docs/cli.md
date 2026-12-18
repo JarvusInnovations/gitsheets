@@ -233,9 +233,15 @@ gitsheets edit users jane
 
 Validation failures abort with a clear message rather than re-opening the editor — re-edit the input via `gitsheets read users <path> --format=toml` plus `upsert` if you need a second pass.
 
-### `gitsheets check <sheet> <file>`
+### `gitsheets check <sheet> [file]`
 
-Verify a record file in the working tree is parseable, schema-valid, and in canonical form. Designed for two distinct workflows:
+Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
+
+```bash
+gitsheets check datasets
+```
+
+With a file, verify a record file in the working tree is parseable, schema-valid, and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:
 
 **CI / pre-commit verification** — exit non-zero if the file isn't canonical; don't touch it:
 

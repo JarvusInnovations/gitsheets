@@ -146,6 +146,7 @@ const all = await sheet.queryAll();
 | `sheet.loadBody(record)` | `Promise<T>` | Hydrate a body-less record (markdown sheets); no-op on TOML sheets |
 | `sheet.pathForRecord(record)` | `Promise<string>` | Render the path template; doesn't write |
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
+| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` | Schema failures and dangling references among the sheet's records; writes nothing |
 
 **Filters.** A filter is a plain object; every entry must hold (AND). Per field, the value is one of:
 
@@ -442,7 +443,7 @@ Subclasses + codes:
 | Class | Codes |
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
-| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`) |
+| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit (issues with `source: 'reference'`) |
 | `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed` |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
 | `RefError` | `ref_not_found`, `not_an_ancestor` |
