@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/references.md
@@ -14,6 +14,7 @@ specs:
   - specs/concepts.md
   - specs/deferred.md
 issues: []
+pr: 393
 ---
 
 # Plan: fields that reference records in another sheet
@@ -100,16 +101,16 @@ references.
 
 ## Validation
 
-- [ ] Config: valid declarations parse; each malformed or unresolvable one is `config_invalid` naming the field.
-- [ ] A write whose reference resolves commits; one whose reference (scalar or any array element) does not is refused with `reference_unresolved`, naming field, value and target sheet, and nothing moves.
-- [ ] Creating target and referrer in one transaction commits; deleting, re-keying, or changing the identifying field of a referenced target is refused; doing so while rewriting every referrer in the same transaction commits.
-- [ ] Absent field and empty array are no reference; `''` and non-string/integer values are unresolved.
-- [ ] A write to one record does not fail because another, untouched record dangles; a commit that changes a referring or target config checks the whole referring sheet.
-- [ ] `checkRecords` / `check_records` / `git sheet check <sheet>` / `gitsheets-axi check <sheet>` report schema and reference issues on committed data and write nothing.
-- [ ] The refused write raises the same code and issues from Node and Python.
-- [ ] `migrate-config` keeps `reference`.
-- [ ] Full checks as CI runs them: Rust (fmt, clippy, tests), napi build + tests, workspace `npm test`, `npm run type-check`, Python tests, docs build.
-- [ ] Catalog trial run and reported in the PR.
+- [x] Config: valid declarations parse; each malformed or unresolvable one is `config_invalid` naming the field.
+- [x] A write whose reference resolves commits; one whose reference (scalar or any array element) does not is refused with `reference_unresolved`, naming field, value and target sheet, and nothing moves.
+- [x] Creating target and referrer in one transaction commits; deleting, re-keying, or changing the identifying field of a referenced target is refused; doing so while rewriting every referrer in the same transaction commits.
+- [x] Absent field and empty array are no reference; `''` and non-string/integer values are unresolved.
+- [x] A write to one record does not fail because another, untouched record dangles; a commit that changes a referring or target config checks the whole referring sheet.
+- [x] `checkRecords` / `check_records` / `git sheet check <sheet>` / `gitsheets-axi check <sheet>` report schema and reference issues on committed data and write nothing.
+- [x] The refused write raises the same code and issues from Node and Python.
+- [x] `migrate-config` keeps `reference`.
+- [x] Full checks as CI runs them: `cargo build --workspace --all-targets`, `cargo test -p gitsheets-core`, `cargo clippy --workspace --all-targets -- -D warnings`, the napi release build and its `npm test`, `npm run build`, `npm run type-check`, workspace `npm test`, the maturin wheel and `pytest tests/`, and an `mkdocs build` (no new warnings).
+- [x] Catalog trial run and reported in the PR.
 
 ## Risks / unknowns
 
@@ -117,3 +118,41 @@ references.
   measured on the catalog in the trial.
 - Datasets read through the pass are markdown; the pass parses frontmatter
   only, which the codec already supports.
+
+## Notes
+
+- Built as specced. The pass lives in `rust/gitsheets-core/src/reference.rs`,
+  called from `Transaction::finalize` after the rollup pass; `reference_tests.rs`
+  covers every case in the Validation list against real transactions.
+- Error shape: one new variant, `ReferenceUnresolved`, mapped to the existing
+  `ValidationError` class with code `reference_unresolved`. The core keeps the
+  reference fields in one `ValidationIssue.reference` struct; the bindings
+  surface them flat (`sheet`, `target`, `value`).
+- The issue message leaves out the field (the issue's `path` carries it); the
+  error message is `<sheet>/<record>: <field path>: <message>`. Spec updated
+  to match in the same branch.
+- `checkRecords` validates schema as well as references, so a project can run
+  one command in CI. It does not check canonical form (`normalize` does).
+- Catalog trial (a scratch clone of the consumer's `gitsheets-plugin` branch):
+  organizations and categories converted from YAML to TOML front matter (with
+  a `slug` field, `description` as the body) and declared as sheets; both
+  references declared on datasets with the generated enums removed. The
+  whole-sheet check over all 462 datasets found **no** dangling references
+  (the enums had been generated from the same folders); a hand-edited dangling
+  record was reported; an unknown organization was refused from the CLI, Node
+  and Python with the same message; deleting an organization in use was
+  refused naming its 16 referrers. A one-record upsert commit with both
+  references took 0.7 s of wall time end to end in the CLI.
+- In the CLI, `upsert` prints each staged record's blob line before the
+  commit runs, so a refused commit still shows that line above the error.
+  This predates references (any commit-time failure does it) and is left
+  alone here.
+
+## Follow-ups
+
+- None required for this plan. The deferred items (expansion on read,
+  cascades, cross-repository references, merge/sync checks, prefix-scoped
+  references) are recorded in `specs/deferred.md` as speculative, without
+  issues, until a consumer asks.
+- Release ordering: this changes `gitsheets-core`, so a `core-napi-v*`
+  release must precede the next JS release (CLAUDE.md, Releases).
