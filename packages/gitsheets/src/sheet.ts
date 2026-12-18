@@ -45,7 +45,9 @@ import { Transaction, transactionContext } from './transaction.js';
 type CompiledSortPlan = InstanceType<typeof addon.CompiledSortPlan>;
 import {
   validateRecord,
+  validateRecordWith,
   type JSONSchema,
+  type SchemaSource,
   type StandardSchemaV1,
 } from './validation.js';
 import { getFormat, resolveFormatConfig, type Format, type FormatConfig } from './format/index.js';
@@ -1024,6 +1026,38 @@ export class Sheet<T extends RecordLike = RecordLike> {
     return this.#readRef ?? EMPTY_TREE_HASH;
   }
 
+  /**
+   * The JSON-Schema and Standard Schema layers, host-side, ahead of the
+   * core's write pipeline (specs/behaviors/validation.md "Order"). The
+   * JSON-Schema step runs where the config was read: a tx-bound sheet through
+   * the core sheet opened on the transaction's tree, a standalone sheet
+   * against its read tree — so the schema's file `$ref`s resolve
+   * ("Schema files").
+   */
+  async #validateHostSide(record: RecordLike, config: SheetConfig): Promise<RecordLike> {
+    if (this.#transaction !== undefined) {
+      this.#ensureCoreSheetOpened();
+      const coreTx = this.#transaction.coreTx;
+      return (await validateRecordWith({
+        record,
+        jsonSchemaIssues: (r) => callCore(() => coreTx.validateShape(this.#name, r)),
+        validator: this.#validator,
+      })) as RecordLike;
+    }
+    const schemaSource: SchemaSource = {
+      gitDir: this.#gitDir,
+      treeRef: this.#configTreeRef(),
+      configPath: this.#configPath,
+    };
+    return (await validateRecord({
+      record,
+      schema: config.schema,
+      schemaSourcePath: this.#configPath,
+      schemaSource,
+      validator: this.#validator,
+    })) as RecordLike;
+  }
+
   /** Open this sheet in the bound core transaction (idempotent). Tx-bound only. */
   #ensureCoreSheetOpened(): void {
     this.#transaction!.openCoreSheet(this.#name, this.#configPath, this.#prefix);
@@ -1819,12 +1853,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     let validated: T = record;
     if (this.#validator !== undefined) {
       const config = await this.readConfig();
-      validated = (await validateRecord({
-        record: stripSymbols(record as RecordLike),
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      })) as T;
+      validated = (await this.#validateHostSide(stripSymbols(record as RecordLike), config)) as T;
       // Carry the original path annotation forward for rename detection.
       const existing = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
       if (typeof existing === 'string') {
@@ -2361,12 +2390,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // re-runs JSON Schema on the transformed value — cheap, idempotent).
     let input: RecordLike = stripSymbols(record as RecordLike);
     if (this.#validator !== undefined) {
-      input = await validateRecord({
-        record: input,
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      });
+      input = await this.#validateHostSide(input, config);
     }
 
     const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
@@ -2514,12 +2538,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
       (bodyField !== undefined && (record as Record<string, unknown>)[bodyField] === null);
     let input: RecordLike = stripSymbols(record as RecordLike);
     if (this.#validator !== undefined) {
-      input = await validateRecord({
-        record: input,
-        schema: config.schema,
-        schemaSourcePath: this.#configPath,
-        validator: this.#validator,
-      });
+      input = await this.#validateHostSide(input, config);
     }
     const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
     const prevArg = typeof previous === 'string' ? previous : undefined;

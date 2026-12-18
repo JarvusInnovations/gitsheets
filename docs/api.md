@@ -363,9 +363,9 @@ Consumers switch on `instanceof` or `err.code` — never on `err.message`.
 
 RFC 7396 JSON Merge Patch as a pure function. Useful when you want the patch semantic without going through `Sheet.patch`. See [`specs/behaviors/patch-semantics.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/patch-semantics.md).
 
-### `validateRecord({ record, schema, validator? })`
+### `validateRecord({ record, schema, validator?, schemaSource? })`
 
-Run the same validation pipeline `Sheet.upsert` uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws `ValidationError` on failure. See [`specs/behaviors/validation.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md).
+Run the same validation pipeline `Sheet.upsert` uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws `ValidationError` on failure. When `schema` has a `$ref` to a [schema file](validation.md#schema-files), pass `schemaSource: { gitDir, treeRef, configPath }` (the repository, the tree or commit the config was read from, and the config's path in it) so the ref resolves; without it such a schema throws `ConfigError(config_invalid)`. See [`specs/behaviors/validation.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md).
 
 ### `canonicalContractHash(input, options?)`
 

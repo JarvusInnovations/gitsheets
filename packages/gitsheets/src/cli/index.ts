@@ -1070,7 +1070,7 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
  * Works against the working tree only. Never commits.
  */
 async function runCheck(argv: CheckArgs): Promise<void> {
-  const { sheet } = await loadRepoAndSheet(argv);
+  const { repo, sheet } = await loadRepoAndSheet(argv);
   const config = await sheet.readConfig();
   const { getFormat } = await import('../format/index.js');
   const format = getFormat(config.format.type);
@@ -1110,6 +1110,9 @@ async function runCheck(argv: CheckArgs): Promise<void> {
     record: { ...record },
     schema: config.schema,
     schemaSourcePath: `.gitsheets/${argv.sheet}.toml`,
+    // The sheet config's tree, so the schema's file `$ref`s resolve
+    // (specs/behaviors/validation.md "Schema files").
+    schemaSource: { gitDir: repo.gitDir, treeRef: readRef(argv, repo), configPath: sheet.configPath },
   });
 
   // Normalize the record (deep key sort + per-field array sort rules) and

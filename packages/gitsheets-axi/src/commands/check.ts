@@ -134,6 +134,12 @@ export async function checkCommand(
       record: { ...record },
       schema: config.schema,
       schemaSourcePath: `.gitsheets/${flags.sheet}.toml`,
+      // The tree the sheet config was read from, so file `$ref`s resolve.
+      schemaSource: {
+        gitDir: repo.gitDir,
+        treeRef: await repo.currentReadTree(),
+        configPath: sheet.configPath,
+      },
     });
   } catch (err) {
     throw translateError(err);
