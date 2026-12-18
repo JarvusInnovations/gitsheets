@@ -44,6 +44,13 @@ export interface JsValidationIssue {
    * verification — specs/behaviors/contracts.md "Consumer verification").
    */
   record?: string
+  /**
+   * Reference issues (`source: 'reference'`, specs/behaviors/references.md):
+   * the referring sheet, the target sheet, and the unresolved value.
+   */
+  sheet?: string
+  target?: string
+  value?: string
 }
 /**
  * Render a path template against a **batch** of records, returning one path per
@@ -486,6 +493,11 @@ export declare function rollupAggregate(gitDir: string, treeRef: string, name: s
  * rollup --check`. Writes nothing.
  */
 export declare function rollupStatus(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsRollupEntry>
+/**
+ * The whole-sheet check (schema + references) at `treeRef` — `git sheet
+ * check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+ */
+export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsValidationIssue>
 /** Options for [`sync_branch`]. */
 export interface JsSyncOptions {
   /** Local branch (bare name or qualified ref). */
@@ -865,6 +877,11 @@ export declare class CoreTransaction {
    * non-rollup sheet.
    */
   rollupStatus(name: string): Array<JsRollupEntry>
+  /**
+   * The whole-sheet check (schema + references) over this transaction's
+   * tree, writing nothing (specs/behaviors/references.md).
+   */
+  checkRecords(name: string, openRoot: string): Array<JsValidationIssue>
   /** The parent commit hash captured at open (null on a fresh repo). */
   parentCommitHash(): string | null
   /**
