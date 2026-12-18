@@ -256,6 +256,10 @@ only). Exact API shape in [api/repository.md](../api/repository.md).
   live in the document — published versions are immutable, and annotating one
   would fork its identity. It is a registry-layer concern, deferred.
 
+## References are not part of a contract
+
+A sheet's [references](references.md) are a store-level rule about this repository's other sheets, not record shape, so a contract neither carries nor asserts them, and consumer verification ignores them. A sheet that implements a contract may declare references; the two compose without touching each other. Assertions about sheet-level structure are deferred ([deferred.md](../deferred.md#contract-assertions-beyond-record-shape)).
+
 ## Failure modes
 
 | Condition | Error | When |

@@ -136,7 +136,11 @@ gitsheets' exported `StandardSchemaV1<Input, Output>` type (and every result/iss
 4. Canonical normalization (see [behaviors/normalization.md](normalization.md)).
 5. Path render + write.
 
-Each `ValidationIssue` carries a `source` field identifying which layer raised it (`'json-schema'` or `'standard-schema'`). Validation short-circuits: if JSON Schema fails, the Standard Schema layer never runs, so a thrown `ValidationError`'s `issues` array contains issues from the failing layer only. Use the `source` field to distinguish them in consumer code.
+Each `ValidationIssue` carries a `source` field identifying which layer raised it (`'json-schema'` or `'standard-schema'`; `'reference'` for the commit-time check below). Validation short-circuits: if JSON Schema fails, the Standard Schema layer never runs, so a thrown `ValidationError`'s `issues` array contains issues from the failing layer only. Use the `source` field to distinguish them in consumer code.
+
+## References: the commit-time check
+
+A field declared as a [reference](references.md) (`[gitsheet.fields.<field>].reference`) is not checked by either layer above. Whether a value names a record of another sheet depends on the whole tree the transaction would commit, so it is checked once, at commit, after the rollup pass: a failure is `ValidationError` with code `reference_unresolved` and issues of `source: 'reference'`. It is kept out of the JSON Schema on purpose: the schema is the per-record shape contract (and what a contract composes with), and strict mode rejects keywords it does not know.
 
 ## Migration of pre-v1.0 `[gitsheet.fields]` config
 
@@ -146,6 +150,7 @@ Each `ValidationIssue` carries a `source` field identifying which layer raised i
 | `enum: [...]` | `[gitsheet.schema.properties.<name>].enum` | Lossless |
 | `default: <value>` | `[gitsheet.schema.properties.<name>].default` | Lossless |
 | `sort: ...` | `[gitsheet.fields.<name>.sort]` (unchanged) | Stays — different concept (canonical normalization, not validation) |
+| `reference: ...` | `[gitsheet.fields.<name>].reference` (unchanged) | Stays — a store-level rule, not shape ([references.md](references.md)). Not a pre-v1.0 key, but `migrate-config` keeps it like `sort` |
 | `trueValues: [...]`, `falseValues: [...]` | Moves to CSV-ingest helper | Validation-time boolean coercion was always CSV-input-specific; surfaced separately |
 
 The `git sheet migrate-config <sheet>` CLI command (see [api/cli.md](../api/cli.md)) performs this migration. Lossless for the first three rows; emits a warning for the fourth pointing at the CSV-ingest helper. The written schema's `required` lists the path template's static fields, so the migrated config passes the open-time template check ([Template coherence](#template-coherence)).
@@ -177,5 +182,6 @@ When `openStore(repo, { validators })` is called:
 - [api/store.md](../api/store.md)
 - [api/errors.md](../api/errors.md)
 - [behaviors/normalization.md](normalization.md)
+- [behaviors/references.md](references.md)
 - [GitHub #130](https://github.com/JarvusInnovations/gitsheets/issues/130) — the implementation issue
 - [GitHub #136](https://github.com/JarvusInnovations/gitsheets/issues/136) — the error taxonomy

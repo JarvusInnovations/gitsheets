@@ -198,7 +198,9 @@ Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or
 
 #### `check`
 
-`check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file: parse it with the sheet's format, validate it against the schema, and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
+`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecords) over every **committed** record of the sheet: schema validity and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) with an `issues[N]{record,path,message}` table (all of them, not just the first).
+
+`check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it against the schema, and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
 
 #### `commit`
 
@@ -265,7 +267,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | Code | Source |
 | --- | --- |
 | `VALIDATION_ERROR` | Usage errors (exit `2`) — see [Exit codes](#exit-codes) |
-| `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema or contract; the first issue is in the message, the rest in `help` |
+| `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema or contract, or a commit left a reference unresolved (`reference_unresolved`); the first issue is in the message, the rest in `help` |
 | `NOT_FOUND` | `NotFoundError`, or a command's own missing record / attachment / file |
 | `CONFIG_MISSING` | Submodule mode: the data submodule is not set up |
 | `CONFIG_INVALID` | Any other `ConfigError`: a malformed or missing sheet config, a config committed nowhere but the working tree, a bad `--branch` / `--submodule` binding |

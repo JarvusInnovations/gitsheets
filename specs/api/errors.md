@@ -61,6 +61,7 @@ try {
 | `ConfigError` | `config_missing` | 500 | `.gitsheets/<name>.toml` not found |
 | `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema or Standard Schema validation |
+| `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
 | `TransactionError` | `transaction_in_progress` | 409 | Concurrent `repo.transact` attempt |
 | `TransactionError` | `transaction_required` | 409 | Mutation outside a transaction in strict mode, or a permissive-mode write on a ref-pinned (read-only) sheet |
 | `TransactionError` | `parent_moved` | 409 | Optimistic-concurrency conflict at commit |
@@ -99,15 +100,18 @@ Before this release a malformed trailer threw `TransactionError` with code `comm
 interface ValidationIssue {
   path: string[];          // e.g., ['email']
   message: string;         // human-readable
-  source: 'json-schema' | 'standard-schema';
+  source: 'json-schema' | 'standard-schema' | 'reference';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern')
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue
   contract?: string;       // contract name, when the failing schema branch is a declared contract (behaviors/contracts.md)
-  record?: string;         // record path, in multi-record conformance reports (ContractError.issues)
+  record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, sheet.checkRecords)
+  sheet?: string;          // reference issues: the referring sheet
+  target?: string;         // reference issues: the target sheet
+  value?: string;          // reference issues: the unresolved value, as a string
 }
 ```
 
-Combined from both validation layers. The `source` field identifies which layer raised the issue.
+The `source` field identifies which layer raised the issue: one of the two per-write validation layers, or the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)).
 
 ## Why typed errors
 

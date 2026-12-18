@@ -181,9 +181,15 @@ git sheet edit users users/janedoe
 
 Honors the same transaction flags as `upsert`.
 
-### `git sheet check <sheet> <file>`
+### `git sheet check <sheet> [file]`
 
-Verify a record file in the working tree is parseable, schema-valid, and in canonical form. Doesn't commit — works against the working tree only.
+With a file: verify a record file in the working tree is parseable, schema-valid, and in canonical form. Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
+
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecords) — schema validity and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references in data that predates the declaration.
+
+```bash
+git sheet check datasets                          # every committed dataset: schema + references
+```
 
 ```bash
 git sheet check posts posts/hello.md             # report-only
@@ -199,7 +205,7 @@ Exit codes:
 
 - `0` — file is canonical and valid (or `--fix` rewrote it successfully)
 - `1` — file is parseable + schema-valid but not canonical (without `--fix`)
-- `22` — `ValidationError` (schema)
+- `22` — `ValidationError` (schema), or — without a file — any issue
 - `64` — `ConfigError` (file failed to parse as the sheet's format)
 
 ### `git sheet normalize <sheet>`
@@ -344,7 +350,7 @@ gitsheets: <error-class>: <message>
   cause:  <optional cause>
 ```
 
-Some error classes add lines between `code:` and `cause:`. A `ValidationError` adds one `issue:` line per issue (`<path>` is the dotted field path, `<root>` for the record itself; `<source>` is `json-schema` or `standard-schema`; the bracketed contract name appears when the issue comes from a contract):
+Some error classes add lines between `code:` and `cause:`. A `ValidationError` adds one `issue:` line per issue (`<path>` is the dotted field path, `<root>` for the record itself; `<source>` is `json-schema`, `standard-schema`, or `reference`; the bracketed contract name appears when the issue comes from a contract). A `reference` issue's message names the referring record, the value, and the target sheet:
 
 ```text
 gitsheets: ValidationError: <message>
