@@ -32,9 +32,9 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `RequestFacts`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `BeforeSubmit`, `SubmissionDraft`, `RequestFacts`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
-| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
+| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `beforeSubmit`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document (`problem`, a `ProblemDocument` whose `issues` are `ValidationIssue`s). The client exports the same types as the main entry, without importing Fastify or the library. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions`, `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
@@ -54,6 +54,7 @@ await app.register(gitsheetsApi, {
   prefix: '/api/gitsheets',      // Fastify's own register option; omitted: routes at /v0/...
   backend: localBackend(),       // required
   authorize?: Authorize,         // default: the local authorize, below
+  beforeSubmit?: BeforeSubmit,   // the host's content checks on a submission; default: none
   identity?: {
     noreplyHost?: string,        // host of pseudonymous author addresses; default 'noreply.invalid'
     committer?: { name: string, email: string }, // default: gitsheets-api <gitsheets-api@<noreplyHost>>
@@ -63,7 +64,7 @@ await app.register(gitsheetsApi, {
 });
 ```
 
-**Encapsulated, not wrapped with `fastify-plugin`.** The plugin is an ordinary async plugin. Fastify gives it its own scope, and everything it adds stays inside that scope: the `authorize` hook, the multipart content-type parser, the error handler, the not-found handler and the OpenAPI generator. None of them leaks into the host application, and the host's routes are unaffected by them. This is also what makes the prefix the mount: an application can register the plugin twice, at two prefixes, over two backends. The plugin inherits what the host set on its parent scope, as every Fastify child does. In particular, a host-level hook that reads or replaces the request body runs first, so it must leave requests under the prefix alone.
+**Encapsulated, not wrapped with `fastify-plugin`.** The plugin is an ordinary async plugin. Fastify gives it its own scope, and everything it adds stays inside that scope: the `authorize` hook, the `beforeSubmit` hook, the multipart content-type parser, the error handler, the not-found handler and the OpenAPI generator. None of them leaks into the host application, and the host's routes are unaffected by them. This is also what makes the prefix the mount: an application can register the plugin twice, at two prefixes, over two backends. The plugin inherits what the host set on its parent scope, as every Fastify child does. In particular, a host-level hook that reads or replaces the request body runs first, so it must leave requests under the prefix alone.
 
 **Prefix.** `prefix` is the option Fastify's `register` consumes. Every route below is relative to it. A request under the prefix that matches no route is `404` `route_not_found`, from the plugin's not-found handler. A request outside the prefix is the host's.
 
@@ -142,6 +143,25 @@ gitsheetsApiVite({
 ```
 
 Such an `authorize` drops the local authorize's checks, so anyone on the network, and a web page the developer visits by DNS rebinding, can read through it while the dev server runs; it belongs in development configuration only. `serve` cannot do this: it always uses the local authorize, so `--allow-remote` lets it listen on the network but it still refuses every request from another machine.
+
+### `beforeSubmit`
+
+```typescript
+type BeforeSubmit = (request: FastifyRequest, submission: SubmissionDraft) => void | Promise<void>;
+
+interface SubmissionDraft {
+  actor: Actor;                    // what authorize returned
+  body: WriteBody;                 // a copy of the checked envelope: message and changes, records included
+  files: Array<{ part: string; contentType: string; size: number }>;  // as sent; never the bytes
+  idempotencyKey: string | null;
+}
+```
+
+`authorize` runs before the body is read, so it can judge only the request line, headers and peer. A check on a submission's content (a blocklist over its text, a rule across its fields, a limit per actor and sheet) needs the body: `beforeSubmit` is that seam. Signals that are not record data (a honeypot field, the time the form was open) travel in headers, which `authorize` and `beforeSubmit` both see. It runs on `POST /v0/submissions` only, once per request, **after** the body has been read and its envelope and parts checked ([The request](#the-request)), and **before** anything is looked up or written for it: before the idempotent lookup, the policy checks, the attachment checks and re-encoding. (Reading a multipart body has already read the sheet listing at the target's tip, to cap each file at its sheet's `maxSize`; nothing else has reached the backend.) A retry with the same `Idempotency-Key` runs it again.
+
+To refuse, it throws. The submission is then `403` `submission_refused` (or the thrown value's `status`, when that is an integer from 400 to 499, such as `429` for a rate limit), with the thrown `Error`'s message as `detail`, and nothing is written. Any throw is a refusal, a bug in the hook included. Returning lets the submission continue. The hook gets a copy of the parsed envelope: a change it makes to it changes nothing that is written. Files are described, not passed: their bytes are held only to the policy's limits and are re-encoded later.
+
+The API ships no filter of its own ([deferred.md](../deferred.md#gitsheets-api-inline-spam-filters)): what to refuse is the application's.
 
 ### Mounting outside Fastify
 
@@ -699,6 +719,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | `request_invalid` | 400 | A malformed request: a body, query or header that fails the route schema, unparseable JSON, a filter clause, an attachment name, a renaming patch |
 | `filter_unknown` | 400 | A filter or sort on a field the sheet does not have |
 | `not_authorized` | 401 / 403 | `authorize` refused, or an anonymous actor attempted a direct write |
+| `submission_refused` | 403 (or the hook's 4xx) | `beforeSubmit` refused the submission |
 | `sheet_not_writable` | 403 | The sheet has no `[gitsheet.submissions]`, is in the other mode, does not allow the action, or is a rollup sheet |
 | `sheet_not_found` | 404 | No sheet of that name at the commit |
 | `submission_not_found` | 404 | No submission with that id |
