@@ -757,7 +757,7 @@ pub(crate) fn resolve_author(repo: &gix::Repository, explicit: Option<Author>) -
 const TRAILER_KEY_ERR: &str =
     "does not match HTTP-header style (e.g., \"Subject-Id\", \"Action\")";
 
-fn validate_trailers(trailers: &[(String, String)]) -> Result<()> {
+pub(crate) fn validate_trailers(trailers: &[(String, String)]) -> Result<()> {
     for (key, value) in trailers {
         if !is_http_header_key(key) {
             return Err(Error::TrailerInvalid {
