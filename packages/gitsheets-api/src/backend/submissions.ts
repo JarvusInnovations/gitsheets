@@ -25,6 +25,7 @@ import { ApiError } from '../errors.js';
 import { compareCodePoints } from '../query.js';
 import type { Actor, Change, ChangeFacts, CommitMeta, Submission, SubmissionDetail, WriteInput } from '../types.js';
 import { isRecordPath } from '../write/envelope.js';
+import { issuesDetail, withChange } from '../write/issues.js';
 
 export const SUBMISSION_ID = /^[0-9a-f]{20}$/;
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -128,35 +129,46 @@ export function submissionStore(
     return s;
   };
 
-  /** Apply the changes in an open transaction (validation and the library's checks run here). */
+  /**
+   * Apply the changes in an open transaction (validation and the library's
+   * checks run here). A ValidationError names the change it came from.
+   */
   const apply = async (tx: Transaction, input: WriteInput): Promise<void> => {
-    for (const c of input.changes) {
-      const s = await tx.sheet(c.sheet);
-      let path: string;
-      if (c.op === 'delete') {
-        await s.delete(c.path);
-        continue;
-      } else if (c.op === 'upsert') {
-        path = (await s.upsert({ ...c.record })).path;
-        assertRenderedPath(c.sheet, path);
-      } else {
-        const existing = await s.get(c.path);
-        if (existing === undefined) throw new NotFoundError('record_not_found', `${c.sheet}: no record at ${c.path}`);
-        const merged = mergePatch(plain(existing)!, c.patch) as Record<string, unknown>;
-        path = (await s.upsert(merged, { allowMissingBody: true })).path;
-        if (path !== c.path) {
-          throw new ApiError('request_invalid', `${c.sheet}/${c.path}: the patch would move the record to ${path}; renames are not part of /v0.`);
-        }
+    for (const [index, c] of input.changes.entries()) {
+      try {
+        await applyOne(tx, input, c);
+      } catch (err) {
+        throw withChange(err, index);
       }
-      if (c.attachments !== undefined) {
-        const map: Record<string, Uint8Array> = {};
-        for (const [name, part] of Object.entries(c.attachments)) {
-          const bytes = input.files.get(part);
-          if (bytes === undefined) throw new ApiError('request_invalid', `The file part ${JSON.stringify(part)} is missing.`);
-          map[name] = bytes;
-        }
-        await s.setAttachments(path, map);
+    }
+  };
+
+  const applyOne = async (tx: Transaction, input: WriteInput, c: Change): Promise<void> => {
+    const s = await tx.sheet(c.sheet);
+    let path: string;
+    if (c.op === 'delete') {
+      await s.delete(c.path);
+      return;
+    } else if (c.op === 'upsert') {
+      path = (await s.upsert({ ...c.record })).path;
+      assertRenderedPath(c.sheet, path);
+    } else {
+      const existing = await s.get(c.path);
+      if (existing === undefined) throw new NotFoundError('record_not_found', `${c.sheet}: no record at ${c.path}`);
+      const merged = mergePatch(plain(existing)!, c.patch) as Record<string, unknown>;
+      path = (await s.upsert(merged, { allowMissingBody: true })).path;
+      if (path !== c.path) {
+        throw new ApiError('request_invalid', `${c.sheet}/${c.path}: the patch would move the record to ${path}; renames are not part of /v0.`);
       }
+    }
+    if (c.attachments !== undefined) {
+      const map: Record<string, Uint8Array> = {};
+      for (const [name, part] of Object.entries(c.attachments)) {
+        const bytes = input.files.get(part);
+        if (bytes === undefined) throw new ApiError('request_invalid', `The file part ${JSON.stringify(part)} is missing.`);
+        map[name] = bytes;
+      }
+      await s.setAttachments(path, map);
     }
   };
 
@@ -237,6 +249,7 @@ export function submissionStore(
       }
     };
     for (const i of dry.issues) add(i, i.sheet ?? '');
+    // Every issue names its sheet: checkRecords reports the record only.
     const merged = await sheetsAt(dry.tree);
     const atTip = await sheetsAt(dry.oursCommit);
     for (const name of sheetNames) {
@@ -244,7 +257,7 @@ export function submissionStore(
       if (m === undefined) continue;
       const t = Object.prototype.hasOwnProperty.call(atTip, name) ? atTip[name] : undefined;
       const before = new Set((t === undefined ? [] : await t.checkRecords()).map((i) => issueKey(i, name)));
-      for (const i of await m.checkRecords()) if (!before.has(issueKey(i, name))) add(i, name);
+      for (const i of await m.checkRecords()) if (!before.has(issueKey(i, name))) add(i.sheet === undefined ? { ...i, sheet: name } : i, name);
     }
     return { target: dry.oursCommit, conflicts, issues };
   };
@@ -426,9 +439,7 @@ export function submissionStore(
       }
       if (c.issues.length > 0) {
         const code = c.issues.some((i) => i.source === 'reference') ? 'reference_unresolved' : 'validation_failed';
-        const first = c.issues[0]!;
-        const more = c.issues.length > 1 ? ` (and ${c.issues.length - 1} more)` : '';
-        throw new ValidationError(code, `${first.record ?? ''}: ${first.path.join('.')}: ${first.message}${more}`, { issues: c.issues });
+        throw new ValidationError(code, issuesDetail(c.issues)!, { issues: c.issues });
       }
       const { r, ref } = await target();
       const merged = await r.merge({

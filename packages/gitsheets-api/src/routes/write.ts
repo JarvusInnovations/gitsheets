@@ -31,6 +31,7 @@ import { readWriteBody, writeKind, type FilePart } from '../write/body.js';
 import { acceptCommit, queueOf, writeCommit, type Identity } from '../write/commit.js';
 import { checkReviewBody, referencedParts, writeBodySchema } from '../write/envelope.js';
 import { reencode, typeRefused } from '../write/images.js';
+import { explainIssues, withChange } from '../write/issues.js';
 
 export interface WriteDeps {
   backend: Backend;
@@ -169,29 +170,35 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     // 4. Attachments: the API's own checks, then re-encoding. The library
     //    checks type, signature, size and count again at setAttachments.
     const out = new Map<string, Uint8Array>();
+    const paths = facts.map((f) => f.path);
     for (const [i, c] of body.changes.entries()) {
       if (c.op === 'delete' || c.attachments === undefined) continue;
       const record = facts[i]!.path;
       const policy = policies[i]!.attachments;
-      for (const [name, partName] of Object.entries(c.attachments)) {
-        if (policy === null) {
-          throw typeRefused(record, name, `${name}: the sheet ${c.sheet} has no [gitsheet.attachments] policy, so the API accepts no files on it`);
+      try {
+        for (const [name, partName] of Object.entries(c.attachments)) {
+          if (policy === null) {
+            throw typeRefused(record, name, `${name}: the sheet ${c.sheet} has no [gitsheet.attachments] policy, so the API accepts no files on it`);
+          }
+          const part = files.get(partName)!;
+          const type = typeOfName(name);
+          if (type === null || !policy.types.includes(type)) {
+            throw typeRefused(record, name, `${name}: its extension gives no type allowed here (allowed: ${policy.types.join(', ')})`);
+          }
+          if (part.contentType !== type) {
+            throw typeRefused(record, name, `${name}: the part's Content-Type ${part.contentType || '(none)'} is not ${type}, the type its extension gives`);
+          }
+          if (part.bytes === null || part.size > policy.maxSize) throw tooLargeAsSent(record, name, part.size, policy.maxSize);
+          let bytes = encoded.get(partName);
+          if (bytes === undefined) {
+            bytes = await reencode(part.bytes, type, record, name);
+            encoded.set(partName, bytes);
+          }
+          out.set(partName, bytes);
         }
-        const part = files.get(partName)!;
-        const type = typeOfName(name);
-        if (type === null || !policy.types.includes(type)) {
-          throw typeRefused(record, name, `${name}: its extension gives no type allowed here (allowed: ${policy.types.join(', ')})`);
-        }
-        if (part.contentType !== type) {
-          throw typeRefused(record, name, `${name}: the part's Content-Type ${part.contentType || '(none)'} is not ${type}, the type its extension gives`);
-        }
-        if (part.bytes === null || part.size > policy.maxSize) throw tooLargeAsSent(record, name, part.size, policy.maxSize);
-        let bytes = encoded.get(partName);
-        if (bytes === undefined) {
-          bytes = await reencode(part.bytes, type, record, name);
-          encoded.set(partName, bytes);
-        }
-        out.set(partName, bytes);
+      } catch (err) {
+        // The refusal names its change, sheet and record (§ Validation issues).
+        throw explainIssues(withChange(err, i), body.changes, paths);
       }
     }
     return { tip, target: resolved.ref, facts, actions, files: out };
@@ -236,7 +243,9 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
           const p = await prepare('direct', body, files, actor, encoded);
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({ action: 'record.write', actor, identity, message: body.message, changes: body.changes, paths });
-          const written = await backend.write({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor);
+          const written = await backend
+            .write({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor)
+            .catch((err: unknown) => Promise.reject(explainIssues(err, body.changes, paths)));
           return {
             commit: written.commit,
             ref: p.target,
@@ -283,7 +292,9 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
             paths,
             submissionId: id,
           });
-          return backend.submit({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor, id);
+          return backend
+            .submit({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor, id)
+            .catch((err: unknown) => Promise.reject(explainIssues(err, body.changes, paths)));
         });
       });
       return sendJson(reply, created ? 201 : 200, { submission }, submission?.commit ?? null);

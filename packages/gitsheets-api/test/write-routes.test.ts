@@ -172,11 +172,45 @@ describe('POST /v0/records: direct writes', () => {
     const missing = expectProblem(await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { label: 'no id' } }] }), 422, 'path_render_failed');
     expect(missing.detail).toBeTruthy();
     const typed = expectProblem(await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'x', label: 7 } }] }), 422, 'validation_failed');
-    expect(typed.issues[0]).toMatchObject({ source: 'json-schema', path: ['label'] });
+    expect(typed.issues[0]).toMatchObject({ source: 'json-schema', path: ['label'], change: 0, sheet: 'areas', record: 'x' });
+    expect(typed.detail).toBe('changes[0]: areas/x: label: 7 is not of type "string"');
     // Deleting an area a place references: the commit-time reference pass.
     const ref = expectProblem(await post('/v0/records', { changes: [{ op: 'delete', sheet: 'areas', path: 'center' }] }), 422, 'reference_unresolved');
-    expect(ref.issues[0]).toMatchObject({ source: 'reference' });
+    // The referring record is not one this write wrote: it names the record, not a change.
+    expect(ref.issues[0]).toMatchObject({ source: 'reference', sheet: 'places', record: 'water/w1' });
+    expect(ref.issues[0].change).toBeUndefined();
+    expect(ref.detail).toMatch(/^places\/water\/w1: area: /);
     expect(await fx.tip()).toBe(fx.seed);
+  });
+
+  it('a write of several changes names the change, sheet and record of each issue (§ Validation issues)', async () => {
+    const two = {
+      changes: [
+        { op: 'upsert', sheet: 'tips', record: { id: 't9' } },
+        { op: 'upsert', sheet: 'places', record: { slug: 'x', kind: 'water', hours: ['9-5'] } },
+      ],
+    };
+    const body = expectProblem(await post('/v0/submissions', two), 422, 'validation_failed');
+    expect(body.issues).toHaveLength(2);
+    for (const issue of body.issues) expect(issue).toMatchObject({ source: 'json-schema', change: 1, sheet: 'places', record: 'water/x' });
+    // A missing required property: the object's path, the keyword in code, the name only in message.
+    expect(body.issues).toContainEqual(expect.objectContaining({ path: [], code: 'required', schemaPath: '#/required' }));
+    expect(body.issues).toContainEqual(expect.objectContaining({ path: ['hours'], code: 'type' }));
+    expect(body.detail).toMatch(/^changes\[1\]: places\/water\/x: .+ \(and 1 more\)$/);
+    // A dangling reference the write itself wrote is its change's.
+    const dangling = expectProblem(
+      await post('/v0/submissions', {
+        changes: [
+          { op: 'upsert', sheet: 'tips', record: { id: 't9' } },
+          { op: 'upsert', sheet: 'places', record: { slug: 'y', kind: 'water', name: 'Y', area: 'atlantis' } },
+        ],
+      }),
+      422,
+      'reference_unresolved',
+    );
+    expect(dangling.issues[0]).toMatchObject({ source: 'reference', change: 1, sheet: 'places', record: 'water/y', value: 'atlantis' });
+    expect(dangling.detail).toMatch(/^changes\[1\]: places\/water\/y: area: /);
+    expect((await fx.refs()).filter((r) => r.includes('submissions'))).toEqual([]);
   });
 
   it('patch and delete: no record, a rename, an unsafe path', async () => {
@@ -372,7 +406,9 @@ describe('attachments through a write', () => {
       413,
       'attachment_too_large',
     );
-    expect(body.issues).toEqual([expect.objectContaining({ source: 'attachment', code: 'maxSize', path: ['a.png'], record: 'n2' })]);
+    expect(body.issues).toEqual([
+      expect.objectContaining({ source: 'attachment', code: 'maxSize', path: ['a.png'], record: 'n2', sheet: 'notes', change: 0 }),
+    ]);
     expect(await fx.tip()).toBe(fx.seed);
   });
 
@@ -384,7 +420,8 @@ describe('attachments through a write', () => {
       { part: 'f3', bytes: a, type: 'image/png' },
     ]);
     const body = expectProblem(await postMultipart('/v0/submissions', three), 422, 'attachment_count_exceeded');
-    expect(body.issues).toEqual([expect.objectContaining({ source: 'attachment', code: 'maxCount' })]);
+    expect(body.issues).toEqual([expect.objectContaining({ source: 'attachment', code: 'maxCount', change: 0, sheet: 'places', record: 'water/p1' })]);
+    expect(body.detail).toMatch(/^changes\[0\]: places\/water\/p1: [a-c]\.png: /);
     const two = multipart(place({ 'a.png': 'f1', 'b.webp': 'f2' }), [
       { part: 'f1', bytes: a, type: 'image/png' },
       { part: 'f2', bytes: await webp(), type: 'image/webp' },
@@ -689,9 +726,11 @@ describe('POST /v0/submissions and the review routes', () => {
     const tip = await fx.tip();
     const detail = json(await get(`/v0/submissions/${b.id}`));
     expect(detail.check).toMatchObject({ ok: false, conflicts: [] });
-    expect(detail.check.issues).toEqual([expect.objectContaining({ source: 'json-schema', record: 'food/f1' })]);
+    expect(detail.check.issues).toEqual([expect.objectContaining({ source: 'json-schema', sheet: 'places', record: 'food/f1' })]);
     const body = expectProblem(await app.inject({ method: 'POST', url: `/v0/submissions/${b.id}/accept`, headers: { host: 'localhost' } }), 422, 'validation_failed');
-    expect(body.issues).toEqual([expect.objectContaining({ source: 'json-schema', record: 'food/f1' })]);
+    expect(body.issues).toEqual([expect.objectContaining({ source: 'json-schema', sheet: 'places', record: 'food/f1' })]);
+    expect(body.issues[0].change).toBeUndefined();
+    expect(body.detail).toMatch(/^places\/food\/f1: /);
     expect(await fx.tip()).toBe(tip);
     // After every accept that landed, each sheet of the target checks clean (check 12).
     for (const sheet of Object.values(await (await openRepo({ gitDir: fx.gitDir })).openSheets())) {
