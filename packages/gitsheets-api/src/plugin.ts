@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest,
 
 import { gateway, localAuthorize } from './auth.js';
 import { NO_STORE } from './caching.js';
-import { ApiError, problem, toProblem, toJson } from './errors.js';
+import { ApiError, GENERIC_DETAIL, problem, toProblem, toJson } from './errors.js';
 import { openapiRoute } from './routes/openapi.js';
 import { readRoutes } from './routes/read.js';
 import type { GitsheetsApiOptions } from './types.js';
@@ -30,10 +30,18 @@ export const VERSION: string = (() => {
   return '0.0.0-dev';
 })();
 
-/** Send a problem document. Errors are never cached and never carry a read's validator. */
-export function sendProblem(reply: FastifyReply, err: unknown, request?: FastifyRequest): FastifyReply {
+/**
+ * Send a problem document. Errors are never cached and never carry a read's
+ * validator. A 5xx is logged with the full error, and its `detail` is
+ * generic unless `expose` is set (specs/api/http.md § Errors, "What detail
+ * carries").
+ */
+export function sendProblem(reply: FastifyReply, err: unknown, request?: FastifyRequest, expose = false): FastifyReply {
   const { status, body, headers, unexpected } = toProblem(err);
-  if (unexpected && request !== undefined) request.log.error({ err }, 'gitsheets-api: unexpected error');
+  if (status >= 500) {
+    request?.log.error({ err }, unexpected ? 'gitsheets-api: unexpected error' : `gitsheets-api: ${body.code}`);
+    if (!expose) body.detail = GENERIC_DETAIL;
+  }
   reply.removeHeader('etag');
   reply.removeHeader('gitsheets-total-count');
   for (const [k, v] of Object.entries(headers)) void reply.header(k, v);
@@ -72,6 +80,9 @@ function checkOptions(opts: GitsheetsApiOptions): void {
   if (opts.maxBodyBytes !== undefined && !(Number.isSafeInteger(opts.maxBodyBytes) && opts.maxBodyBytes > 0)) {
     throw new TypeError('gitsheetsApi: `maxBodyBytes` must be a positive integer.');
   }
+  if (opts.exposeErrors !== undefined && typeof opts.exposeErrors !== 'boolean') {
+    throw new TypeError('gitsheetsApi: `exposeErrors` must be a boolean.');
+  }
 }
 
 /**
@@ -87,6 +98,9 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   checkOptions(opts);
   const authorize = opts.authorize ?? localAuthorize;
   const prefix = app.prefix;
+  const expose = opts.exposeErrors === true;
+  const send = (reply: FastifyReply, err: unknown, request: FastifyRequest): FastifyReply =>
+    sendProblem(reply, err, request, expose);
 
   // The OpenAPI generator first, so it sees every route registered after it.
   await app.register(swagger, {
@@ -130,9 +144,9 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   });
 
   app.decorateRequest('gitsheetsActor', null);
-  app.addHook('onRequest', gateway(authorize, (request, reply, err) => void sendProblem(reply, err, request)));
+  app.addHook('onRequest', gateway(authorize, (request, reply, err) => void send(reply, err, request)));
 
-  app.setErrorHandler((err, request, reply) => sendProblem(reply, err, request));
+  app.setErrorHandler((err, request, reply) => send(reply, err, request));
 
   app.setNotFoundHandler((request, reply) => {
     const path = request.url.split('?')[0] ?? '';
@@ -140,12 +154,13 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
     for (const k of known) if (k.pattern.test(path)) for (const m of k.methods) allowed.add(m);
     if (allowed.size > 0 && !allowed.has(request.method)) {
       const allow = [...allowed].sort().join(', ');
-      return sendProblem(
+      return send(
         reply,
         new ApiError('method_not_allowed', `${request.method} is not allowed here; use ${allow}.`, { headers: { Allow: allow } }),
+        request,
       );
     }
-    return sendProblem(reply, new ApiError('route_not_found', `No route at ${request.method} ${path}.`));
+    return send(reply, new ApiError('route_not_found', `No route at ${request.method} ${path}.`), request);
   });
 
   await readRoutes(app, { backend: opts.backend, version: VERSION });

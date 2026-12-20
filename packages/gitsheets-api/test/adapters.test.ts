@@ -252,6 +252,31 @@ describe('gitsheetsApiVite in the Vite dev server', () => {
   });
 });
 
+describe('gitsheetsApiVite and exposeErrors', () => {
+  // The hooks called with a stand-in server, over a repository that will not open (500 config_missing).
+  async function detailIn(hook: 'configureServer' | 'configurePreviewServer', exposeErrors?: boolean): Promise<string> {
+    const plugin = gitsheetsApiVite({
+      prefix: PREFIX,
+      gitDir: join(fx.dir, 'no-such-repo.git'),
+      ...(exposeErrors !== undefined ? { exposeErrors } : {}),
+    });
+    let handler: NodeHandler | undefined;
+    const server = { middlewares: { use: (h: NodeHandler) => void (handler = h) }, httpServer: null };
+    await (plugin[hook] as unknown as (s: typeof server) => Promise<void>)(server);
+    const res = await handler!.fastify.inject({ url: `${PREFIX}/v0/sheets`, headers: { host: 'localhost' } });
+    await handler!.close();
+    expect(res.statusCode).toBe(500);
+    return (JSON.parse(res.body) as { detail: string }).detail;
+  }
+
+  it('is on in the dev server and off in the preview server, unless given', async () => {
+    expect(await detailIn('configureServer')).toContain('no-such-repo.git');
+    expect(await detailIn('configurePreviewServer')).not.toContain('no-such-repo.git');
+    expect(await detailIn('configureServer', false)).not.toContain('no-such-repo.git');
+    expect(await detailIn('configurePreviewServer', true)).toContain('no-such-repo.git');
+  });
+});
+
 describe('serve', () => {
   let served: Served;
 

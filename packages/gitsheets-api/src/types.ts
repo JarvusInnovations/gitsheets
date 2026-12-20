@@ -32,6 +32,13 @@ export interface GitsheetsApiOptions {
   };
   /** Largest write body accepted; default 33_554_432 (32 MiB). */
   maxBodyBytes?: number;
+  /**
+   * Put the error's own message in a 5xx problem's `detail`. Default false:
+   * a 5xx carries a generic `detail` (a library message can name a path on
+   * disk), and the full error goes to the request's log either way. For
+   * development only.
+   */
+  exposeErrors?: boolean;
 }
 
 export interface Attachment extends AttachmentInfo {

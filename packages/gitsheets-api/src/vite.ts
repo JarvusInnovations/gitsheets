@@ -12,6 +12,12 @@ export interface GitsheetsApiViteOptions extends LocalBackendOptions {
   prefix?: string;
   /** Default: the local authorize. */
   authorize?: Authorize;
+  /**
+   * The plugin's `exposeErrors`: a 5xx problem's `detail` carries the
+   * error's own message. Default: on in the dev server, off in the preview
+   * server.
+   */
+  exposeErrors?: boolean;
 }
 
 /**
@@ -22,13 +28,14 @@ export interface GitsheetsApiViteOptions extends LocalBackendOptions {
  * git config, then discovery from Vite's working directory).
  */
 export function gitsheetsApiVite(opts: GitsheetsApiViteOptions = {}): Plugin {
-  const { prefix = '/api/gitsheets', authorize, ...binding } = opts;
+  const { prefix = '/api/gitsheets', authorize, exposeErrors, ...binding } = opts;
 
-  const mount = async (server: ViteDevServer | PreviewServer): Promise<void> => {
+  const mount = async (server: ViteDevServer | PreviewServer, dev: boolean): Promise<void> => {
     const handler: NodeHandler = await createNodeHandler({
       prefix,
       backend: localBackend(binding),
       ...(authorize !== undefined ? { authorize } : {}),
+      exposeErrors: exposeErrors ?? dev,
     });
     server.middlewares.use(handler);
     server.httpServer?.once('close', () => void handler.close());
@@ -38,7 +45,7 @@ export function gitsheetsApiVite(opts: GitsheetsApiViteOptions = {}): Plugin {
     name: 'gitsheets-api',
     // Registered directly (not in a returned post hook), so the API answers
     // before Vite's own middleware (its SPA fallback included).
-    configureServer: mount,
-    configurePreviewServer: mount,
+    configureServer: (server) => mount(server, true),
+    configurePreviewServer: (server) => mount(server, false),
   };
 }

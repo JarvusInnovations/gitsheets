@@ -171,6 +171,9 @@ export function toProblem(err: unknown): { status: number; body: Problem; header
   };
 }
 
+/** The `detail` of a 5xx problem when the plugin's `exposeErrors` is off. */
+export const GENERIC_DETAIL = 'The server could not complete the request. Its log has the details.';
+
 /** JSON with BigInt integers written as JSON numbers, exactly. */
 export function toJson(value: unknown): string {
   return JSON.stringify(value, bigintReplacer);

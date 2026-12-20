@@ -287,5 +287,47 @@ describe('options', () => {
     await expect(
       Fastify().register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }), maxBodyBytes: -1 }).ready(),
     ).rejects.toThrow(/maxBodyBytes/);
+    await expect(
+      Fastify().register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }), exposeErrors: 'yes' as never }).ready(),
+    ).rejects.toThrow(/exposeErrors/);
+  });
+});
+
+describe('what a 5xx detail carries', () => {
+  // A repository that will not open: the library's message names the path on disk.
+  async function answer(exposeErrors?: boolean): Promise<{ status: number; body: any; log: string }> {
+    const gitDir = join(a.dir, 'no-such-repo.git');
+    let log = '';
+    const app = Fastify({ logger: { level: 'error', stream: { write: (line: string) => void (log += line) } } });
+    await app.register(gitsheetsApi, {
+      backend: localBackend({ gitDir }),
+      ...(exposeErrors !== undefined ? { exposeErrors } : {}),
+    });
+    const res = await app.inject({ url: '/v0/sheets', headers: { host: 'localhost' } });
+    await app.close();
+    return { status: res.statusCode, body: JSON.parse(res.body), log };
+  }
+
+  it('is generic by default, keeps the code, and the full error goes to the log', async () => {
+    const { status, body, log } = await answer();
+    expect(status).toBeGreaterThanOrEqual(500);
+    expect(body.code).not.toBe('internal_error'); // the library's own code
+    expect(body.detail).toBe('The server could not complete the request. Its log has the details.');
+    expect(JSON.stringify(body)).not.toContain(a.dir);
+    expect(log).toContain('no-such-repo.git');
+  });
+
+  it('carries the error\'s own message with exposeErrors', async () => {
+    const { status, body } = await answer(true);
+    expect(status).toBeGreaterThanOrEqual(500);
+    expect(body.detail).toContain('no-such-repo.git');
+  });
+
+  it('a 4xx detail is unaffected', async () => {
+    const app = Fastify();
+    await app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    const res = await app.inject({ url: '/v0/sheets/nope/records', headers: { host: 'localhost' } });
+    expect(JSON.parse(res.body)).toMatchObject({ code: 'sheet_not_found', detail: expect.stringContaining('nope') });
+    await app.close();
   });
 });

@@ -142,7 +142,8 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   }
   const backend = localBackend(opts.binding);
   const binding = await backend.binding(); // opens the repository now, so a bad binding fails the start
-  const app = Fastify({ logger: false });
+  // The server log: a 5xx's full error (its problem's detail is generic), on stderr.
+  const app = Fastify({ logger: { level: 'error', stream: process.stderr } });
   await app.register(gitsheetsApi, { prefix: opts.prefix, backend });
   await app.listen({ port: opts.port, host: opts.host });
   const address = app.server.address();
