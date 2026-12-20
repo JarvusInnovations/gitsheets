@@ -164,7 +164,8 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   orientation applied and its metadata dropped (`specs/api/http.md § Attachments
   through the API`, "Re-encoding"), for JPEG, PNG and WebP, with a pixel bound.
   It ships prebuilt binaries for linux x64/arm64 (glibc and musl), macOS
-  x64/arm64 and Windows x64, loads under Node 20, Node 22 and Bun 1.5, and
+  x64/arm64 and Windows x64, loads under Node 22 and Bun 1.5 (and loaded
+  under Node 20 before the floor rose to 22), and
   adds about 21 MB installed on linux x64 (sharp 1.1 MB, `@img/sharp-linux-x64` plus
   `@img/sharp-libvips-linux-x64` 19 MB). libvips also decodes SVG, TIFF, HEIF and
   more, so the API checks the declared type's signature before sharp sees a
@@ -175,7 +176,8 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   does not: no table means no files, the part's `Content-Type`, the size as
   sent, decoding.
 - **Checks run** (2026-12-20/21): the package's tests (181) pass on Node
-  22.23.4, Node 20.19.5 and Bun 1.5.0 (`bun --bun x vitest run`); the
+  22.23.4, Node 20.19.5 (history: the floor is now Node 22, #406) and Bun
+  1.5.0 (`bun --bun x vitest run`); the
   workspace's `npm run build`, `npm run type-check` and `npm test` pass (768
   library, 202 axi, 181 api, 167 napi node tests), first against the addon
   built from the branch and, after the rebase onto #409, against the
