@@ -115,7 +115,7 @@ export interface Client {
   /** `GET /v0/submissions`: the open submissions, newest first. */
   submissions(opts?: CallOptions & { page?: number; perPage?: number }): Promise<SubmissionsBody>;
   /** `GET /v0/submissions/{id}`: one submission with its changes and the accept check. */
-  submission(id: string, opts?: CallOptions): Promise<SubmissionDetail>;
+  submission<R = Record<string, unknown>>(id: string, opts?: CallOptions): Promise<SubmissionDetail<R>>;
   accept(id: string, opts?: CallOptions & { message?: string }): Promise<AcceptResult>;
   /**
    * `POST /v0/submissions/{id}/reject`: delete the submission's branch.

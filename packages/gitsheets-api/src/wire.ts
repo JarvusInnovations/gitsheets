@@ -131,13 +131,14 @@ export interface Submission {
   sheets: string[];
 }
 
-export interface SubmissionDetail extends Submission {
+/** `GET /v0/submissions/{id}`; `R` types each change's records. */
+export interface SubmissionDetail<R = Record<string, unknown>> extends Submission {
   changes: Array<{
     sheet: string;
     path: string;
     status: 'added' | 'modified' | 'deleted' | 'renamed';
-    before: Record<string, unknown> | null;
-    after: Record<string, unknown> | null;
+    before: R | null;
+    after: R | null;
     attachments: Array<{
       name: string;
       status: 'added' | 'modified' | 'deleted';
