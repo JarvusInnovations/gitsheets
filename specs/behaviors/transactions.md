@@ -125,7 +125,7 @@ The trailer paragraph is written **in exactly the given order**: nothing is sort
 
 Every pair is checked by the rules above, whichever shape it came in: an HTTP-header-style key and a string value with no carriage return or newline. An array entry that is not an object with a string `key` and a string `value`, or a `trailers` value that is neither a record nor an array, is also `trailer_invalid`. Checking happens before any tree work, and the first bad pair fails the whole option.
 
-The Python binding takes trailers as a list of `(key, value)` tuples, which is already ordered and may repeat a key ([api/python-binding.md](../api/python-binding.md)); a Node array and a Python list with the same pairs write byte-identical commits.
+The same option, with the same shapes and rules, is taken by [`repo.merge`](../api/repository.md#repomergeopts) for the merge commit it writes ([merge.md § Merge commits](merge.md#merge-commits)). The Python binding takes trailers as a list of `(key, value)` tuples, which is already ordered and may repeat a key ([api/python-binding.md](../api/python-binding.md)); a Node array and a Python list with the same pairs write byte-identical commits.
 
 Until this release a malformed trailer was `commit_failed`. It moves to its own code because `commit_failed` tells a caller "nothing landed, a retry may work", and a retry of a malformed trailer never works ([api/errors.md](../api/errors.md#malformed-trailers-were-commit_failed)).
 

@@ -274,9 +274,18 @@ git sheet rollup transactions-monthly
 git sheet rollup transactions-monthly --check    # list stale/missing/orphaned, write nothing, exit 1 if any
 ```
 
-### `git sheet merge <theirs> [--into <ours>] [--prefer ours|theirs] [--message <m>] [--dry-run]`
+### `git sheet merge <theirs> [--into <ours>] [--prefer ours|theirs] [--no-ff] [--message <m>] [--trailer <Key: value> …] [--dry-run]`
 
-Sheet-aware merge ([behaviors/merge.md](../behaviors/merge.md)): record files changed on both sides are field-merged and written canonically. `--into` defaults to the default branch ([behaviors/default-branch.md](../behaviors/default-branch.md)). Without `--prefer`, any conflict lists every conflicting path (and field) on stderr and exits **1** with nothing written; `--prefer ours|theirs` resolves them. `--dry-run` reports the merged tree hash and moves nothing. Prints the outcome and the merge commit on success.
+Sheet-aware merge ([behaviors/merge.md](../behaviors/merge.md)): record files changed on both sides are field-merged and written canonically. `--into` defaults to the default branch ([behaviors/default-branch.md](../behaviors/default-branch.md)). Without `--prefer`, any conflict lists every conflicting path (and field) on stderr and exits **1** with nothing written; `--prefer ours|theirs` resolves them. `--no-ff` writes a merge commit even when the merge could fast-forward (`fastForward: false`). `--message`, `--trailer` (repeatable, in order, as on every committing command — [Commit-shape flags](#commit-shape-flags)), `--author-name` and `--author-email` shape the merge commit ([behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits)) and are unused when none is written. `--dry-run` reports the merged tree hash and moves nothing. Prints the outcome and the merge commit on success.
+
+```bash
+git sheet merge gitsheets/submissions/main/3f9c0a1b2d4e5f607182 --no-ff \
+  --message 'Accept submission 3f9c0a1b2d4e5f607182' \
+  --trailer 'Action: submission.accept' --trailer 'Submission-Id: 3f9c0a1b2d4e5f607182'
+# merged: 5d1e… (0 record(s) field-merged)
+```
+
+`--also-parent`, `--replace` and `--allow-empty` are not taken by `merge` (exit 2): a merge commit's parents are git's.
 
 ### `git sheet merge --install-driver`
 

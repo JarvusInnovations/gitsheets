@@ -280,9 +280,11 @@ interface MergeOptions {
   ours?: string;                          // branch to merge into; default: the default branch
   prefer?: 'fail' | 'ours' | 'theirs';    // default 'fail'
   commit?: boolean;                       // default true; false = write the tree, move nothing (dry-run)
+  fastForward?: boolean;                  // default true; false = write a merge commit even when `ours` is reachable from `theirs` (git merge --no-ff)
   message?: string;                       // default `Merge <theirs> into <ours>`
-  author?: { name: string; email: string };
-  committer?: { name: string; email: string };
+  trailers?: Record<string, string> | Array<{ key: string; value: string }>; // as repo.transact's; appended to the merge commit's message
+  author?: { name: string; email: string }; // default: git config, as repo.transact
+  committer?: { name: string; email: string }; // default: author
   root?: string;                          // openSheet({ root }) scoping; default '.'
 }
 interface MergeResult {
@@ -295,9 +297,25 @@ interface MergeResult {
 }
 ```
 
+- The merge commit's shape (parents `[ours, theirs]`, message, trailers, author and committer) is [behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits). `message`, `trailers`, `author` and `committer` are used only when a merge commit is written; pass `fastForward: false` to have one written when the merge would otherwise fast-forward:
+
+```typescript
+const r = await repo.merge({
+  theirs: 'gitsheets/submissions/main/3f9c0a1b2d4e5f607182',
+  fastForward: false,
+  message: 'Accept submission 3f9c0a1b2d4e5f607182: Add Fairmount Park fountain',
+  trailers: [
+    { key: 'Action', value: 'submission.accept' },
+    { key: 'Actor-Slug', value: 'jane' },
+    { key: 'Submission-Id', value: '3f9c0a1b2d4e5f607182' },
+  ],
+  author: { name: 'jane', email: 'jane@noreply.invalid' },
+});
+// r.outcome === 'merged'; r.commit has parents [the old tip of main, the submission's head]
+```
 - `ours` may be a commit hash, in which case no ref moves and `commit` is the detached merge commit.
 - Not for a branch with [additional parents](../behaviors/transactions.md#additional-parents): merge gives every parent git's meaning.
-- Throws `RefError` (`ref_not_found`) when a side does not resolve, `RefError` (`not_an_ancestor`) when the histories are unrelated, `TransactionError` (`lock_held`) inside a transaction or `withLock`. Runs under the write lock; a moved default branch rebinds live sheets.
+- Throws `TransactionError` (`trailer_invalid`) for a malformed trailer, before any merge work; `RefError` (`ref_not_found`) when a side does not resolve, `RefError` (`not_an_ancestor`) when the histories are unrelated, `TransactionError` (`lock_held`) inside a transaction or `withLock`. Runs under the write lock; a moved default branch rebinds live sheets.
 
 ### `repo.requireExplicitTransactions()`
 
