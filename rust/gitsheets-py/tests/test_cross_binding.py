@@ -563,3 +563,44 @@ def test_repeated_trailer_keys_identical_across_bindings():
         shutil.rmtree(os.path.dirname(py_dir), ignore_errors=True)
         shutil.rmtree(os.path.dirname(node_dir), ignore_errors=True)
         shutil.rmtree(seed, ignore_errors=True)
+
+
+def test_merge_commit_bytes_identical_across_bindings():
+    """A refused fast-forward with repeated trailers writes the same merge
+    commit from both bindings (specs/behaviors/merge.md "Merge commits")."""
+    seed = tempfile.mkdtemp(prefix="gs-seed-")
+    _git(["init", "-q", "-b", "main", seed])
+    env = dict(
+        os.environ,
+        GIT_AUTHOR_DATE="2020-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE="2020-01-01T00:00:00Z",
+        GIT_AUTHOR_NAME="Seed",
+        GIT_AUTHOR_EMAIL="seed@x.org",
+        GIT_COMMITTER_NAME="Seed",
+        GIT_COMMITTER_EMAIL="seed@x.org",
+    )
+    run = lambda *a: subprocess.run(["git", *a], cwd=seed, check=True, capture_output=True, env=env)  # noqa: E731
+    run("commit", "-q", "--allow-empty", "-m", "init")
+    run("checkout", "-q", "-b", "import")
+    with open(os.path.join(seed, "note.txt"), "w") as fh:
+        fh.write("hi\n")
+    run("add", "note.txt")
+    run("commit", "-q", "-m", "theirs")
+    run("checkout", "-q", "main")
+    py_dir = tempfile.mkdtemp(prefix="gs-py-") + "/repo"
+    node_dir = tempfile.mkdtemp(prefix="gs-node-") + "/repo"
+    try:
+        shutil.copytree(seed, py_dir)
+        shutil.copytree(seed, node_dir)
+        r = gitsheets.merge_sheets(
+            os.path.join(py_dir, ".git"), "refs/heads/main", "import", 1_700_000_000, offset_minutes=-300,
+            fast_forward=False, message="Accept submission 3f9c", trailers=REPEATED_TRAILERS,
+            author=("jane", "jane@noreply.invalid"),
+        )
+        node = _run_node("merge-no-ff", os.path.join(node_dir, ".git"))
+        assert r["outcome"] == node["outcome"] == "merged"
+        assert r["commit"] == node["commit"]
+    finally:
+        shutil.rmtree(os.path.dirname(py_dir), ignore_errors=True)
+        shutil.rmtree(os.path.dirname(node_dir), ignore_errors=True)
+        shutil.rmtree(seed, ignore_errors=True)

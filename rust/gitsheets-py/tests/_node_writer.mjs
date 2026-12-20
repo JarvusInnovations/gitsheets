@@ -23,6 +23,8 @@
 //   rollup-query <gitDir> <rev> <sheet> [stale] → { rows: [{ path, toml }] }
 //   repeated-trailers <gitDir> → { commitHash } — an empty commit on main
 //     whose trailers repeat keys (REPEATED_TRAILERS).
+//   merge-no-ff <gitDir> → { outcome, commit } — merges `import` into main
+//     with fastForward false and REPEATED_TRAILERS.
 //   bind <gitDir> [optsJson] → { ok, gitDir, branch, submodule } | { ok: false,
 //     name, code } — openRepo's binding resolution (packages/gitsheets/dist;
 //     { skipped: true } when it isn't built).
@@ -211,6 +213,21 @@ if (op === 'record-write') {
     allowEmpty: true,
   }).finalize();
   out({ commitHash: r.commitHash });
+} else if (op === 'merge-no-ff') {
+  // A refused fast-forward with repeated trailers (specs/behaviors/merge.md
+  // "Merge commits"). Mirrored in test_cross_binding.py.
+  const [gitDir] = args;
+  const r = binding.mergeSheets(gitDir, {
+    ours: 'refs/heads/main',
+    theirs: 'import',
+    fastForward: false,
+    message: 'Accept submission 3f9c',
+    trailers: REPEATED_TRAILERS.map(([key, value]) => ({ key, value })),
+    author: { name: 'jane', email: 'jane@noreply.invalid' },
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: -300,
+  });
+  out({ outcome: r.outcome, commit: r.commit });
 } else if (op === 'comparator') {
   const rule = args[0];
   const a = JSON.parse(args[1]);
