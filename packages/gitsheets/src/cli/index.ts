@@ -122,6 +122,8 @@ interface MergeArgs extends GlobalArgs {
   theirs?: string;
   into?: string;
   prefer?: string;
+  /** `--no-ff` sets it false: write a merge commit even when a fast-forward is possible. */
+  ff?: boolean;
   dryRun: boolean;
   installDriver: boolean;
 }
@@ -983,6 +985,10 @@ async function runInstallDriver(argv: MergeArgs): Promise<void> {
 }
 
 async function runMerge(argv: MergeArgs): Promise<void> {
+  // A merge commit's parents are git's (specs/api/cli.md "git sheet merge").
+  if ((argv.alsoParent && argv.alsoParent.length > 0) || argv.replace !== undefined) {
+    throw new CliUsageError("merge: --also-parent and --replace are not taken — a merge commit's parents are git's");
+  }
   if (argv.installDriver) return runInstallDriver(argv);
   const repo = await openCliRepo(argv);
   const opts: import('../repository.js').MergeOptions = {
@@ -990,10 +996,14 @@ async function runMerge(argv: MergeArgs): Promise<void> {
     commit: !argv.dryRun,
     ...(argv.into ? { ours: argv.into } : {}),
     ...(argv.prefer ? { prefer: argv.prefer as 'ours' | 'theirs' } : {}),
+    ...(argv.ff === false ? { fastForward: false } : {}),
     ...(argv.message ? { message: argv.message } : {}),
+    ...(argv.trailer && argv.trailer.length > 0 ? { trailers: argv.trailer } : {}),
     ...(argv.root ? { root: argv.root } : {}),
     ...(argv.authorName && argv.authorEmail ? { author: { name: argv.authorName, email: argv.authorEmail } } : {}),
   };
+  // A refused merge (reference_unresolved) throws: the error report lists
+  // each issue on stderr and exits 22 (specs/api/cli.md "git sheet merge").
   const r = await repo.merge(opts);
   switch (r.outcome) {
     case 'conflict':
@@ -1004,6 +1014,14 @@ async function runMerge(argv: MergeArgs): Promise<void> {
       throw new Error(`merge: ${r.conflicts.length} conflict(s) — nothing written; pass --prefer ours|theirs to resolve`);
     case 'dry-run':
       process.stdout.write(`dry-run: merged tree ${r.tree} (${r.mergedRecords.length} record(s) field-merged)\n`);
+      if (r.issues.length > 0) {
+        // What the merge would be refused for (specs/behaviors/references.md "On merge").
+        throw new ValidationError(
+          'reference_unresolved',
+          `merge: ${r.issues.length} reference issue(s) — the merge would be refused`,
+          { issues: r.issues },
+        );
+      }
       return;
     case 'up-to-date':
       process.stdout.write(`up-to-date: ${r.commit}\n`);
@@ -1418,6 +1436,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
       ] as const) {
         if (!onCommandLine(flag)) for (const k of keys) delete a[k];
       }
+      if (!onCommandLine('ff') && !onCommandLine('no-ff')) delete a['ff'];
       if (stagePointerOnCommandLine) return;
       delete a['stagePointer'];
       delete a['stage-pointer'];
@@ -1643,6 +1662,10 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
           .positional('theirs', { type: 'string', describe: 'Branch, tag, or commit to merge in' })
           .option('into', { type: 'string', describe: 'Branch to merge into (default: the default branch)' })
           .option('prefer', { type: 'string', choices: ['ours', 'theirs'], describe: 'Resolve conflicts in favour of a side' })
+          .option('ff', {
+            type: 'boolean',
+            describe: '--no-ff: write a merge commit even when the merge could fast-forward',
+          })
           .option('dry-run', { type: 'boolean', default: false, describe: 'Write the merged tree, move nothing' })
           .option('install-driver', {
             type: 'boolean',
