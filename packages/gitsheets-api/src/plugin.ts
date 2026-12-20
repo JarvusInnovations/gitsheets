@@ -1,0 +1,155 @@
+// The gitsheetsApi Fastify plugin. Encapsulated (not wrapped with
+// fastify-plugin): its hooks, error and not-found handlers and OpenAPI
+// generator stay in its own scope, and the prefix it is registered at is the
+// mount. See specs/api/http.md § The plugin: gitsheetsApi.
+
+import { readFileSync } from 'node:fs';
+
+import swagger from '@fastify/swagger';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
+
+import { gateway, localAuthorize } from './auth.js';
+import { NO_STORE } from './caching.js';
+import { ApiError, problem, toProblem, toJson } from './errors.js';
+import { openapiRoute } from './routes/openapi.js';
+import { readRoutes } from './routes/read.js';
+import type { GitsheetsApiOptions } from './types.js';
+
+export const DEFAULT_MAX_BODY_BYTES = 33_554_432;
+
+/** The package version, from its own package.json (source and built layouts differ in depth). */
+export const VERSION: string = (() => {
+  for (const rel of ['../package.json', '../../package.json']) {
+    try {
+      const pkg = JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8')) as { name?: string; version?: string };
+      if (pkg.name === 'gitsheets-api' && typeof pkg.version === 'string') return pkg.version;
+    } catch {
+      // try the next layout
+    }
+  }
+  return '0.0.0-dev';
+})();
+
+/** Send a problem document. Errors are never cached and never carry a read's validator. */
+export function sendProblem(reply: FastifyReply, err: unknown, request?: FastifyRequest): FastifyReply {
+  const { status, body, headers, unexpected } = toProblem(err);
+  if (unexpected && request !== undefined) request.log.error({ err }, 'gitsheets-api: unexpected error');
+  reply.removeHeader('etag');
+  reply.removeHeader('gitsheets-total-count');
+  for (const [k, v] of Object.entries(headers)) void reply.header(k, v);
+  return reply
+    .code(status)
+    .header('Cache-Control', NO_STORE)
+    .type('application/problem+json')
+    .send(toJson(body));
+}
+
+/** A route pattern of this scope, to answer 405 for a known path under another method. */
+interface KnownRoute {
+  methods: string[];
+  pattern: RegExp;
+}
+
+function routePattern(url: string): RegExp {
+  const source = url
+    .split('/')
+    .map((part) => {
+      if (part === '*') return '.*';
+      if (part.startsWith(':')) return '[^/]+';
+      return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    })
+    .join('/');
+  return new RegExp(`^${source}$`);
+}
+
+function checkOptions(opts: GitsheetsApiOptions): void {
+  if (opts === null || typeof opts !== 'object' || opts.backend === undefined || opts.backend === null) {
+    throw new TypeError('gitsheetsApi: `backend` is required (for example localBackend()).');
+  }
+  if (opts.authorize !== undefined && typeof opts.authorize !== 'function') {
+    throw new TypeError('gitsheetsApi: `authorize` must be a function.');
+  }
+  if (opts.maxBodyBytes !== undefined && !(Number.isSafeInteger(opts.maxBodyBytes) && opts.maxBodyBytes > 0)) {
+    throw new TypeError('gitsheetsApi: `maxBodyBytes` must be a positive integer.');
+  }
+}
+
+/**
+ * The plugin. Register it with Fastify's own `prefix` option:
+ * `app.register(gitsheetsApi, { prefix: '/api/gitsheets', backend: localBackend() })`.
+ *
+ * This is the read half: the write and submission routes
+ * (plans/gitsheets-api-write.md) are not registered, so a request to one is
+ * `404 route_not_found`. `identity` and `maxBodyBytes` are accepted and
+ * checked, and take effect with the write routes.
+ */
+export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app: FastifyInstance, opts) => {
+  checkOptions(opts);
+  const authorize = opts.authorize ?? localAuthorize;
+  const prefix = app.prefix;
+
+  // The OpenAPI generator first, so it sees every route registered after it.
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'gitsheets-api',
+        version: VERSION,
+        description: 'A gitsheets repository over HTTP. Experimental: /v0.',
+      },
+      servers: [{ url: prefix === '' ? '/' : prefix }],
+    },
+    transform: ({ schema, url, route }) => {
+      // Paths are relative to the prefix (the server entry names it), and the
+      // wildcard routes are documented by the parameters they stand for.
+      const doc = (route.config as { gitsheetsOpenapi?: { url: string; params: string[] } } | undefined)?.gitsheetsOpenapi;
+      let docUrl = url.startsWith(prefix) ? url.slice(prefix.length) || '/' : url;
+      let docSchema = schema as Record<string, unknown> | undefined;
+      if (doc !== undefined) {
+        docUrl = doc.url;
+        docSchema = {
+          ...docSchema,
+          params: {
+            type: 'object',
+            required: doc.params,
+            properties: Object.fromEntries(doc.params.map((p) => [p, { type: 'string' }])),
+          },
+        };
+      }
+      return { schema: docSchema as typeof schema, url: docUrl };
+    },
+  });
+
+  // Every route of this scope, for the 405 check.
+  const known: KnownRoute[] = [];
+  app.addHook('onRoute', (route: RouteOptions) => {
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    const existing = known.find((k) => k.pattern.source === routePattern(route.url ?? '').source);
+    if (existing) existing.methods.push(...methods);
+    else known.push({ methods: [...methods], pattern: routePattern(route.url ?? '') });
+  });
+
+  app.decorateRequest('gitsheetsActor', null);
+  app.addHook('onRequest', gateway(authorize, (request, reply, err) => void sendProblem(reply, err, request)));
+
+  app.setErrorHandler((err, request, reply) => sendProblem(reply, err, request));
+
+  app.setNotFoundHandler((request, reply) => {
+    const path = request.url.split('?')[0] ?? '';
+    const allowed = new Set<string>();
+    for (const k of known) if (k.pattern.test(path)) for (const m of k.methods) allowed.add(m);
+    if (allowed.size > 0 && !allowed.has(request.method)) {
+      const allow = [...allowed].sort().join(', ');
+      return sendProblem(
+        reply,
+        new ApiError('method_not_allowed', `${request.method} is not allowed here; use ${allow}.`, { headers: { Allow: allow } }),
+      );
+    }
+    return sendProblem(reply, new ApiError('route_not_found', `No route at ${request.method} ${path}.`));
+  });
+
+  await readRoutes(app, { backend: opts.backend, version: VERSION });
+  await openapiRoute(app);
+};
+
+export { problem };

@@ -1,0 +1,185 @@
+// Problem documents (RFC 9457). See specs/api/http.md § Errors.
+
+import { GitsheetsError } from 'gitsheets';
+
+import type { Problem } from './wire.js';
+
+export type { Problem };
+
+/** The API's own codes (specs/api/http.md § Errors, "The API's own codes"). */
+export type ApiErrorCode =
+  | 'request_invalid'
+  | 'filter_unknown'
+  | 'not_authorized'
+  | 'sheet_not_writable'
+  | 'sheet_not_found'
+  | 'submission_not_found'
+  | 'route_not_found'
+  | 'method_not_allowed'
+  | 'merge_conflict'
+  | 'submission_not_open'
+  | 'attachment_too_large'
+  | 'request_too_large'
+  | 'attachment_type_refused'
+  | 'media_type_unsupported'
+  | 'attachment_count_exceeded'
+  | 'internal_error';
+
+const API_STATUS: Record<ApiErrorCode, number> = {
+  request_invalid: 400,
+  filter_unknown: 400,
+  not_authorized: 403,
+  sheet_not_writable: 403,
+  sheet_not_found: 404,
+  submission_not_found: 404,
+  route_not_found: 404,
+  method_not_allowed: 405,
+  merge_conflict: 409,
+  submission_not_open: 409,
+  attachment_too_large: 413,
+  request_too_large: 413,
+  attachment_type_refused: 415,
+  media_type_unsupported: 415,
+  attachment_count_exceeded: 422,
+  internal_error: 500,
+};
+
+const TITLES: Record<string, string> = {
+  request_invalid: 'Request invalid',
+  filter_unknown: 'Unknown filter or sort field',
+  not_authorized: 'Not authorized',
+  sheet_not_writable: 'Sheet not writable',
+  sheet_not_found: 'Sheet not found',
+  submission_not_found: 'Submission not found',
+  route_not_found: 'Route not found',
+  method_not_allowed: 'Method not allowed',
+  merge_conflict: 'Merge conflict',
+  submission_not_open: 'Submission not open',
+  attachment_too_large: 'Attachment too large',
+  request_too_large: 'Request too large',
+  attachment_type_refused: 'Attachment type refused',
+  media_type_unsupported: 'Media type unsupported',
+  attachment_count_exceeded: 'Too many attachments',
+  internal_error: 'Internal error',
+  validation_failed: 'Record failed validation',
+  reference_unresolved: 'Reference unresolved',
+  record_not_found: 'Record not found',
+  ref_not_found: 'Ref not found',
+  parent_moved: 'Target moved',
+  index_unique_conflict: 'Unique index conflict',
+  path_render_failed: 'Path render failed',
+  path_invalid_chars: 'Path has invalid characters',
+  config_invalid: 'Sheet config invalid',
+};
+
+/** A refusal the plugin raises itself, with one of the API's own codes. */
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number;
+  readonly extra: Record<string, unknown>;
+  readonly headers: Record<string, string>;
+
+  constructor(
+    code: ApiErrorCode,
+    detail: string,
+    opts: { status?: number; extra?: Record<string, unknown>; headers?: Record<string, string> } = {},
+  ) {
+    super(detail);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = opts.status ?? API_STATUS[code];
+    this.extra = opts.extra ?? {};
+    this.headers = opts.headers ?? {};
+  }
+}
+
+export function problem(code: string, status: number, detail: string, extra: Record<string, unknown> = {}): Problem {
+  return {
+    type: `urn:gitsheets:problem:${code}`,
+    title: TITLES[code] ?? code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
+    status,
+    code,
+    detail,
+    ...extra,
+  };
+}
+
+interface FastifyLikeError {
+  code?: unknown;
+  statusCode?: unknown;
+  validation?: unknown;
+  validationContext?: unknown;
+  message?: unknown;
+}
+
+/** Fastify's own error codes the plugin maps (specs/api/http.md § Errors). */
+const FASTIFY_CODES: Record<string, ApiErrorCode> = {
+  FST_ERR_CTP_BODY_TOO_LARGE: 'request_too_large',
+  FST_ERR_CTP_INVALID_MEDIA_TYPE: 'media_type_unsupported',
+  FST_ERR_CTP_INVALID_CONTENT_LENGTH: 'request_invalid',
+  FST_ERR_CTP_EMPTY_JSON_BODY: 'request_invalid',
+  FST_ERR_CTP_INVALID_JSON_BODY: 'request_invalid',
+  FST_ERR_BAD_URL: 'request_invalid',
+  FST_ERR_ASYNC_CONSTRAINT: 'request_invalid',
+};
+
+/**
+ * Map any thrown value to `{ status, problem, headers }`. Library errors keep
+ * their code and status; Fastify's schema and body errors become the API's
+ * codes; anything else is a generic `internal_error`.
+ */
+export function toProblem(err: unknown): { status: number; body: Problem; headers: Record<string, string>; unexpected: boolean } {
+  if (err instanceof ApiError) {
+    return { status: err.status, body: problem(err.code, err.status, err.message, err.extra), headers: err.headers, unexpected: false };
+  }
+  if (err instanceof GitsheetsError) {
+    const extra: Record<string, unknown> = {};
+    const { issues, conflicts } = err as { issues?: unknown; conflicts?: unknown };
+    if (Array.isArray(issues)) extra['issues'] = issues;
+    if (Array.isArray(conflicts)) extra['conflicts'] = conflicts;
+    return { status: err.status, body: problem(err.code, err.status, err.message, extra), headers: {}, unexpected: false };
+  }
+  const e = (err ?? {}) as FastifyLikeError;
+  if (e.validation !== undefined) {
+    const where = typeof e.validationContext === 'string' ? e.validationContext : 'request';
+    return {
+      status: 400,
+      body: problem('request_invalid', 400, `${where}: ${String(e.message ?? 'invalid')}`),
+      headers: {},
+      unexpected: false,
+    };
+  }
+  if (typeof e.code === 'string' && e.code in FASTIFY_CODES) {
+    const code = FASTIFY_CODES[e.code]!;
+    const status = API_STATUS[code];
+    return { status, body: problem(code, status, String(e.message ?? code)), headers: {}, unexpected: false };
+  }
+  if (typeof e.statusCode === 'number' && e.statusCode >= 400 && e.statusCode < 500) {
+    // Any other client error Fastify raises (a malformed body, a bad header).
+    return {
+      status: 400,
+      body: problem('request_invalid', 400, String(e.message ?? 'malformed request')),
+      headers: {},
+      unexpected: false,
+    };
+  }
+  return {
+    status: 500,
+    body: problem('internal_error', 500, 'An unexpected error occurred.'),
+    headers: {},
+    unexpected: true,
+  };
+}
+
+/** JSON with BigInt integers written as JSON numbers, exactly. */
+export function toJson(value: unknown): string {
+  return JSON.stringify(value, bigintReplacer);
+}
+
+type RawJson = (text: string) => unknown;
+const rawJSON: RawJson | undefined = (JSON as unknown as { rawJSON?: RawJson }).rawJSON;
+
+export function bigintReplacer(_key: string, value: unknown): unknown {
+  if (typeof value === 'bigint') return rawJSON ? rawJSON(value.toString()) : value.toString();
+  return value;
+}
