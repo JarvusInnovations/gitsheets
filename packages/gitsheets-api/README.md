@@ -6,7 +6,7 @@ Every read names the commit it was read from, and a read by full commit id can b
 
 ## Status
 
-**Experimental.** Every route starts with `/v0`, and the surface may change before `/v1`. This version serves **reads only**: sheets, records (as JSON, NDJSON, CSV or GeoJSON) and attachments. Writes and submissions are specified and come next; until then their routes answer `404`.
+**Experimental.** Every route starts with `/v0`, and the surface may change before `/v1`. It serves reads (sheets, records as JSON, NDJSON, CSV or GeoJSON, and attachments), direct writes, and **submissions**: proposed writes, each on its own branch, that a reviewer accepts (a merge commit into the bound branch) or rejects.
 
 It is released in lockstep with `gitsheets` (the same version number). Pre-releases are published under the `next` dist-tag.
 
@@ -119,6 +119,86 @@ Every method takes `ref` (a branch, tag or commit id). An error response throws 
 
 `filter` repeats and uses the CLI's grammar (`kind=water`, `rank>=3`); a field the sheet does not have is `400 filter_unknown`. `sort=-rank` sorts descending. Every response carries `Gitsheets-Commit`; record lists carry `Gitsheets-Total-Count`. Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents with a stable `code`.
 
+## Writes and submissions
+
+| Route | Does |
+| --- | --- |
+| `POST /v0/records` | A direct write: one commit on the bound branch. `201`, or `200` with `commit: null` when nothing changed |
+| `POST /v0/submissions` | A proposed write: one commit on a new branch `gitsheets/submissions/<branch>/<id>`; the bound branch does not move. `201`; `200` for a retry with the same `Idempotency-Key` |
+| `GET /v0/submissions?page=&perPage=` | The open submissions, newest first |
+| `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`) |
+| `POST /v0/submissions/{id}/accept` | Merge it: a two-parent merge commit on the bound branch. Optional body `{ "message": "…" }` |
+| `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }` |
+
+A write's body is `{ "message"?, "changes": [...] }`, each change one of:
+
+```json
+{ "op": "upsert", "sheet": "places", "record": { "slug": "s1", "kind": "water", "name": "Spring" },
+  "attachments": { "photo.jpg": "file0" } }
+{ "op": "patch", "sheet": "places", "path": "food/f1", "patch": { "hours": "9-5" } }
+{ "op": "delete", "sheet": "areas", "path": "north" }
+```
+
+Without files, send it as `application/json`. With files, send `multipart/form-data`: a first part named `changes` holding that JSON, then one part per file, each with its `Content-Type`; `attachments` maps the attachment's name to its part. The client does this for you.
+
+Everything is checked before anything is written, and a refused write leaves no commit and no branch: the body's shape (`400`), the sheet's policy (`403 sheet_not_writable`), each file (`413`, `415`), then the library's own validation of every record against the sheet's schema and contracts and of every reference (`422 validation_failed`, `422 reference_unresolved`). An accept runs the same checks on the merged records; two submissions that change the same field make the second accept `409 merge_conflict`, naming the field.
+
+Every commit names its author by slug at a no-reply address (`jane <jane@noreply.invalid>`; one `Anonymous` author for every anonymous writer) and carries trailers saying what happened (`Action: submission.accept`, `Actor-Slug`, `Subject-Type` / `Subject-Id` per record, `Submission-Id`). It never carries an IP address, a user agent or anything else about the request.
+
+### Policy, per sheet
+
+A sheet is writable through the API only when its config says how:
+
+```toml
+# .gitsheets/places.toml
+[gitsheet.submissions]
+mode = 'submission'          # or 'direct' (POST /v0/records, signed-in actors only)
+allow = ['create', 'update'] # default; add 'delete' to allow deletes
+
+[gitsheet.attachments]       # without it, the API takes no files on this sheet
+maxSize = 5_242_880          # bytes
+types = ['image/jpeg', 'image/png', 'image/webp']
+maxCount = 6                 # most attachments a write that adds one may leave a record with
+```
+
+`[gitsheet.attachments]` is the `gitsheets` library's attachment policy, so it binds every writer, the CLIs included. Through the API, every image is also decoded and encoded again, with its orientation applied and its metadata (EXIF, GPS position, XMP, comments) dropped, so a phone photo's location never reaches the repository.
+
+### A submission, start to finish
+
+```typescript
+import { createClient } from 'gitsheets-api/client';
+
+// In the public app: suggest a place, with a photo the visitor picked.
+const api = createClient({ baseUrl: '/api/gitsheets' });
+const photo: Blob = pickedFile; // e.g. from <input type="file">, type 'image/jpeg'
+const { submission } = await api.submit(
+  {
+    message: 'Suggest a spring',
+    changes: [{
+      op: 'upsert',
+      sheet: 'places',
+      record: { slug: 's1', kind: 'water', name: 'Spring' },
+      attachments: { 'photo.jpg': 'file0' },
+    }],
+  },
+  { files: { file0: photo }, idempotencyKey: formId }, // a retry returns the same submission
+);
+
+// In the maintainers' app: review and decide.
+const review = createClient({ baseUrl: '/api/gitsheets', headers: { authorization: `Bearer ${token}` } });
+const open = await review.submissions();
+const detail = await review.submission(open.submissions[0]!.id);
+if (detail.check?.ok) await review.accept(detail.id, { message: 'Add the spring' });
+else await review.reject(detail.id, { reason: 'duplicate' });
+```
+
+### What your application decides
+
+- **Who may do what.** `authorize(request, action)` sees each request with its action, `read`, `write`, `submit`, `accept` or `reject`, before its body is read, and returns the actor or throws. Accepting and rejecting are the decisions that change the bound branch's history: give them only to the people who review. A public map that takes suggestions typically answers `read` and `submit` for anyone (`{ kind: 'anonymous' }`), and `accept` and `reject` for signed-in maintainers only.
+- **Which sheets take which writes**, in each sheet's `[gitsheet.submissions]` (above), committed with the data.
+- **Abuse.** The API bounds each request (`maxBodyBytes`, 32 MiB by default; each file's `maxSize`; 100 changes and 100 files) but does not rate-limit or screen content. Put rate limits and spam checks in front of `submit` in your own application.
+- **Publishing.** The API commits to the repository on disk and never pushes; push with the library (`repo.push`, or its push daemon) when your application wants the commits published. A submission's files are in the repository's history from the moment it exists, whatever happens to it.
+
 ## Geometry and GeoJSON
 
 GeoJSON comes from the library, so the API, `git sheet query --format=geojson` and `sheet.queryGeoJSON()` give the same features. A sheet marks where its geometry is in its schema or contract, on the properties themselves:
@@ -152,9 +232,11 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
     backend: localBackend(),
     authorize: async (request, action) => {
       const user = await signedInUser(request); // your session lookup
-      if (user) return { kind: 'person', slug: user.slug };
-      if (action === 'read') return { kind: 'anonymous' };
-      throw Object.assign(new Error('sign in'), { status: 401 });
+      if (user && (user.maintainer || (action !== 'accept' && action !== 'reject'))) {
+        return { kind: 'person', slug: user.slug };
+      }
+      if (action === 'read' || action === 'submit') return { kind: 'anonymous' };
+      throw Object.assign(new Error('sign in as a maintainer'), { status: user ? 403 : 401 });
     },
   });
   ```
@@ -189,7 +271,7 @@ Then open `http://<your machine's address>:5173` on the phone. While it runs, an
 
 ## Specification
 
-The full contract, including the write and submission routes still to come, is [specs/api/http.md](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/http.md).
+The full contract is [specs/api/http.md](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/http.md).
 
 ## License
 
