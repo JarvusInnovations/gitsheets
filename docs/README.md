@@ -8,7 +8,7 @@ Records are TOML files in a git repo, organized by a per-sheet path template. Ev
 npm install gitsheets
 ```
 
-Targets Node.js ≥ 20 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and `git-sheet`.
+Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and `git-sheet`.
 
 ## Get started
 

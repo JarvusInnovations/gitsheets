@@ -1,6 +1,6 @@
 # gitsheets TypeScript API reference
 
-ESM-only. `import { … } from 'gitsheets'`. Targets Node ≥ 20 / Bun ≥ 1, `strict: true`.
+ESM-only. `import { … } from 'gitsheets'`. Targets Node ≥ 22 / Bun ≥ 1, `strict: true`.
 
 ## Table of contents
 

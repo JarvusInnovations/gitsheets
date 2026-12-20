@@ -8,7 +8,7 @@ Records are TOML files in a git repo, organized by a per-sheet path template. Ev
 npm install gitsheets
 ```
 
-ESM-only. Targets Node.js ≥ 20 and Bun ≥ 1. CLI installs as `gitsheets` and `git-sheet`.
+ESM-only. Targets Node.js ≥ 22 and Bun ≥ 1. CLI installs as `gitsheets` and `git-sheet`.
 
 The engine is a shared Rust core, shipped as a prebuilt native addon (`@gitsheets/core-napi`) for Linux (x64/arm64, glibc + musl), macOS (x64/arm64), and Windows (x64), so a plain install needs no Rust toolchain. The same core backs a [Python binding on PyPI](https://pypi.org/project/gitsheets/), and a write from either language produces byte-identical commits.
 

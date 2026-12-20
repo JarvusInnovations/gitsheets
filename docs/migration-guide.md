@@ -13,7 +13,7 @@ If you've been running a pre-v1.0 internal install, here's what changes and how 
 ## What's reshaped
 
 - **`gitsheets` is now a single npm package** at the repo root (was `backend/`).
-- **TypeScript-first, ESM-only.** `"type": "module"`. Node ≥ 20 or Bun ≥ 1.
+- **TypeScript-first, ESM-only.** `"type": "module"`. Node ≥ 22 or Bun ≥ 1.
 - **`[gitsheet.fields]` config** moves to `[gitsheet.schema]` (JSON Schema). The `sort` rules stay where they are. See the [migrating-config recipe](recipes/migrating-config.md).
 - **Errors are typed classes.** No more string-matching on `err.message`. See [`api/errors.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/errors.md) for the hierarchy + stable codes.
 

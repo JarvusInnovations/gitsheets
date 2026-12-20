@@ -65,7 +65,7 @@ is one hash compare away.
 ### The library
 
 ```console
-npm install gitsheets        # Node >= 20; prebuilt engine, no Rust toolchain
+npm install gitsheets        # Node >= 22; prebuilt engine, no Rust toolchain
 ```
 
 ```typescript
