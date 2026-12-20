@@ -32,10 +32,10 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `RecordEntry`, `AttachmentInfo`, `WriteInput`, `Change`, `Submission`, `SubmissionDetail` |
-| `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). For `node:http`, Express and Connect |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `Submission`, `SubmissionDetail`, `Problem` |
+| `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
 | `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
-| `gitsheets-api/client` | `createClient({ baseUrl, fetch? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. It may be generated from the [OpenAPI document](#get-v0openapijson) |
+| `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
 
@@ -100,6 +100,7 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 **How it runs.** Every route declares its action in its route `config` ([Routes](#routes)). One `onRequest` hook in the plugin's scope calls `authorize(request, action)` and attaches the actor to the request. It runs once per request, before the body is read and before any backend call, so a refused upload is never parsed.
 
 - **Deny by default.** A route that declares no action is refused (`403`), never treated as open.
+- **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read` before the not-found handler answers it (`404`, or `405`), so the local authorize's `Host` check comes first there too.
 - **Callback-style.** The hook takes `(request, reply, done)` and calls `done()` only when the request is allowed. A refusal sends the problem and does not call `done()`, so the handler cannot run after it.
 
 `authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)). `slug` and `grantId` must be non-empty single-line strings of letters, digits, `.`, `_` and `-`; an actor that breaks this is `500` `internal_error`, since it is the hook's bug.
@@ -113,7 +114,9 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 - In Express or Connect, mount the handler ahead of any body-parsing middleware (`express.json()`, `urlencoded`, `multer`), or keep that middleware off the prefix.
 - In Vite, no other middleware on the prefix may read the body before it. Vite's own dev-server middleware does not parse bodies.
 
-A body already drained by the host reaches Fastify empty, and the write fails as a malformed request.
+Fastify handed a body the host already drained waits for a stream that never ends: the request hangs. So the adapter checks first: a request under the prefix that declares a body (`Content-Length` other than `0`, or `Transfer-Encoding`) which something already read (the stream was read or ended, or a body parser marked it parsed) is answered by the adapter itself with `400` `request_invalid`, and never reaches Fastify. A host body parser that does not read a request (a JSON parser and a `multipart/form-data` write) leaves it intact.
+
+A host that mounts the handler at a path (`app.use('/api/data', handler)`) strips that path from `req.url`; the adapter restores the full URL from `req.originalUrl`, which Express and Connect set, so the prefix still matches.
 
 ### The backend
 
@@ -123,7 +126,7 @@ The seam between HTTP and git. Every read takes a resolved commit, so reads are 
 interface Backend {
   binding(): Promise<{ kind: string; branch: string | null; submodule: string | null }>;
   resolve(ref?: string): Promise<{ ref: string; commit: string | null }>;
-  sheets(commit: string): Promise<SheetInfo[]>;
+  sheets(commit: string): Promise<SheetListing[]>;   // sorted by name
   records(commit: string, sheet: string, filter?: QueryFilter): AsyncIterable<RecordEntry>;
   record(commit: string, sheet: string, path: string): Promise<RecordEntry | null>;
   attachment(commit: string, sheet: string, path: string, name: string): Promise<Attachment | null>;
@@ -135,18 +138,27 @@ interface Backend {
   reject(id: string, actor: Actor): Promise<void>;
 }
 
+type SheetListing = SheetInfo | SheetError;
+
 interface SheetInfo {
   name: string;
   root: string;                    // [gitsheet].root
   path: string;                    // the path template
   format: 'toml' | 'markdown' | 'mdx';
-  schema: object | null;           // the sheet's JSON Schema, schema files resolved from the same tree
+  schema: object | null;           // the effective schema, below; null with neither a schema nor a contract
   implements: string[];            // declared contract names (behaviors/contracts.md)
   policy: {
     submissions: { mode: 'submission' | 'direct'; allow: Array<'create' | 'update' | 'delete'> } | null;
     attachments: { maxSize: number; types: string[]; maxCount: number } | null;
     geometry: { point: { latitude: string; longitude: string } } | null;
   };
+}
+
+interface SheetError {             // a sheet that fails to open, or whose policy does (GET /v0/sheets)
+  name: string;
+  root?: string; path?: string; format?: string; implements?: string[];  // as far as the raw config gives them
+  schema?: object | null;          // present when only a policy table failed
+  error: { code: string; message: string };
 }
 
 interface RecordEntry { sheet: string; path: string; record: Record<string, unknown>; attachments?: AttachmentInfo[] }
@@ -166,6 +178,8 @@ interface CommitMeta {
   trailers: Array<{ key: string; value: string }>;   // in order; a key may repeat
 }
 ```
+
+**The effective schema.** `SheetInfo.schema` is the schema a write is checked against: the sheet's `[gitsheet.schema]` composed with its declared contracts as [behaviors/contracts.md § Composition and enforcement](../behaviors/contracts.md#composition-and-enforcement) states (`allOf`, every contract and then the sheet's own schema), as one self-contained JSON Schema document. Schema files the sheet's schema references ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)) and the vendored contract documents are bundled under its `definitions`, each contract with its `$id` and `$schema` dropped and its local `$ref`s rewritten to its place in the bundle. A sheet with contracts and no schema of its own reports the composed contracts; a sheet with neither reports `null`.
 
 `Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The plugin owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
 
@@ -189,7 +203,7 @@ gitsheets-api serve [--port <n>] [--host <addr>] [--prefix <path>] [--allow-remo
                     [--submodule <path> | --no-submodule] [--stage-pointer | --no-stage-pointer]
 ```
 
-A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It prints the URL it listens on.
+A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It opens the repository before listening, and prints the URL it listens on, prefix included, and the target.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -206,21 +220,23 @@ A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, back
 ### Requests and responses
 
 - JSON bodies are UTF-8 `application/json`. A write with files is `multipart/form-data` ([Write semantics](#write-semantics)).
-- Every response that read or wrote a commit carries `Gitsheets-Commit: <full commit id>`.
+- Every response that read or wrote a commit carries `Gitsheets-Commit: <full commit id>`, an error response included once its ref has resolved (a `404` `record_not_found` names the commit it looked in).
 - Record values are JSON as the Node binding surfaces them: TOML datetimes are `Date`s ([api/conventions.md § I/O](conventions.md#io)) and serialize as ISO 8601 strings in UTC; integers and floats are JSON numbers.
 - A write body larger than `maxBodyBytes` is `413` `request_too_large`, refused before it is parsed. It is the write routes' Fastify `bodyLimit` and the multipart parser's total limit.
 - An unknown path under the prefix is `404` `route_not_found`; a known path with another method is `405` `method_not_allowed` with an `Allow` header. Fastify alone answers a wrong method with `404`, so the plugin's not-found handler checks the other methods first.
 
 ### Refs and caching
 
-Every read route takes `?ref=`: a branch, tag or commit id, resolved once at the start of the request. Without it the read is at the target's tip.
+Every read route takes `?ref=`: a branch, tag or commit id, resolved once at the start of the request. Without it the read is at the target's tip. A ref is a name or an id, not a revision expression: a value git would read as one (`main~1`, `HEAD^`, `main@{1}`, `:/text`), or that `git check-ref-format` would refuse as a name, does not resolve.
 
 | `ref` is | Response `Cache-Control` | Revalidation |
 | --- | --- | --- |
 | A **full commit id** (40 or 64 lowercase hex digits) that names a commit | `public, max-age=31536000, immutable` | never needed: the content cannot change |
 | Anything else (a branch, a tag, a short id), or absent | `no-cache` | `ETag` / `If-None-Match`: a repeat costs one ref resolution, and answers `304` when the resolved commit and the request are unchanged |
 
-The `ETag` of a read is a strong validator derived from the resolved commit and the request's normalized query parameters (format, filters, sort, page), equal for equal inputs. An attachment's `ETag` is its blob hash ([Attachments](#attachments-through-the-api)). A `304` carries `ETag`, `Cache-Control` and `Gitsheets-Commit` and no body. Write, submission and error responses are `Cache-Control: no-store`.
+The `ETag` of a read is a strong validator derived from the resolved commit and the request's normalized query parameters (format, filters in any order, sort, page), equal for equal inputs. An attachment's `ETag` is its blob hash ([Attachments](#attachments-through-the-api)). A `304` carries `ETag`, `Cache-Control` and `Gitsheets-Commit` and no body. Write, submission and error responses are `Cache-Control: no-store`.
+
+The routes that take no `?ref=`: `GET /v0/refs/{ref}` follows the table with `{ref}` as the ref; `GET /v0/health` is `no-store`; `GET /v0/openapi.json` is `no-cache` with an `ETag` over the document.
 
 A ref that does not resolve is `404` `ref_not_found`. A read at an unborn target is `404` `ref_not_found` too; `health` reports it as `commit: null`.
 
@@ -263,15 +279,15 @@ The OpenAPI 3 document for the routes under this prefix, generated from the rout
 
 #### `GET /v0/sheets?ref=`
 
-`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema` and `policy`, so one broken config does not hide the rest.
+`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema` and `policy`, with whatever `root`, `path`, `format` and `implements` its raw config gives, so one broken config does not hide the rest. A sheet whose config opens but whose policy tables are malformed is listed with its schema and with `error` in place of `policy` ([Sheet policy config](#sheet-policy-config)).
 
 #### `GET /v0/sheets/{sheet}/records?…`
 
 The records of `{sheet}` at the commit. An unknown sheet is `404` `sheet_not_found`.
 
-**Filters.** `filter` is repeatable and ANDed; each value is one clause in the grammar of the CLI's `--filter` ([api/cli.md § query](cli.md#git-sheet-query-sheet)): `field=value` for equality, `field>=value`, `field<=value`, `field>value`, `field<value` for a range (operators matched longest-first). Where the sheet's schema gives the field a scalar `type`, the value is read as that type (`integer` / `number` as a JSON number, `boolean` as `true` / `false`); otherwise it is a string, and ranges follow the string-bound rules of [api/sheet.md § query](sheet.md#sheetqueryfilter-opts), including chronological comparison of ISO 8601 bounds and range-pruned traversal on date-bucket path fields. A clause that does not parse, or a value that does not read as the schema's type, is `400` `request_invalid`.
+**Filters.** `filter` is repeatable and ANDed; each value is one clause in the grammar of the CLI's `--filter` ([api/cli.md § query](cli.md#git-sheet-query-sheet)): `field=value` for equality, `field>=value`, `field<=value`, `field>value`, `field<value` for a range (operators matched longest-first). Where the sheet's schema gives the field a scalar `type`, the value is read as that type (`integer` / `number` as a JSON number, `boolean` as `true` / `false`); otherwise it is a string, and ranges follow the string-bound rules of [api/sheet.md § query](sheet.md#sheetqueryfilter-opts), including chronological comparison of ISO 8601 bounds and range-pruned traversal on date-bucket path fields. The field is the text before the clause's first `=`, `<` or `>`, so a value may itself hold those characters (`url=https://x.example/?a=b`). A field takes one equality, or at most one bound on each side (`rank>=2&rank<9`); a second equality, or an equality beside a range, on the same field contradicts itself. A clause that does not parse, a value that does not read as the schema's type, or a contradictory pair is `400` `request_invalid`.
 
-**Known fields.** A filter or sort on a field the sheet does not have is refused with `400` `filter_unknown`, never ignored. A sheet's fields are its schema's top-level `properties` plus its path-template fields. A sheet with no schema declares no fields, so every field is accepted there.
+**Known fields.** A filter or sort on a field the sheet does not have is refused with `400` `filter_unknown`, never ignored. A sheet's fields are the top-level `properties` of its [effective schema](#the-backend) (its own schema's and every declared contract's, through `allOf`) plus its path template's static fields. A field's type for filters is the scalar `type` the schema layers give it; layers that give it two different types leave it a string. A sheet with neither a schema nor a contract declares no fields, so every field is accepted there.
 
 **Sort.** `sort=<field>` ascending, `sort=-<field>` descending; at most one. Records missing the field sort last either way. Values compare by kind in the order boolean (`false` before `true`), number (numerically), string (by Unicode code point), datetime (chronologically), then anything else (by its JSON text); ties break by record path. Without `sort`, records are in record-path order.
 
@@ -286,15 +302,15 @@ The records of `{sheet}` at the commit. An unknown sheet is `404` `sheet_not_fou
 | `csv` | `text/csv; charset=utf-8; header=present` | A header row of the union of the records' top-level fields, sorted by code point, then one row per record; nested values JSON-encoded. Flat and lossy, as `gitsheets-axi query --csv-out` ([api/axi.md § query](axi.md#query)) |
 | `geojson` | `application/geo+json` | An RFC 7946 `FeatureCollection`: one `Feature` per record with `id` the record path, `properties` the record, and `geometry` a `Point` from the sheet's [`[gitsheet.geometry]`](#gitsheetgeometry) hint, or `null` when the record lacks a usable coordinate |
 
-`geojson` on a sheet with no `[gitsheet.geometry]` table, or an unknown `format`, is `400` `request_invalid`.
+`geojson` on a sheet with no `[gitsheet.geometry]` table, or an unknown `format`, is `400` `request_invalid`. `geojson` on a sheet whose policy tables are malformed is `500` `config_invalid`: the hint cannot be read. The other formats read such a sheet as usual.
 
 #### `GET /v0/sheets/{sheet}/records/{path}?ref=`
 
-`{ "commit", "sheet", "path", "record", "attachments": [AttachmentInfo, …] }`, through one `sheet.get(path)`. `attachments` lists the record's attachments sorted by name (empty when it has none), with `mimeType` inferred from the extension as the attachment iterator does ([behaviors/attachments.md § Iterator API](../behaviors/attachments.md#iterator-api)). No record at the path is `404` `record_not_found`.
+`{ "commit", "sheet", "path", "record", "attachments": [AttachmentInfo, …] }`, through one `sheet.get(path)`. `attachments` lists the record's attachments sorted by name (empty when it has none), with `mimeType` inferred from the extension as the attachment iterator does ([behaviors/attachments.md § Iterator API](../behaviors/attachments.md#iterator-api)). No record at the path is `404` `record_not_found`, and so is a path with an empty, `.` or `..` segment, or a segment that decodes to something holding `/`: none names a record.
 
 #### `GET /v0/sheets/{sheet}/records/{path}/attachments/{name}?ref=`
 
-The attachment's bytes ([Attachments](#attachments-through-the-api)). Absent is `404` `record_not_found`, the code the library uses for a missing attachment ([behaviors/attachments.md § API](../behaviors/attachments.md#sheetdeleteattachmentrecord-name)).
+The attachment's bytes ([Attachments](#attachments-through-the-api)). Absent is `404` `record_not_found`, the code the library uses for a missing attachment ([behaviors/attachments.md § API](../behaviors/attachments.md#sheetdeleteattachmentrecord-name)); so is an attachment of a path that holds no record, since only a record's own directory holds its attachments.
 
 #### Writes and submissions
 
