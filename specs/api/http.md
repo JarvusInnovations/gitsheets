@@ -24,6 +24,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 - Client types generated per sheet from its schema or contract. The client is generic over the record type: `records`, `recordsNdjson`, `recordsGeojson`, `record` and `submission` take it as a type parameter (`SubmissionDetail<R>` types each change's `before` and `after` as `R | null`).
 - CORS. The plugin registers no CORS handling; an application that serves the API to another origin adds it in its own scope.
 - Renaming a record, removing an attachment, and writing sheet configs. The API writes records and attachments only, never anything under `.gitsheets/`.
+- Per-record read rules. `authorize` can refuse a sheet, a record or an attachment by what the URL names ([Authorize and Actor](#authorize-and-actor)), but it cannot hide some records of a list: a records route returns every record that matches its query, and nothing masks fields in a response. A sheet some readers must not see is refused whole.
 - Personal data. The API never writes an IP address, a user agent, or a request body into a commit ([Commit metadata](#commit-metadata)), and there is no per-field "public" flag: data that must not be public does not belong in the repository.
 
 ## Signature
@@ -32,9 +33,9 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `BeforeSubmit`, `SubmissionDraft`, `RequestFacts`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
-| `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
-| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `beforeSubmit`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `AuthorizeTarget`, `BeforeWrite`, `WriteDraft`, `ChangeTarget`, `RequestFacts`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
+| `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. `opts.authorize` is required, as for the plugin: a missing one rejects. For `node:http`, Express and Connect |
+| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize` (default `localAuthorize`, and then the server's log says so when it starts: [The local authorize](#the-local-authorize)), `beforeWrite`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document (`problem`, a `ProblemDocument` whose `issues` are `ValidationIssue`s). The client exports the same types as the main entry, without importing Fastify or the library. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions`, `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Every method takes an optional last argument that carries `signal` (an `AbortSignal`) and `headers`, sent with that call only, over the client's own `headers` (a per-request credential, or a check header such as a form's fill time for the host's `authorize`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
@@ -53,8 +54,8 @@ const app = Fastify();
 await app.register(gitsheetsApi, {
   prefix: '/api/gitsheets',      // Fastify's own register option; omitted: routes at /v0/...
   backend: localBackend(),       // required
-  authorize?: Authorize,         // default: the local authorize, below
-  beforeSubmit?: BeforeSubmit,   // the host's content checks on a submission; default: none
+  authorize: Authorize,          // required: who the caller is, per request (below)
+  beforeWrite?: BeforeWrite,     // the host's checks on what a write, submit, accept or reject touches; default: none
   identity?: {
     noreplyHost?: string,        // host of pseudonymous author addresses; default 'noreply.invalid'
     committer?: { name: string, email: string }, // default: gitsheets-api <gitsheets-api@<noreplyHost>>
@@ -64,7 +65,7 @@ await app.register(gitsheetsApi, {
 });
 ```
 
-**Encapsulated, not wrapped with `fastify-plugin`.** The plugin is an ordinary async plugin. Fastify gives it its own scope, and everything it adds stays inside that scope: the `authorize` hook, the `beforeSubmit` hook, the multipart content-type parser, the error handler, the not-found handler and the OpenAPI generator. None of them leaks into the host application, and the host's routes are unaffected by them. This is also what makes the prefix the mount: an application can register the plugin twice, at two prefixes, over two backends. The plugin inherits what the host set on its parent scope, as every Fastify child does. In particular, a host-level hook that reads or replaces the request body runs first, so it must leave requests under the prefix alone.
+**Encapsulated, not wrapped with `fastify-plugin`.** The plugin is an ordinary async plugin. Fastify gives it its own scope, and everything it adds stays inside that scope: the `authorize` hook, the `beforeWrite` hook, the multipart content-type parser, the error handler, the not-found handler and the OpenAPI generator. None of them leaks into the host application, and the host's routes are unaffected by them. This is also what makes the prefix the mount: an application can register the plugin twice, at two prefixes, over two backends. The plugin inherits what the host set on its parent scope, as every Fastify child does. In particular, a host-level hook that reads or replaces the request body runs first, so it must leave requests under the prefix alone.
 
 **Prefix.** `prefix` is the option Fastify's `register` consumes. Every route below is relative to it. A request under the prefix that matches no route is `404` `route_not_found`, from the plugin's not-found handler. A request outside the prefix is the host's.
 
@@ -96,13 +97,26 @@ type Actor = {
 
 type Action = 'read' | 'write' | 'submit' | 'accept' | 'reject';
 
-type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
+// What the matched route names, parsed by the plugin; a member the route does not name is absent.
+type AuthorizeTarget = {
+  sheet?: string;       // the records routes
+  path?: string;        // one record, or the record an attachment belongs to
+  attachment?: string;  // one attachment
+  submission?: string;  // a submission's detail, accept and reject: its id
+  ref?: string;         // a read's ?ref=, or the ref GET /v0/refs/{ref} resolves
+};
+
+type Authorize = (request: FastifyRequest, action: Action, target: AuthorizeTarget) => Promise<Actor>;
 ```
 
-**How it runs.** Every route declares its action in its route `config` ([Routes](#routes)). One `onRequest` hook in the plugin's scope calls `authorize(request, action)` and attaches the actor to the request. It runs once per request, before the body is read and before any backend call, so a refused upload is never parsed.
+**Required, with no default.** The plugin and `createNodeHandler` have no `authorize` of their own: registering either without one, or with something that is not a function, throws (`TypeError`) with a message naming the two usual choices, `localAuthorize` for local development and the host's own function otherwise. So no route is ever served under a rule the host did not choose. `localAuthorize` ([below](#the-local-authorize)) is the ready-made choice for one trusted person at the machine; passing it is the opt-in. Only the two local development tools, `serve` and the Vite plugin, pass it themselves when given none, and say so when they start.
+
+**How it runs.** Every route declares its action and how to read its target in its route `config` ([Routes](#routes)); a route that declares an action but no target fails at registration. One `onRequest` hook in the plugin's scope calls `authorize(request, action, target)` and attaches the actor to the request. It runs once per request, before the body is read and before any backend call, so a refused upload is never parsed.
 
 - **Deny by default.** A route that declares no action is refused (`403`), never treated as open.
-- **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read` before the not-found handler answers it (`404`, or `405`), so the local authorize's checks come first there too.
+- **The target** is what the matched route names, read from the route's own parameters by the same code its handler uses, so `authorize` and the handler never disagree about which sheet or record a request is for, and the host parses neither URLs nor bodies. Per route ([Routes](#routes)): the records list, `sheet`; one record, `sheet` and `path`; one attachment, `sheet`, `path` and `attachment`; a submission's detail, accept and reject, `submission`; each read's `?ref=` as `ref`, and `GET /v0/refs/{ref}`'s ref; nothing (`{}`) for health, the OpenAPI document, the sheet list without a ref, the submissions list, and `POST /v0/records` and `POST /v0/submissions`, whose sheets and records are in the body (`beforeWrite` sees those, [below](#beforewrite)). A URL whose target does not parse (a malformed percent-encoding) is `400` `request_invalid` without calling `authorize`. The target is a fresh frozen object per request. An `authorize` written for two arguments works unchanged.
+- **A read's `ref` can name a submission's branch** (`gitsheets/submissions/<target>/<id>`), so the records it proposes are readable by ref as well as through the submission routes: a host that keeps open submissions from readers refuses both.
+- **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read`, with the target `{}`, before the not-found handler answers it (`404`, or `405`), so the local authorize's checks come first there too.
 - **Callback-style.** The hook takes `(request, reply, done)` and calls `done()` only when the request is allowed. A refusal sends the problem and does not call `done()`, so the handler cannot run after it.
 
 `authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)).
@@ -111,15 +125,17 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 
 **An anonymous actor never moderates.** `accept` and `reject` by an actor of kind `anonymous` are `403` `not_authorized`, whichever `authorize` returned it, the host's own included: an accept is recorded in history under the accepting actor's name ([Commit metadata](#commit-metadata)), and a reject destroys a submission, so both need someone to answer for them. The hook checks this right after it checks the actor, before the body is read and before any backend call. (A direct write by an anonymous actor is refused too, as a policy check: [Policy](#policy), rule 3.)
 
-**What `authorize` sees.** The Fastify request, before its body is read: the method, URL and headers, and the connection's peer. `request.socket.remoteAddress` is the peer's address in every adapter (the plugin in a host's Fastify, `createNodeHandler` under `node:http`, Express or Connect, the Vite plugin in the dev and preview servers, and `serve`), because each hands Fastify the host's own Node request; `request.ip` is the same address unless the Fastify instance sets `trustProxy`, when it is the client a proxy forwarded. The plugin's host sets `trustProxy` on its own instance; `createNodeHandler` takes it in its `fastify` option; the Vite plugin and `serve` never set it.
+**What `authorize` sees.** The Fastify request, before its body is read: the method, URL and headers, and the connection's peer; and the action and target. `request.socket.remoteAddress` is the peer's address in every adapter (the plugin in a host's Fastify, `createNodeHandler` under `node:http`, Express or Connect, the Vite plugin in the dev and preview servers, and `serve`), because each hands Fastify the host's own Node request; `request.ip` is the same address unless the Fastify instance sets `trustProxy`, when it is the client a proxy forwarded. The plugin's host sets `trustProxy` on its own instance; `createNodeHandler` takes it in its `fastify` option; the Vite plugin and `serve` never set it.
 
 #### The local authorize
 
-**The local authorize** (`localAuthorize`, the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it answers only a request from the machine it runs on, by three checks together, and refuses (`403`) any other:
+**The local authorize** (`localAuthorize`) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it answers only a request from the machine it runs on, by three checks together, and refuses (`403`) any other:
 
 1. The peer address (`request.socket.remoteAddress`, never a forwarded header) is a loopback address: `127.0.0.0/8`, `::1`, or `127.0.0.0/8` mapped into IPv6 (`::ffff:127.0.0.1`). This refuses another machine on the network that sends a loopback `Host` itself.
 2. The `Host` header is a loopback name: `localhost`, `127.0.0.1` or `[::1]`, with any port. This refuses a web page that reaches the server through DNS rebinding.
 3. A non-`read` request that carries an `Origin` header names the same host and port as `Host` (a missing port is the scheme's default; `Host`'s is `80`). This refuses cross-site form posts from a page the developer has open.
+
+It is what `serve` and the Vite plugin use when given no `authorize`, and each says so when it starts, on one line: `gitsheets-api: authorize: localAuthorize: every request from this machine acts as the person "local", for every action; requests from anywhere else are refused`. The plugin and `createNodeHandler` use it only when the host passes it.
 
 It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. Behind a proxy on the same machine every peer is loopback, so check 1 passes for everyone the proxy admits: such a deployment needs its own `authorize`. An application that serves anyone else supplies its own.
 
@@ -134,7 +150,7 @@ const authorize: Authorize = async (request, action) => {
 };
 ```
 
-**Trying an app from another device during development** (a phone on the same network) therefore needs an explicit `authorize`; the default is not loosened for it. The dev server listens on the network (Vite's `server.host: true`, or `vite --host`), and the plugin is given an `authorize` that admits what the developer means to allow from there, for example reads only:
+**Trying an app from another device during development** (a phone on the same network) therefore needs an explicit `authorize`; the local authorize is not loosened for it. The dev server listens on the network (Vite's `server.host: true`, or `vite --host`), and the plugin is given an `authorize` that admits what the developer means to allow from there, for example reads only:
 
 ```typescript
 gitsheetsApiVite({
@@ -148,22 +164,39 @@ gitsheetsApiVite({
 
 Such an `authorize` drops the local authorize's checks, so anyone on the network, and a web page the developer visits by DNS rebinding, can read through it while the dev server runs; it belongs in development configuration only. `serve` cannot do this: it always uses the local authorize, so `--allow-remote` lets it listen on the network but it still refuses every request from another machine.
 
-### `beforeSubmit`
+### `beforeWrite`
 
 ```typescript
-type BeforeSubmit = (request: FastifyRequest, submission: SubmissionDraft) => void | Promise<void>;
+type BeforeWrite = (request: FastifyRequest, draft: WriteDraft) => void | Promise<void>;
 
-interface SubmissionDraft {
+interface WriteDraft {
+  action: 'write' | 'submit' | 'accept' | 'reject';
   actor: Actor;                    // what authorize returned
-  body: WriteBody;                 // a copy of the checked envelope: message and changes, records included
-  files: Array<{ part: string; contentType: string; size: number }>;  // as sent; never the bytes
-  idempotencyKey: string | null;
+  changes: ChangeTarget[];         // every record the request would change, resolved
+  body?: WriteBody;                // write, submit: a copy of the checked envelope, records included
+  files?: Array<{ part: string; contentType: string; size: number }>;  // write, submit: as sent; never the bytes
+  idempotencyKey?: string | null;  // submit
+  submission?: Submission;         // accept, reject: the submission object (Submissions)
+}
+
+interface ChangeTarget {
+  op: 'upsert' | 'patch' | 'delete';
+  sheet: string;
+  path: string;     // the record's path: as given (patch, delete) or rendered from the record (upsert)
+  exists: boolean;  // a record is at that path: at the target's tip (write, submit), at the submission's base (accept, reject)
 }
 ```
 
-`authorize` runs before the body is read, so it can judge only the request line, headers and peer. A check on a submission's content (a blocklist over its text, a rule across its fields, a limit per actor and sheet) needs the body: `beforeSubmit` is that seam. Signals that are not record data (a honeypot field, the time the form was open) travel in headers, which `authorize` and `beforeSubmit` both see. It runs on `POST /v0/submissions` only, once per request, **after** the body has been read and its envelope and parts checked ([The request](#the-request)), and **before** anything is looked up or written for it: before the idempotent lookup, the policy checks, the attachment checks and re-encoding. (Reading a multipart body has already read the sheet listing at the target's tip, to cap each file at its sheet's `maxSize`; nothing else has reached the backend.) A retry with the same `Idempotency-Key` runs it again.
+`authorize` runs before the body is read, so it knows what the URL names and no more. Which sheets and records a write touches, and what it writes, are in its body; which ones an accept or a reject touches are in the submission. `beforeWrite` is the one seam for both kinds of rule: by sheet or record (who may write which sheet, who may accept a submission to the sheets they steward) and by content (a blocklist over the text, a rule across fields, a limit per actor and sheet). Signals that are not record data (a honeypot field, the time a form was open) travel in headers, which both hooks see. It is optional; without it nothing more is checked.
 
-To refuse, it throws. The submission is then `403` `submission_refused` (or the thrown value's `status`, when that is an integer from 400 to 499, such as `429` for a rate limit), with the thrown `Error`'s message as `detail`, and nothing is written. Any throw is a refusal, a bug in the hook included. Returning lets the submission continue. The hook gets a copy of the parsed envelope: a change it makes to it changes nothing that is written. Files are described, not passed: their bytes are held only to the policy's limits and are re-encoded later.
+**When it runs.** Once per `POST /v0/records`, `POST /v0/submissions`, accept and reject, **inside** the request's slot of the [write queue](#concurrency), after every check the plugin makes without the host and before anything is written ([the order](#validation-before-any-git-write)):
+
+- **Write and submit:** after the envelope, the sheet policy and the record facts at the target's tip, so `changes` are the paths the write will write, in request order, on the tip it will write on; before the attachment checks, re-encoding, validation and the commit. A submission retried with its `Idempotency-Key` returns the existing submission before the hook runs: it writes nothing.
+- **Accept and reject:** after the submission is found open, and before the merge (accept's conflict and record checks included) or the branch's deletion. `changes` are the records the submission changes, as its detail lists them ([`GET /v0/submissions/{id}`](#get-v0submissionsid)): `added` as an `upsert` that does not exist, `modified` as an `upsert` that exists, `deleted` as a `delete`, and `renamed` (only from a writer outside the API) as an `upsert` at its new path that does not exist.
+
+Inside the slot, the facts it sees are the ones the write acts on: no other write through the API can move the target between the hook and the commit. The price is that the hook holds the queue while it runs, so a check that calls a slow service delays every other write behind it. After a `parent_moved` ([Concurrency](#concurrency)) the write's one retry runs it again, with the new facts.
+
+**To refuse, it throws.** The request is then `403` `not_authorized` (or the thrown value's `status`, when that is an integer from 400 to 499, such as `429` for a rate limit), with the thrown `Error`'s message as `detail`, and nothing is written: no commit, no branch, no object. Any throw is a refusal, a bug in the hook included. Returning lets the request continue. The hook gets copies: a change it makes to `body`, `changes` or `submission` changes nothing that is written. Files are described, never passed: their bytes are held only to the policy's limits and are re-encoded later.
 
 The API ships no filter of its own ([deferred.md](../deferred.md#gitsheets-api-inline-spam-filters)): what to refuse is the application's.
 
@@ -286,7 +319,7 @@ gitsheets-api serve [--port <n>] [--host <addr>] [--prefix <path>] [--allow-remo
                     [--submodule <path> | --no-submodule] [--stage-pointer | --no-stage-pointer]
 ```
 
-A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It opens the repository before listening, and prints the URL it listens on, prefix included, and the target. Its log, on stderr, is Fastify's at level `error`: each 5xx's full error ([Errors](#errors)).
+A standalone Fastify server for local development: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...), authorize: localAuthorize })`, then `listen`. It opens the repository before listening, and prints the URL it listens on, prefix included, and the target, then the [local authorize's line](#the-local-authorize), which says who is trusted and from where. It takes no other `authorize`. Its log, on stderr, is Fastify's at level `error`: each 5xx's full error ([Errors](#errors)).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -327,21 +360,23 @@ A ref that does not resolve is `404` `ref_not_found`. A read at an unborn target
 
 `{path}` is a record's path under its sheet's root, without the extension, the string `sheet.get` takes ([api/sheet.md](sheet.md#sheetgetpath-opts)); its `/` separators stay literal in the URL and each segment is percent-encoded. `{ref}` may contain `/` the same way. In `.../records/{path}/attachments/{name}`, the last two segments are always read as the attachment form, so a record whose path has `attachments` as its next-to-last segment is reached through the list route.
 
-| Method | Path | Action | Success |
-| --- | --- | --- | --- |
-| GET | `/v0/health` | `read` | `200` |
-| GET | `/v0/openapi.json` | `read` | `200` |
-| GET | `/v0/refs/{ref}` | `read` | `200` |
-| GET | `/v0/sheets?ref=` | `read` | `200` |
-| GET | `/v0/sheets/{sheet}/records?ref=&format=&filter=&sort=&page=&perPage=` | `read` | `200` |
-| GET | `/v0/sheets/{sheet}/records/{path}?ref=` | `read` | `200` |
-| GET | `/v0/sheets/{sheet}/records/{path}/attachments/{name}?ref=` | `read` | `200` |
-| POST | `/v0/records` | `write` | `201`, or `200` for a no-op |
-| POST | `/v0/submissions` | `submit` | `201`, or `200` for a retry or a no-op |
-| GET | `/v0/submissions?page=&perPage=` | `read` | `200` |
-| GET | `/v0/submissions/{id}` | `read` | `200` |
-| POST | `/v0/submissions/{id}/accept` | `accept` | `200` |
-| POST | `/v0/submissions/{id}/reject` | `reject` | `200` |
+| Method | Path | Action | Target | Success |
+| --- | --- | --- | --- | --- |
+| GET | `/v0/health` | `read` | `{}` | `200` |
+| GET | `/v0/openapi.json` | `read` | `{}` | `200` |
+| GET | `/v0/refs/{ref}` | `read` | `ref` | `200` |
+| GET | `/v0/sheets?ref=` | `read` | `ref`? | `200` |
+| GET | `/v0/sheets/{sheet}/records?ref=&format=&filter=&sort=&page=&perPage=` | `read` | `sheet`, `ref`? | `200` |
+| GET | `/v0/sheets/{sheet}/records/{path}?ref=` | `read` | `sheet`, `path`, `ref`? | `200` |
+| GET | `/v0/sheets/{sheet}/records/{path}/attachments/{name}?ref=` | `read` | `sheet`, `path`, `attachment`, `ref`? | `200` |
+| POST | `/v0/records` | `write` | `{}` | `201`, or `200` for a no-op |
+| POST | `/v0/submissions` | `submit` | `{}` | `201`, or `200` for a retry or a no-op |
+| GET | `/v0/submissions?page=&perPage=` | `read` | `{}` | `200` |
+| GET | `/v0/submissions/{id}` | `read` | `submission` | `200` |
+| POST | `/v0/submissions/{id}/accept` | `accept` | `submission` | `200` |
+| POST | `/v0/submissions/{id}/reject` | `reject` | `submission` | `200` |
+
+`ref`? is present when the request carries `?ref=`. A record path with no record segments (`…/records/`) names only `sheet`.
 
 #### `GET /v0/health`
 
@@ -451,11 +486,20 @@ For every change, against the sheet's config at the target's tip, with the recor
 
 #### Validation before any git write
 
-A write that fails a check makes **no commit and no branch**. In order:
+A request that fails a check makes **no commit and no branch**, and writes no object. Every check runs before anything is written. In order, for `POST /v0/records` and `POST /v0/submissions`:
 
-1. Shape and policy, above.
-2. Attachment policy and re-encoding ([below](#attachments-through-the-api)).
-3. The writes run in one `repo.transact` whose parent is the target's tip that steps 1 and 2 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+1. **`authorize`** (`onRequest`, before the body is read; [Authorize and Actor](#authorize-and-actor)): `401` / `403` `not_authorized`; an invalid actor `500`.
+2. **The body, as it streams** ([The request](#the-request)): the content type (`415`), `maxBodyBytes` (`413`), the multipart part rules (`400`). A file part over its sheet's `maxSize` is cut there and refused at step 9, in its place.
+3. **The envelope** and the file parts it references (`400` `request_invalid`).
+4. The request takes its **slot in the write queue** ([Concurrency](#concurrency)); steps 5 to 10 run in it.
+5. **The idempotent lookup** (`POST /v0/submissions` with an `Idempotency-Key`): an existing submission by that key is returned, `200`, and nothing below runs.
+6. **Sheet policy** ([Policy](#policy), rule 1): the sheet exists (`404`), its config opens, and its mode takes this route (`403` `sheet_not_writable`).
+7. **Resolve** each change at the target's tip (the backend's `inspect`): the path an upsert renders (`422` `path_invalid_chars`), the record a patch or delete names (`404` `record_not_found`; a patch that would move it, `400`), two changes on one record (`400`), a rollup sheet and the action against `allow` (`403` `sheet_not_writable`), then a direct write's signed-in actor (`403` `not_authorized`).
+8. **[`beforeWrite`](#beforewrite)**, with the changes resolved at step 7: `403` `not_authorized`, or its 4xx.
+9. **Attachments**: the policy's checks, then re-encoding ([below](#attachments-through-the-api)).
+10. **Validate and write** in one `repo.transact` whose parent is the target's tip that steps 6 to 9 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+
+An accept runs step 1, its optional body (`400`, `415`), then in its queue slot: the submission is found open (`404`, `409`), `beforeWrite`, the merge's dry run (`409` `merge_conflict`), the accept check (`422`) and the merge commit ([accept](#post-v0submissionsidaccept)). A reject runs the same up to `beforeWrite`, then deletes the branch.
 
 No consumer validator runs: the API checks what the repository itself declares.
 
@@ -549,7 +593,7 @@ The submission plus what review needs: `404` `submission_not_found` when no bran
 
 #### `POST /v0/submissions/{id}/accept`
 
-Merges an open submission into the target, as one slot of the write queue. An anonymous actor is `403` `not_authorized` before anything is read ([Authorize and Actor](#authorize-and-actor)). Optional body: `{ "message": "…" }` (at most 4096 bytes, as a write's), as `application/json`; any other key, or a body that is not a JSON object, is `400` `request_invalid`. An unknown id, or one that is not 20 lowercase hex digits, is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
+Merges an open submission into the target, as one slot of the write queue. An anonymous actor is `403` `not_authorized` before anything is read ([Authorize and Actor](#authorize-and-actor)), and `beforeWrite`, when the host has one, runs in the slot before step 1 ([beforeWrite](#beforewrite)). Optional body: `{ "message": "…" }` (at most 4096 bytes, as a write's), as `application/json`; any other key, or a body that is not a JSON object, is `400` `request_invalid`. An unknown id, or one that is not 20 lowercase hex digits, is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
 
 1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
 2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
@@ -561,7 +605,7 @@ The check and the merge run in one queue slot against the same tip. A writer out
 
 #### `POST /v0/submissions/{id}/reject`
 
-Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. An anonymous actor is `403` `not_authorized`, as for an accept. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend as `reject`'s `reason`. **The local backend does not store it**: the branch is deleted and git keeps no record of the reject, its actor or its reason, so a host that needs one records it itself. A backend that has a place for it may keep it (the GitHub backend would comment on the pull request it closes). `200` with `{ "id", "status": "rejected" }`; the response does not echo the reason. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
+Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. An anonymous actor is `403` `not_authorized`, and `beforeWrite` runs before the deletion, as for an accept. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend as `reject`'s `reason`. **The local backend does not store it**: the branch is deleted and git keeps no record of the reject, its actor or its reason, so a host that needs one records it itself. A backend that has a place for it may keep it (the GitHub backend would comment on the pull request it closes). `200` with `{ "id", "status": "rejected" }`; the response does not echo the reason. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
 
 ### Attachments through the API
 
@@ -722,8 +766,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | --- | ---: | --- |
 | `request_invalid` | 400 | A malformed request: a body, query or header that fails the route schema, unparseable JSON, a filter clause, an attachment name, a renaming patch |
 | `filter_unknown` | 400 | A filter or sort on a field the sheet does not have |
-| `not_authorized` | 401 / 403 | `authorize` refused, or an anonymous actor attempted a direct write, an accept or a reject |
-| `submission_refused` | 403 (or the hook's 4xx) | `beforeSubmit` refused the submission |
+| `not_authorized` | 401 / 403 (or `beforeWrite`'s 4xx) | `authorize` or `beforeWrite` refused, or an anonymous actor attempted a direct write, an accept or a reject |
 | `sheet_not_writable` | 403 | The sheet has no `[gitsheet.submissions]`, is in the other mode, does not allow the action, or is a rollup sheet |
 | `sheet_not_found` | 404 | No sheet of that name at the commit |
 | `submission_not_found` | 404 | No submission with that id |
@@ -784,6 +827,38 @@ await app.register(gitsheetsApi, {
       throw Object.assign(new Error('sign in'), { status: 401 });
     }
     return { kind: 'person', slug: user.slug };
+  },
+});
+```
+
+```typescript
+// public reads, except one private sheet: authorize sees the sheet the URL names
+const authorize: Authorize = async (request, action, target) => {
+  const user = await session(request);
+  if (user) return { kind: 'person', slug: user.slug };
+  if (action === 'read' && target.sheet !== 'contacts') return { kind: 'anonymous' };
+  throw Object.assign(new Error('sign in'), { status: 401 });
+};
+```
+
+The private sheet's name and config still appear in `GET /v0/sheets`; its records do not. A sheet a reader must not see is refused whole: no rule hides some of its records ([Not in scope](#not-in-scope)).
+
+```typescript
+// anyone may suggest places; maintainers write anything; a moderator accepts only what they steward
+const stewards: Record<string, string[]> = { kat: ['places'], travis: ['places', 'areas'] };
+await app.register(gitsheetsApi, {
+  prefix: '/api/data',
+  backend: localBackend({ branch: 'data' }),
+  authorize: async (request) => {
+    const user = await session(request);
+    return user ? { kind: 'person', slug: user.slug } : { kind: 'anonymous' };
+  },
+  beforeWrite: async (_request, { action, actor, changes }) => {
+    const mine = actor.slug === undefined ? [] : stewards[actor.slug] ?? [];
+    if (action === 'submit' && changes.every((c) => c.sheet === 'places')) return;
+    if (action === 'write' && actor.slug !== undefined && maintainers.has(actor.slug)) return;
+    if ((action === 'accept' || action === 'reject') && changes.every((c) => mine.includes(c.sheet))) return;
+    throw new Error(`not yours to ${action}`);
   },
 });
 ```

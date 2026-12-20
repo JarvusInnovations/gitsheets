@@ -152,7 +152,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### gitsheets-api: inline spam filters
 
 - **What:** Synchronous checks on a submission's content inside the API, refusing spam before a branch exists.
-- **Why deferred:** Screening runs on submissions after they exist (hosted: a check on the pull request). Inline filters may come later, limited to checks that are synchronous. Speculative. The application's own checks already have a seam, `beforeSubmit` ([api/http.md § beforeSubmit](api/http.md#beforesubmit)); what is deferred is filters the API ships.
+- **Why deferred:** Screening runs on submissions after they exist (hosted: a check on the pull request). Inline filters may come later, limited to checks that are synchronous. Speculative. The application's own checks already have a seam, `beforeWrite` ([api/http.md § beforeWrite](api/http.md#beforewrite)); what is deferred is filters the API ships.
 
 ## Dropped (no plan)
 
