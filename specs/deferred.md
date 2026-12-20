@@ -126,7 +126,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 ### gitsheets-api: GitHub backend and hosted service — [#356](https://github.com/JarvusInnovations/gitsheets/issues/356)
 
-- **What:** A second implementation of the API's backend interface over GitHub, where a submission is a pull request, and a hosted service that runs the same handler as a proxy and cache over GitHub-hosted repositories ([api/http.md § Hosted mapping](api/http.md#hosted-mapping-informative)).
+- **What:** A second implementation of the API's backend interface over GitHub, where a submission is a pull request, and a hosted service that registers the same plugin as a proxy and cache over GitHub-hosted repositories ([api/http.md § Hosted mapping](api/http.md#hosted-mapping-informative)).
 - **Why deferred:** The local backend proves the routes and the interface first; the hosted mapping is recorded so the interface stays shaped for it.
 
 ### gitsheets-api: webhooks
@@ -161,6 +161,11 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 - **What:** The pre-v1.0 Koa server that exposed gitsheets over HTTP.
 - **Why dropped:** The old server and its routes are not coming back, and the `gitsheets` library package still ships no HTTP layer. An HTTP API does exist now, designed fresh as a separate package, `gitsheets-api` ([api/http.md](api/http.md)), released in lockstep with the library ([architecture.md](architecture.md#packaging)). This reverses the earlier "build your own HTTP layer" stance at the author's direction; a consumer may still build its own.
 
+### gitsheets-api: runtimes without Node HTTP objects
+
+- **What:** Running `gitsheets-api` where there is no Node `IncomingMessage` / `ServerResponse`, such as edge workers.
+- **Why dropped:** The API is a Fastify plugin ([api/http.md](api/http.md)), and every adapter hands Node's request objects to Fastify. The author ruled edge runtimes out, and the planned hosted service runs on a Kubernetes cluster.
+
 ### Vue frontend
 
 - **What:** The pre-v1.0 single-page app at `src/` that demonstrated upload/diff/commit workflows.
@@ -186,7 +191,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 These belong to consumers, not to gitsheets:
 
 - **Authentication / authorization** — handled in consumer code or upstream (`gitsheets-api` takes it as an `authorize` hook — [api/http.md](api/http.md))
-- **HTTP layer / request handling** for the library — Fastify, Koa, Express, Hono, etc. — consumer's choice. The `gitsheets-api` package ([api/http.md](api/http.md)) is one such layer, a framework-free handler a consumer may mount instead
+- **HTTP layer / request handling** for the library — Fastify, Koa, Express, Hono, etc. — consumer's choice. The `gitsheets-api` package ([api/http.md](api/http.md)) is one such layer: a Fastify plugin a consumer may register, or mount in another Node server through its adapter
 - **Search index** — SQLite FTS, Meilisearch, etc. built on top
 - **Migration framework** — schema migrations are one-shot scripts that commit to the data repo
 - **Auth for the push daemon's git remote** — handled by the environment (SSH config, credential helper, GitHub App)

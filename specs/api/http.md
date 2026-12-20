@@ -4,7 +4,7 @@
 
 `gitsheets-api` serves a gitsheets repository over HTTP. It is its own npm package (`packages/gitsheets-api/`), published unscoped as `gitsheets-api` in lockstep with `gitsheets` on the `v*` track ([behaviors/distribution.md](../behaviors/distribution.md)), and a consumer of the `gitsheets` library like `gitsheets-axi` ([api/axi.md](axi.md)). The library package itself ships no HTTP layer.
 
-The core of the package is one Web-standard function, `(request: Request) => Promise<Response>`. It runs alone (`gitsheets-api serve`), mounts in any Node.js server, mounts in Vite's dev server, and runs on any runtime that has `Request` and `Response`. Behind the handler, one small **backend** interface reaches git; the package ships the **local** backend, which drives the library against a repository on disk.
+The core of the package is a **Fastify plugin**, `gitsheetsApi`, that an application registers under a prefix of its choice. The package also ships adapters that mount it in a Node HTTP server, in Express or Connect, and in Vite's dev server, and a standalone server, `gitsheets-api serve`. Behind the plugin, one small **backend** interface reaches git. The package ships the **local** backend, which drives the library against a repository on disk.
 
 What it serves:
 
@@ -15,13 +15,14 @@ What it serves:
 
 Policy lives in the repository, per sheet, in the sheet's own config ([Sheet policy config](#sheet-policy-config)). Who the caller is lives outside it: an `authorize` hook the consumer supplies resolves every request to an actor or refuses it.
 
-**Stability.** Every route starts with `/v0`, and the package is labelled **experimental** until a second backend shares the handler; the first stable surface will be `/v1`. The label does not exempt the speced surface from [api/conventions.md § Versioning](conventions.md#versioning).
+**Stability.** Every route starts with `/v0`, and the package is labelled **experimental** until a second backend shares the plugin; the first stable surface will be `/v1`. The label does not exempt the speced surface from [api/conventions.md § Versioning](conventions.md#versioning).
 
 ### Not in scope
 
 - A review UI, the GitHub backend and the hosted service, webhooks, a forms generator, Parquet output, a persisted record index, inline spam filters: each is in [deferred.md](../deferred.md).
+- Runtimes without Node's HTTP request and response objects, such as edge workers ([deferred.md](../deferred.md#gitsheets-api-runtimes-without-node-http-objects)).
 - Client types generated per sheet from its schema or contract. The client is generic over the record type.
-- CORS. The handler sets no CORS headers; an application that serves the API to another origin adds them around it.
+- CORS. The plugin registers no CORS handling; an application that serves the API to another origin adds it in its own scope.
 - Renaming a record, removing an attachment, and writing sheet configs. The API writes records and attachments only, never anything under `.gitsheets/`.
 - Personal data. The API never writes an IP address, a user agent, or a request body into a commit ([Commit metadata](#commit-metadata)), and there is no per-field "public" flag: data that must not be public does not belong in the repository.
 
@@ -31,35 +32,60 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `createHandler(opts)`, `localBackend(opts?)`, and the types `Backend`, `Actor`, `Authorize`, `HandlerOptions`, `LocalBackendOptions`, `SheetInfo`, `RecordEntry`, `AttachmentInfo`, `WriteInput`, `Change`, `Submission`, `SubmissionDetail` |
-| `gitsheets-api/node` | `toNodeMiddleware(handler)`: a Connect-style `(req, res, next?) => void` that converts a Node `IncomingMessage` to a `Request` and writes the `Response` back. A request outside the handler's `base` calls `next()`, or answers `404` when there is no `next` |
-| `gitsheets-api/vite` | `gitsheetsApi(opts?)`: a Vite plugin that mounts the handler in the dev server and the preview server, over a `localBackend` built from the plugin's options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `base` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
-| `gitsheets-api/client` | `createClient({ baseUrl, fetch? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `RecordEntry`, `AttachmentInfo`, `WriteInput`, `Change`, `Submission`, `SubmissionDetail` |
+| `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). For `node:http`, Express and Connect |
+| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
+| `gitsheets-api/client` | `createClient({ baseUrl, fetch? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
 
-### `createHandler(opts)`
+**Dependencies.** `fastify` is a **peer dependency**, `^5`: the host application's Fastify instance registers the plugin, so there must be exactly one Fastify in the host's tree. `gitsheets` is a dependency pinned to the same version at publish ([behaviors/distribution.md](../behaviors/distribution.md)). The plugin's own Fastify plugins (multipart parsing, the OpenAPI generator) are dependencies of the package, registered inside its scope.
+
+**Runtimes.** The library's: Node.js ≥ 20 and Bun ≥ 1, as [architecture.md § Stack](../architecture.md#stack) states for the whole project. Every adapter needs Node's `IncomingMessage` / `ServerResponse`. Bun supplies them through its `node:http` compatibility; no spec or CI job yet shows the native addon running under Bun ([`gitsheets-api-read`](../../plans/gitsheets-api-read.md) checks it).
+
+### The plugin: `gitsheetsApi`
 
 ```typescript
-import { createHandler, localBackend } from 'gitsheets-api';
+import Fastify from 'fastify';
+import { gitsheetsApi, localBackend } from 'gitsheets-api';
 
-const handler: (request: Request) => Promise<Response> = createHandler({
-  backend: Backend,              // required
-  base?: string,                 // path prefix the routes sit under; default '' (routes at /v0/...)
+const app = Fastify();
+await app.register(gitsheetsApi, {
+  prefix: '/api/gitsheets',      // Fastify's own register option; omitted: routes at /v0/...
+  backend: localBackend(),       // required
   authorize?: Authorize,         // default: the local authorize, below
   identity?: {
     noreplyHost?: string,        // host of pseudonymous author addresses; default 'noreply.invalid'
     committer?: { name: string, email: string }, // default: gitsheets-api <gitsheets-api@<noreplyHost>>
   },
-  maxBodyBytes?: number,         // largest request body accepted; default 33_554_432 (32 MiB)
+  maxBodyBytes?: number,         // largest write body accepted; default 33_554_432 (32 MiB)
 });
 ```
 
-A request whose path does not start with `base` followed by `/v0/` is `404` `route_not_found`. The handler never throws: every failure is a [problem response](#errors).
+**Encapsulated, not wrapped with `fastify-plugin`.** The plugin is an ordinary async plugin. Fastify gives it its own scope, and everything it adds stays inside that scope: the `authorize` hook, the multipart content-type parser, the error handler, the not-found handler and the OpenAPI generator. None of them leaks into the host application, and the host's routes are unaffected by them. This is also what makes the prefix the mount: an application can register the plugin twice, at two prefixes, over two backends. The plugin inherits what the host set on its parent scope, as every Fastify child does. In particular, a host-level hook that reads or replaces the request body runs first, so it must leave requests under the prefix alone.
+
+**Prefix.** `prefix` is the option Fastify's `register` consumes. Every route below is relative to it. A request under the prefix that matches no route is `404` `route_not_found`, from the plugin's not-found handler. A request outside the prefix is the host's.
+
+**Schemas: what Fastify validates and what gitsheets validates.** Each route declares a static JSON Schema for what is the same on every request:
+
+- path parameters;
+- the query string (`ref`, `format` as an enum, `filter` as an array of strings, `sort`, `page` and `perPage` as bounded integers);
+- the headers the route reads (`Idempotency-Key`);
+- the write body's envelope: `message`, and `changes` as an array of objects with `op` as an enum and the fields each `op` requires.
+
+Fastify validates those before the handler runs. A failure is `400` `request_invalid` ([Errors](#errors)). A multipart write's `changes` part is checked by the plugin against the same envelope schema, since Fastify does not validate multipart parts.
+
+**Records are not in any route schema.** A record's shape is the sheet's JSON Schema plus its contracts, as committed at the commit being read or written. It differs per sheet and per commit, so no schema compiled when the route is registered can express it. gitsheets itself validates records on every write ([Validation before any git write](#validation-before-any-git-write)), and checks sheet names, policy and filter fields per request.
+
+**Response serialization.** Response schemas describe record-bearing bodies with records as open objects, and the plugin does not use schema-driven serialization for records, so no field is dropped on the way out. The [OpenAPI document](#get-v0openapijson) is generated from the route schemas and so has the same limit: records appear in it as open objects.
+
+**Errors.** The plugin sets its own error handler in its scope. It turns every failure into a problem document ([Errors](#errors)): gitsheets errors, its own refusals, and Fastify's own errors (schema validation, a malformed or oversized body, an unsupported media type).
 
 ### `Authorize` and `Actor`
 
 ```typescript
+import type { FastifyRequest } from 'fastify';
+
 type Actor = {
   kind: 'person' | 'agent' | 'anonymous';
   slug?: string;      // required for person and agent; absent for anonymous
@@ -68,16 +94,30 @@ type Actor = {
 
 type Action = 'read' | 'write' | 'submit' | 'accept' | 'reject';
 
-type Authorize = (request: Request, action: Action) => Promise<Actor>;
+type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 ```
 
-`authorize` runs once on every request, before any backend call, with the action the route performs ([Routes](#routes)). It returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)). `slug` and `grantId` must be non-empty single-line strings of letters, digits, `.`, `_` and `-`; an actor that breaks this is `500` `internal_error`, since it is the hook's bug.
+**How it runs.** Every route declares its action in its route `config` ([Routes](#routes)). One `onRequest` hook in the plugin's scope calls `authorize(request, action)` and attaches the actor to the request. It runs once per request, before the body is read and before any backend call, so a refused upload is never parsed.
 
-**The local authorize** (the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it refuses (`403`) any request whose `Host` header is not a loopback name (`localhost`, `127.0.0.1`, `[::1]`, with any port), and any non-`read` request that carries an `Origin` header whose host and port differ from `Host`'s. That closes DNS rebinding and cross-site form posts against a developer's machine. An application that serves anyone else supplies its own `authorize`.
+- **Deny by default.** A route that declares no action is refused (`403`), never treated as open.
+- **Callback-style.** The hook takes `(request, reply, done)` and calls `done()` only when the request is allowed. A refusal sends the problem and does not call `done()`, so the handler cannot run after it.
+
+`authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)). `slug` and `grantId` must be non-empty single-line strings of letters, digits, `.`, `_` and `-`; an actor that breaks this is `500` `internal_error`, since it is the hook's bug.
+
+**The local authorize** (the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it refuses (`403`) any request whose `Host` header is not a loopback name (`localhost`, `127.0.0.1`, `[::1]`, with any port), and any non-`read` request that carries an `Origin` header whose host and port differ from `Host`'s. That closes DNS rebinding and cross-site form posts against a developer's machine. It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. An application that serves anyone else supplies its own.
+
+### Mounting outside Fastify
+
+`createNodeHandler` and the Vite plugin hand Node's raw `req` and `res` to Fastify, which reads the body itself. **The host must not consume a request's body before the adapter does.**
+
+- In Express or Connect, mount the handler ahead of any body-parsing middleware (`express.json()`, `urlencoded`, `multer`), or keep that middleware off the prefix.
+- In Vite, no other middleware on the prefix may read the body before it. Vite's own dev-server middleware does not parse bodies.
+
+A body already drained by the host reaches Fastify empty, and the write fails as a malformed request.
 
 ### The backend
 
-The seam between HTTP and git. Every read takes a resolved commit, so reads are pinned by construction; the handler resolves the ref once per request and passes the commit to every read in it.
+The seam between HTTP and git. Every read takes a resolved commit, so reads are pinned by construction; the plugin resolves the ref once per request and passes the commit to every read in it.
 
 ```typescript
 interface Backend {
@@ -117,7 +157,7 @@ interface WriteInput {
   target: string;                  // the bound branch, qualified (refs/heads/<name>)
   changes: Change[];
   files: Map<string, Uint8Array>;  // multipart part name → bytes, after the attachment policy and re-encoding
-  commit: CommitMeta;              // composed by the handler; every backend writes exactly this
+  commit: CommitMeta;              // composed by the plugin; every backend writes exactly this
 }
 interface CommitMeta {
   message: string;
@@ -127,7 +167,7 @@ interface CommitMeta {
 }
 ```
 
-`Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The handler owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
+`Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The plugin owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
 
 **`localBackend(opts?)`** opens a repository with `openRepo` and implements every method with the library. Its options are `openRepo`'s binding options, with the same resolution: `gitDir`, `branch`, `submodule`, `stagePointer` ([api/repository.md § Construction](repository.md#construction), [behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution)). The bound default branch is the **target**: the only branch the API writes and the one submissions are made against. It is never stored in the repository ([Sheet policy config](#sheet-policy-config)). A `github` backend, the same interface over GitHub's API, is future work ([Hosted mapping](#hosted-mapping-informative)).
 
@@ -144,18 +184,18 @@ Whether the Vite plugin and `serve` should perform that bootstrap themselves (re
 ### `gitsheets-api serve`
 
 ```text
-gitsheets-api serve [--port <n>] [--host <addr>] [--base <path>] [--allow-remote]
+gitsheets-api serve [--port <n>] [--host <addr>] [--prefix <path>] [--allow-remote]
                     [--git-dir <path>] [--branch <name> | --no-branch]
                     [--submodule <path> | --no-submodule] [--stage-pointer | --no-stage-pointer]
 ```
 
-Runs `createHandler({ backend: localBackend(...) })` on Node's HTTP server with the local authorize, and prints the URL it listens on.
+A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It prints the URL it listens on.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--port <n>` | `8484` | TCP port; `0` picks a free one |
 | `--host <addr>` | `127.0.0.1` | Listen address |
-| `--base <path>` | none | The handler's `base` |
+| `--prefix <path>` | none | The plugin's `prefix` |
 | `--allow-remote` | off | Required to listen on a non-loopback address. Without it `serve` refuses to start there (exit 2), because the local authorize trusts every caller; with it, the local authorize still refuses non-loopback `Host` headers, so remote use needs a mounting application with its own `authorize` |
 | `--git-dir`, `--branch`, `--no-branch`, `--submodule`, `--no-submodule`, `--stage-pointer`, `--no-stage-pointer` | as the CLI | The repository binding, exactly as [api/cli.md § Global flags](cli.md#global-flags) defines them, with the same environment and git config tiers ([principles.md](../principles.md#behave-like-a-first-party-git-extension)) |
 
@@ -168,8 +208,8 @@ Runs `createHandler({ backend: localBackend(...) })` on Node's HTTP server with 
 - JSON bodies are UTF-8 `application/json`. A write with files is `multipart/form-data` ([Write semantics](#write-semantics)).
 - Every response that read or wrote a commit carries `Gitsheets-Commit: <full commit id>`.
 - Record values are JSON as the Node binding surfaces them: TOML datetimes are `Date`s ([api/conventions.md § I/O](conventions.md#io)) and serialize as ISO 8601 strings in UTC; integers and floats are JSON numbers.
-- A request body larger than `maxBodyBytes` is `413` `request_too_large`, refused before it is parsed.
-- An unknown path is `404` `route_not_found`; a known path with another method is `405` `method_not_allowed` with an `Allow` header.
+- A write body larger than `maxBodyBytes` is `413` `request_too_large`, refused before it is parsed. It is the write routes' Fastify `bodyLimit` and the multipart parser's total limit.
+- An unknown path under the prefix is `404` `route_not_found`; a known path with another method is `405` `method_not_allowed` with an `Allow` header. Fastify alone answers a wrong method with `404`, so the plugin's not-found handler checks the other methods first.
 
 ### Refs and caching
 
@@ -191,6 +231,7 @@ A ref that does not resolve is `404` `ref_not_found`. A read at an unborn target
 | Method | Path | Action | Success |
 | --- | --- | --- | --- |
 | GET | `/v0/health` | `read` | `200` |
+| GET | `/v0/openapi.json` | `read` | `200` |
 | GET | `/v0/refs/{ref}` | `read` | `200` |
 | GET | `/v0/sheets?ref=` | `read` | `200` |
 | GET | `/v0/sheets/{sheet}/records?ref=&format=&filter=&sort=&page=&perPage=` | `read` | `200` |
@@ -211,6 +252,10 @@ A ref that does not resolve is `404` `ref_not_found`. A read at an unborn target
 ```
 
 `branch` is the target's short name (`null` on a detached `HEAD`), `submodule` the data submodule's path in submodule mode, `commit` the target's tip (`null` while unborn). `version` is the package version.
+
+#### `GET /v0/openapi.json`
+
+The OpenAPI 3 document for the routes under this prefix, generated from the route schemas (`@fastify/swagger`, registered in the plugin's scope). It is static per package version, except for its `servers` entry, which names the prefix. Records appear in it as open objects ([Schemas](#the-plugin-gitsheetsapi)). The plugin serves no documentation UI; a host that wants one serves it from this document.
 
 #### `GET /v0/refs/{ref}`
 
@@ -320,7 +365,7 @@ When nothing changed (every change was already true), there is no commit: `200` 
 
 #### Commit metadata
 
-Every write is one commit, and the commit is the audit log ([concepts.md § Commits as audit log](../concepts.md#commits-as-audit-log)). The handler composes it; the backend writes it unchanged.
+Every write is one commit, and the commit is the audit log ([concepts.md § Commits as audit log](../concepts.md#commits-as-audit-log)). The plugin composes it; the backend writes it unchanged.
 
 - **Author.** A person or agent is `<slug> <<slug>@<noreplyHost>>`. Every anonymous writer shares one author, `Anonymous <anonymous@<noreplyHost>>`.
 - **Committer.** The service: `identity.committer`.
@@ -341,7 +386,7 @@ A write with several changes repeats `Subject-Type` / `Subject-Id` once per chan
 
 #### Concurrency
 
-The handler keeps one FIFO **write queue** per backend. Direct writes, submission creates, accepts and rejects each run alone in one slot; reads never queue. The queue is the API's own, outside the library's write lock: `repo.merge` takes that lock itself and is `lock_held` inside `repo.withLock` or a transaction handler ([api/repository.md § merge](repository.md#repomergeopts)), so an accept cannot hold the lock across its check and its merge.
+The plugin keeps one FIFO **write queue** per backend. Direct writes, submission creates, accepts and rejects each run alone in one slot; reads never queue. The queue is the API's own, outside the library's write lock: `repo.merge` takes that lock itself and is `lock_held` inside `repo.withLock` or a transaction handler ([api/repository.md § merge](repository.md#repomergeopts)), so an accept cannot hold the lock across its check and its merge.
 
 Within one process the queue makes the API the only writer of the target. A writer outside it (another process, a `git` command) that moves the target while a write is open surfaces as `parent_moved` from the library ([behaviors/transactions.md § Optimistic concurrency](../behaviors/transactions.md#optimistic-concurrency)). The API then re-runs the write once from the new tip, policy and validation included; a second `parent_moved` is `409` `parent_moved`. The library's single-writer model ([behaviors/transactions.md § Single-writer model](../behaviors/transactions.md#single-writer-model)) applies to the API as a whole: out-of-process writers are detected, not coordinated with.
 
@@ -372,7 +417,7 @@ On success the write lands as one commit on a new branch, **`gitsheets/submissio
 
 #### `GET /v0/submissions?page=&perPage=`
 
-`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. A branch under the prefix that does not carry `Submission-Id` and `Action: submission.create` trailers on its first commit after the base is not a submission and is skipped.
+`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. A branch under the submissions branch prefix that does not carry `Submission-Id` and `Action: submission.create` trailers on its first commit after the base is not a submission and is skipped.
 
 #### `GET /v0/submissions/{id}`
 
@@ -528,7 +573,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 
 | Code | Status | When |
 | --- | ---: | --- |
-| `request_invalid` | 400 | A malformed request: body shape, filter clause, paging value, format, attachment name, `Idempotency-Key`, a renaming patch |
+| `request_invalid` | 400 | A malformed request: a body, query or header that fails the route schema, unparseable JSON, a filter clause, an attachment name, a renaming patch |
 | `filter_unknown` | 400 | A filter or sort on a field the sheet does not have |
 | `not_authorized` | 401 / 403 | `authorize` refused, or an anonymous actor attempted a direct write |
 | `sheet_not_writable` | 403 | The sheet has no `[gitsheet.submissions]`, is in the other mode, does not allow the action, or is a rollup sheet |
@@ -549,7 +594,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 
 ## Hosted mapping (informative)
 
-*Not part of the first version; recorded so the backend interface stays shaped for it.* A `github` backend serves the same routes under a base of `/github/<owner>/<repo>` ([#356](https://github.com/JarvusInnovations/gitsheets/issues/356)), acting only as a proxy and cache over the repository on GitHub.
+*Not part of the first version; recorded so the backend interface stays shaped for it.* A `github` backend registers the same plugin at the prefix `/github/<owner>/<repo>` ([#356](https://github.com/JarvusInnovations/gitsheets/issues/356)), acting only as a proxy and cache over the repository on GitHub.
 
 | | Local backend | GitHub backend (future) |
 | --- | --- | --- |
@@ -568,9 +613,9 @@ Spam screening is a process on the pull requests (for example a workflow), not p
 ```typescript
 // vite.config.ts: the dev server serves this checkout's data repository, a bare clone
 // the app initialized under a gitignored directory ('.data/app-data.git' is a placeholder)
-import { gitsheetsApi } from 'gitsheets-api/vite';
+import { gitsheetsApiVite } from 'gitsheets-api/vite';
 export default defineConfig({
-  plugins: [react(), gitsheetsApi({ base: '/api/gitsheets', gitDir: '.data/app-data.git' })],
+  plugins: [react(), gitsheetsApiVite({ prefix: '/api/gitsheets', gitDir: '.data/app-data.git' })],
 });
 
 // in the app: the same client in development and production
@@ -580,12 +625,11 @@ const { records } = await api.records('resources', { filter: ['kind=water'], sor
 ```
 
 ```typescript
-// mount in another Node.js app, with its own sign-in
-import { createHandler, localBackend } from 'gitsheets-api';
-import { toNodeMiddleware } from 'gitsheets-api/node';
-app.use(toNodeMiddleware(createHandler({
+// register in a Fastify app, with its own sign-in
+import { gitsheetsApi, localBackend } from 'gitsheets-api';
+await app.register(gitsheetsApi, {
+  prefix: '/api/data',
   backend: localBackend({ branch: 'data' }),
-  base: '/api/data',
   authorize: async (request, action) => {
     const user = await session(request);
     if (!user) {
@@ -594,7 +638,15 @@ app.use(toNodeMiddleware(createHandler({
     }
     return { kind: 'person', slug: user.slug };
   },
-})));
+});
+```
+
+```typescript
+// mount in an Express app: ahead of any body parser
+import { createNodeHandler } from 'gitsheets-api/node';
+const gitsheets = await createNodeHandler({ prefix: '/api/data', backend: localBackend({ branch: 'data' }), authorize });
+app.use(gitsheets);
+app.use(express.json());
 ```
 
 ```text
@@ -616,7 +668,7 @@ $ curl -s -F changes='{"changes":[{"op":"upsert","sheet":"resources","record":{"
 
 - **Git is the only store.** A submission is a branch, its id is in a trailer, idempotency is a branch name, and policy is a table in the sheet's config. The API keeps no database, queue file or cache that a clone does not reproduce. When a feature seems to need one, it is a feature for another layer.
 - **Refuse before writing.** Every check that can run before git is touched runs before git is touched, and a refused write leaves no commit and no branch. A reviewer never sees a submission the repository's own rules would refuse.
-- **The handler decides, the backend writes.** Authorization, policy, attachment checks and commit metadata are the handler's, so every backend produces the same commits for the same request; a backend only maps them onto its git.
+- **The plugin decides, the backend writes.** Authorization, policy, attachment checks and commit metadata are the plugin's, so every backend produces the same commits for the same request; a backend only maps them onto its git.
 - **Pseudonymous by construction.** Commits name actors by slug at a no-reply address and carry nothing about the request. The audit trail says who acted and what changed, never where a request came from.
 
 ## Coordinates with
