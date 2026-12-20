@@ -38,7 +38,7 @@ above. `packages/gitsheets/src/index.ts` is the authoritative list; by area:
   `SyncOptions`, `SyncResult`, `FetchOptions`, `FetchResult`, `MergeOptions`,
   `MergeResult`, `MergeConflict`, `TreeEntry`.
 - **Transaction** — `TransactionOptions`, `TransactionResult`,
-  `TransactionHandler`, `Author`.
+  `TransactionHandler`, `Author`, `Trailer`, `Trailers`.
 - **Sheet** — `SheetConfig`, `SheetFieldConfig`, `SortRule`, `UpsertResult`,
   `UpsertOptions`, `WillChangeResult`, `SheetConstructorOptions`, `IndexKeyFn`,
   `DefineIndexOptions`, `QueryFilter`, `RangeFilter`, `QueryOptions`,
@@ -83,6 +83,7 @@ classes. They are stable API like everything else re-exported here.
 | `Format` | The format interface: `extension` (with the leading dot), `serialize(record, config)`, `parse(text, config)`, `parseHeaderOnly(text, config)` (frontmatter only — [behaviors/content-types.md § Lazy body loading](../behaviors/content-types.md#lazy-body-loading)) |
 | `FormatConfig` | The `[gitsheet.format]` shape: `type`, plus `body`, `title`, `normalize` for markdown formats ([behaviors/content-types.md](../behaviors/content-types.md)) |
 | `WillChangeResult` | `sheet.willChange`'s result: `{ changed, path, currentBlobHash?, nextText }` ([api/sheet.md](sheet.md#sheetwillchangerecord-opts)) |
+| `Trailers` | What `trailers` accepts on `repo.transact` and `repo.merge`: `Record<string, string>` or `ReadonlyArray<Trailer>`, where `Trailer` is `{ key, value }`, the element of `CommitInfo.trailers` ([behaviors/transactions.md § Repeated keys and order](../behaviors/transactions.md#repeated-keys-and-order)) |
 | `AttachmentContent` | What `setAttachment(s)` accepts: `string` (UTF-8), `Buffer`, `Uint8Array`, or `BlobHandle` ([behaviors/attachments.md](../behaviors/attachments.md)) |
 | `GitsheetsErrorCode` | The union of every stable `err.code` string ([api/errors.md](errors.md#code-table)) |
 | `RollupConfig` | `SheetConfig.rollup` on a rollup sheet: `{ from }`, the source sheet's name ([behaviors/rollups.md](../behaviors/rollups.md)) |
