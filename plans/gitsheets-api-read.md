@@ -95,6 +95,9 @@ GitHub backend and everything else in `specs/deferred.md`.
       `[gitsheet.geometry]` opens and reads exactly as without them in the
       library, `git sheet` and `gitsheets-axi` (the unknown-table behaviour the
       spec relies on, now tested).
+- [ ] Bound to a bare clone (`--git-dir`, plus `--branch` for a branch other
+      than the clone's `HEAD`), `serve` and the Vite plugin read exactly as over
+      a checked-out repository, and never fetch or push.
 - [ ] A malformed policy table is reported on that sheet in `GET /v0/sheets`
       and the other sheets still list.
 - [ ] The local authorize refuses a non-loopback `Host` and a cross-origin

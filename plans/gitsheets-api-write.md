@@ -78,9 +78,11 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 - [ ] Every commit carries the author rule and the trailers of the spec's
       Commit metadata, read back with `repo.readCommit`, and no IP address,
       user agent or request body (check 8).
-- [ ] `git status` is clean in this worktree and every other, and another
-      worktree does not see these submissions (check 9; holds for a data
-      submodule or a never-checked-out data branch, which is open question 2 of
+- [ ] Each checkout has its own data repository: with the backend bound to a
+      bare clone under a gitignored directory of the checkout, `git status` is
+      clean in that checkout and in a second one (a linked worktree with its own
+      clone), and the second checkout's API does not list these submissions
+      (check 9, for the bare-clone layout settled in
       [`gitsheets-api-spec`](gitsheets-api-spec.md)).
 - [ ] A record missing a required field is `422` `validation_failed`, a
       reference to nothing is `422` `reference_unresolved`, and neither makes a

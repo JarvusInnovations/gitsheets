@@ -81,12 +81,19 @@ testable; each is a default to confirm or change, not a decision taken.
 1. **Error format.** The spec answers every failure with an RFC 9457 problem
    document (`application/problem+json`, `type` `urn:gitsheets:problem:<code>`).
    The design recommends it; it is not yet confirmed.
-2. **Layout.** Is a data submodule the supported layout for applications that
-   take submissions? Accepting moves the target, which leaves a checked-out
-   code branch stale; in a linked worktree the submodule has its own git dir
-   ([behaviors/default-branch.md § Submodule mode](../specs/behaviors/default-branch.md#submodule-mode)),
-   so each worktree is its own environment. The spec works with any binding
-   and does not require one.
+2. **Who owns the data-repo bootstrap?** With the layout settled (below), is the
+   bootstrap part of `gitsheets-api`, meaning its Vite plugin and `serve` read
+   an upstream and a ref from the environment and initialize a bare clone under
+   a gitignored directory on first start? Or is it each application's own code?
+   **Recommendation: `gitsheets-api` owns it**, so every app gets the same
+   per-checkout data repository with no code of its own. The spec as written
+   only binds to a git dir by the existing rules, and says an application may
+   point it at such a clone
+   ([api/http.md § Where the repository comes from](../specs/api/http.md#where-the-repository-comes-from)).
+   If the API owns it, its knobs follow
+   [principles.md § Behave like a first-party git extension](../specs/principles.md#behave-like-a-first-party-git-extension):
+   a flag, a `GITSHEETS_<KEY>` environment variable that a `.env` file can set,
+   and a `gitsheets.<key>` git config name. No names are chosen yet.
 3. **Reference check on merge.** `repo.merge` does not run the reference pass
    ([behaviors/references.md § Where the pass does not run](../specs/behaviors/references.md#where-the-pass-does-not-run));
    the API's accept checks itself. Should `repo.merge` gain it
@@ -124,6 +131,19 @@ testable; each is a default to confirm or change, not a decision taken.
     Record<string, string>`, [api/repository.md](../specs/api/repository.md#repotransactopts-handler)),
     though `readCommit` already keeps repeats. Proposed:
     [`trailers-repeated-keys`](trailers-repeated-keys.md).
+
+### Settled
+
+- **Layout** (formerly open question 2), decided by the author on 2026-12-20:
+  "for the data repo, I think `.env` controls it (upstream, ref) and the app
+  handles automatically initializing a bare clone under a gitignored directory".
+  So the data repository is a bare clone per checkout, made from an upstream and
+  a ref named in the application's environment, not a data submodule. Each
+  checkout, and each linked worktree, has its own data repository and its own
+  submissions. This is the existing bare-clone layout
+  ([behaviors/default-branch.md § Bootstrapping](../specs/behaviors/default-branch.md#bootstrapping),
+  `docs/recipes/headless-data.md` § Bare data clone). Who performs the
+  bootstrap is the new open question 2.
 
 ### Choices the spec makes that the design left open
 
