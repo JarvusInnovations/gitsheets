@@ -25,7 +25,7 @@ import {
   sheetWildcardParams,
   wildcardParams,
 } from '../schemas/index.js';
-import type { Backend } from '../types.js';
+import type { AuthorizeTarget, Backend } from '../types.js';
 import type { HealthBody, RecordsFormat, SheetListing } from '../wire.js';
 
 export interface ReadDeps {
@@ -110,6 +110,31 @@ function rawTail(request: FastifyRequest, prefix: string, marker: RegExp): strin
   return m === null ? '' : path.slice(m[0].length);
 }
 
+/** A read's `?ref=`, for `authorize`'s target: only when it is one string. */
+export function refTarget(request: FastifyRequest): AuthorizeTarget {
+  const ref = (request.query as { ref?: unknown } | undefined)?.ref;
+  return typeof ref === 'string' ? { ref } : {};
+}
+
+/** Routes that name nothing. */
+export const NO_TARGET = (): AuthorizeTarget => ({});
+
+/**
+ * What `/v0/sheets/:sheet/records/*` names: the sheet, then the record's
+ * path, or the record's path and an attachment when the last two segments
+ * are `attachments/<name>` after at least one record segment. The handler
+ * and `authorize`'s target both read it here.
+ */
+function recordAddress(request: FastifyRequest, prefix: string): { sheet: string; path?: string; attachment?: string } {
+  const { sheet } = request.params as { sheet: string };
+  const segments = segmentsOf(rawTail(request, prefix, /^\/v0\/sheets\/[^/]+\/records\//));
+  if (segments === null) return { sheet };
+  if (segments.length >= 3 && segments[segments.length - 2] === 'attachments') {
+    return { sheet, path: segments.slice(0, -2).join('/'), attachment: segments[segments.length - 1]! };
+  }
+  return { sheet, path: segments.join('/') };
+}
+
 function attachmentHeaders(reply: FastifyReply, mimeType: string): void {
   void reply.header('X-Content-Type-Options', 'nosniff');
   void reply.header('Content-Security-Policy', IMAGE_CSP);
@@ -119,7 +144,8 @@ function attachmentHeaders(reply: FastifyReply, mimeType: string): void {
 export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<void> {
   const { backend } = deps;
   const prefix = app.prefix;
-  const config = { gitsheetsAction: 'read' as const };
+  const config = { gitsheetsAction: 'read' as const, gitsheetsTarget: NO_TARGET };
+  const withRef = { gitsheetsAction: 'read' as const, gitsheetsTarget: refTarget };
 
   app.get(
     '/v0/health',
@@ -148,7 +174,14 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
   app.get<{ Params: { '*': string }; Headers: { 'if-none-match'?: string } }>(
     '/v0/refs/*',
     {
-      config: { ...config, gitsheetsOpenapi: { url: '/v0/refs/{ref}', params: ['ref'] } },
+      config: {
+        ...config,
+        gitsheetsTarget: (request: FastifyRequest): AuthorizeTarget => {
+          const segments = segmentsOf(rawTail(request, prefix, /^\/v0\/refs\//));
+          return segments === null ? {} : { ref: segments.join('/') };
+        },
+        gitsheetsOpenapi: { url: '/v0/refs/{ref}', params: ['ref'] },
+      },
       schema: {
         summary: 'Resolve a ref to a commit',
         params: wildcardParams,
@@ -170,7 +203,7 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
   app.get<{ Querystring: { ref?: string }; Headers: { 'if-none-match'?: string } }>(
     '/v0/sheets',
     {
-      config,
+      config: withRef,
       schema: {
         summary: 'List the sheets at a commit',
         querystring: refQuery,
@@ -195,7 +228,10 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
   }>(
     '/v0/sheets/:sheet/records',
     {
-      config,
+      config: {
+        ...withRef,
+        gitsheetsTarget: (request: FastifyRequest): AuthorizeTarget => ({ sheet: (request.params as { sheet: string }).sheet, ...refTarget(request) }),
+      },
       schema: {
         summary: 'Read the records of a sheet',
         params: sheetParams,
@@ -266,7 +302,11 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
   app.get<{ Params: { sheet: string; '*': string }; Querystring: { ref?: string }; Headers: { 'if-none-match'?: string } }>(
     '/v0/sheets/:sheet/records/*',
     {
-      config: { ...config, gitsheetsOpenapi: { url: '/v0/sheets/{sheet}/records/{path}', params: ['sheet', 'path'] } },
+      config: {
+        ...config,
+        gitsheetsTarget: (request: FastifyRequest): AuthorizeTarget => ({ ...recordAddress(request, prefix), ...refTarget(request) }),
+        gitsheetsOpenapi: { url: '/v0/sheets/{sheet}/records/{path}', params: ['sheet', 'path'] },
+      },
       schema: {
         summary: 'Read one record, or (…/{path}/attachments/{name}) one attachment',
         params: sheetWildcardParams,
@@ -276,18 +316,15 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
       },
     },
     async (request, reply) => {
-      const { sheet } = request.params;
+      const { sheet, path, attachment: name } = recordAddress(request, prefix);
       const { ref } = request.query;
-      const segments = segmentsOf(rawTail(request, prefix, /^\/v0\/sheets\/[^/]+\/records\//));
       const commit = await resolveRead(backend, reply, ref);
       await findSheet(backend, commit, sheet);
       const immutable = isImmutableRef(ref, commit);
 
       // `{path}/attachments/{name}`: the last two segments are always read as
       // the attachment form when a record path precedes them.
-      if (segments !== null && segments.length >= 3 && segments[segments.length - 2] === 'attachments') {
-        const path = segments.slice(0, -2).join('/');
-        const name = segments[segments.length - 1]!;
+      if (path !== undefined && name !== undefined) {
         const attachment = await backend.attachment(commit, sheet, path, name);
         if (attachment === null) {
           throw notFound(`No attachment ${JSON.stringify(name)} on ${sheet}/${path} at ${commit}.`);
@@ -300,8 +337,7 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
         return reply.send(Readable.fromWeb(attachment.stream() as import('node:stream/web').ReadableStream<Uint8Array>));
       }
 
-      if (segments === null) throw notFound(`No record at that path in ${sheet}.`);
-      const path = segments.join('/');
+      if (path === undefined) throw notFound(`No record at that path in ${sheet}.`);
       const etag = readEtag(commit, { route: 'record', sheet, path });
       // A record read costs as much as its revalidation would; check it exists first,
       // so a 304 is never given for a path with no record.

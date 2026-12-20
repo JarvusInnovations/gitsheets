@@ -14,7 +14,6 @@ export type ApiErrorCode =
   | 'request_invalid'
   | 'filter_unknown'
   | 'not_authorized'
-  | 'submission_refused'
   | 'sheet_not_writable'
   | 'sheet_not_found'
   | 'submission_not_found'
@@ -30,7 +29,6 @@ const API_STATUS: Record<ApiErrorCode, number> = {
   request_invalid: 400,
   filter_unknown: 400,
   not_authorized: 403,
-  submission_refused: 403,
   sheet_not_writable: 403,
   sheet_not_found: 404,
   submission_not_found: 404,
@@ -47,7 +45,6 @@ const TITLES: Record<string, string> = {
   request_invalid: 'Request invalid',
   filter_unknown: 'Unknown filter or sort field',
   not_authorized: 'Not authorized',
-  submission_refused: 'Submission refused',
   sheet_not_writable: 'Sheet not writable',
   sheet_not_found: 'Sheet not found',
   submission_not_found: 'Submission not found',

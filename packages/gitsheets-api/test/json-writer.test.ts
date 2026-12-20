@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { toJson } from '../src/errors.js';
 import { geojson, ndjson } from '../src/formats/index.js';
-import { gitsheetsApi, localBackend } from '../src/index.js';
+import { gitsheetsApi, localAuthorize, localBackend } from '../src/index.js';
 import { sendProblem } from '../src/plugin.js';
 import { BIG, makeFixture, type Fixture } from './fixture.js';
 
@@ -114,7 +114,7 @@ describe('the paths that use it, without JSON.rawJSON', () => {
     beforeAll(async () => {
       fx = await makeFixture();
       app = Fastify();
-      await app.register(gitsheetsApi, { backend: localBackend({ gitDir: fx.gitDir }) });
+      await app.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: fx.gitDir }) });
       await app.ready();
     });
 

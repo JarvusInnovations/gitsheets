@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { gateway, isLocalRequest, isLoopbackAddress, isLoopbackHost, isSameOrigin, localAuthorize, parseHost } from '../src/auth.js';
 import { gitsheetsApi, localBackend, type Actor, type Authorize, type Backend } from '../src/index.js';
+import { createNodeHandler } from '../src/node.js';
 import { makeFixture, type Fixture } from './fixture.js';
 
 const exec = promisify(execFile);
@@ -144,13 +145,13 @@ describe('the local authorize', () => {
     }
   });
 
-  it('refuses a non-loopback Host, as the plugin default', async () => {
+  it('refuses a non-loopback Host, through the plugin too', async () => {
     for (const host of ['example.org', 'evil.localhost.example', '10.0.0.1:8484', '127.0.0.2', '']) {
       await expect(localAuthorize(request({ host }), 'read'), host).rejects.toThrow();
     }
     await expect(localAuthorize(request({}), 'read')).rejects.toThrow();
     const app = Fastify();
-    await app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    await app.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }) });
     const res = await app.inject({ url: '/v0/health', headers: { host: 'rebound.example:8484' } });
     expect(res.statusCode).toBe(403);
     expect(JSON.parse(res.body).code).toBe('not_authorized');
@@ -169,7 +170,7 @@ describe('the local authorize', () => {
     }
     // Through the plugin: inject() from another address with a loopback Host.
     const app = Fastify();
-    await app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    await app.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }) });
     const res = await app.inject({ url: '/v0/health', headers: { host: 'localhost' }, remoteAddress: '192.168.1.20' });
     expect(res.statusCode).toBe(403);
     expect(JSON.parse(res.body)).toMatchObject({ code: 'not_authorized' });
@@ -223,8 +224,8 @@ describe('isolation in a host application', () => {
       throw new Error('boom');
     });
     host.post('/echo', async (request) => ({ body: request.body }));
-    await host.register(gitsheetsApi, { prefix: '/a', backend: localBackend({ gitDir: a.gitDir }) });
-    await host.register(gitsheetsApi, { prefix: '/b', backend: localBackend({ gitDir: b.gitDir }) });
+    await host.register(gitsheetsApi, { authorize: localAuthorize, prefix: '/a', backend: localBackend({ gitDir: a.gitDir }) });
+    await host.register(gitsheetsApi, { authorize: localAuthorize, prefix: '/b', backend: localBackend({ gitDir: b.gitDir }) });
     await host.ready();
   });
 
@@ -271,11 +272,11 @@ describe('the local backend over a bare clone', () => {
     const refsBefore = (await exec('git', ['--git-dir', bare, 'for-each-ref'])).stdout;
 
     const viaCheckout = Fastify();
-    await viaCheckout.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    await viaCheckout.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }) });
     const viaBare = Fastify();
-    await viaBare.register(gitsheetsApi, { backend: localBackend({ gitDir: bare }) });
+    await viaBare.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: bare }) });
     const viaBareData = Fastify();
-    await viaBareData.register(gitsheetsApi, { backend: localBackend({ gitDir: bare, branch: 'data' }) });
+    await viaBareData.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: bare, branch: 'data' }) });
 
     const get = (app: FastifyInstance, url: string) => app.inject({ url, headers: { host: 'localhost' } });
     for (const url of ['/v0/sheets', '/v0/sheets/places/records?format=csv', '/v0/sheets/places/records/water/w1', `/v0/sheets/places/records?ref=v1`]) {
@@ -317,7 +318,7 @@ describe('an unborn target', () => {
     try {
       await exec('git', ['init', '-q', '-b', 'main', dir]);
       const app = Fastify();
-      await app.register(gitsheetsApi, { backend: localBackend({ gitDir: join(dir, '.git') }) });
+      await app.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: join(dir, '.git') }) });
       const health = await app.inject({ url: '/v0/health', headers: { host: 'localhost' } });
       expect(JSON.parse(health.body)).toMatchObject({ branch: 'main', commit: null });
       expect(health.headers['gitsheets-commit']).toBeUndefined();
@@ -332,13 +333,28 @@ describe('an unborn target', () => {
 });
 
 describe('options', () => {
+  it('authorize is required: the plugin and createNodeHandler refuse to start without one, naming the two choices', async () => {
+    for (const authorize of [undefined, null, 'local', {}]) {
+      const app = Fastify();
+      await expect(app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }), authorize } as never).ready(), String(authorize)).rejects.toThrow(
+        /^gitsheetsApi: `authorize` is required: pass localAuthorize for local development .*, or your own function\.$/,
+      );
+      await app.close();
+      await expect(createNodeHandler({ backend: localBackend({ gitDir: a.gitDir }), authorize } as never)).rejects.toThrow(/^createNodeHandler: `authorize` is required: pass localAuthorize/);
+    }
+    // Opting in is one option.
+    const handler = await createNodeHandler({ backend: localBackend({ gitDir: a.gitDir }), authorize: localAuthorize });
+    expect((await handler.fastify.inject({ url: '/v0/health', headers: { host: 'localhost' } })).statusCode).toBe(200);
+    await handler.close();
+  });
+
   it('refuses a missing backend and a bad maxBodyBytes at registration', async () => {
     await expect(Fastify().register(gitsheetsApi, {} as never).ready()).rejects.toThrow(/backend/);
     await expect(
-      Fastify().register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }), maxBodyBytes: -1 }).ready(),
+      Fastify().register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }), maxBodyBytes: -1 }).ready(),
     ).rejects.toThrow(/maxBodyBytes/);
     await expect(
-      Fastify().register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }), exposeErrors: 'yes' as never }).ready(),
+      Fastify().register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }), exposeErrors: 'yes' as never }).ready(),
     ).rejects.toThrow(/exposeErrors/);
   });
 });
@@ -351,6 +367,7 @@ describe('what a 5xx detail carries', () => {
     const app = Fastify({ logger: { level: 'error', stream: { write: (line: string) => void (log += line) } } });
     await app.register(gitsheetsApi, {
       backend: localBackend({ gitDir }),
+      authorize: localAuthorize,
       ...(exposeErrors !== undefined ? { exposeErrors } : {}),
     });
     const res = await app.inject({ url: '/v0/sheets', headers: { host: 'localhost' } });
@@ -375,7 +392,7 @@ describe('what a 5xx detail carries', () => {
 
   it('a 4xx detail is unaffected', async () => {
     const app = Fastify();
-    await app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    await app.register(gitsheetsApi, { authorize: localAuthorize, backend: localBackend({ gitDir: a.gitDir }) });
     const res = await app.inject({ url: '/v0/sheets/nope/records', headers: { host: 'localhost' } });
     expect(JSON.parse(res.body)).toMatchObject({ code: 'sheet_not_found', detail: expect.stringContaining('nope') });
     await app.close();

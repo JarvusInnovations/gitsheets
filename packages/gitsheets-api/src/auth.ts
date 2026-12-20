@@ -4,7 +4,7 @@
 import type { FastifyReply, FastifyRequest, onRequestHookHandler } from 'fastify';
 
 import { ApiError } from './errors.js';
-import type { Action, Actor, Authorize } from './types.js';
+import type { Action, Actor, Authorize, AuthorizeTarget } from './types.js';
 
 const ACTIONS: ReadonlySet<string> = new Set(['read', 'write', 'submit', 'accept', 'reject']);
 const SLUG_RE = /^[A-Za-z0-9._-]+$/;
@@ -13,6 +13,11 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** The action a gitsheets-api route performs; a route without one is refused. */
     gitsheetsAction?: Action;
+    /**
+     * What the route names, for `authorize`'s third argument, read by the
+     * same code the handler uses. Required beside `gitsheetsAction`.
+     */
+    gitsheetsTarget?: (request: FastifyRequest) => AuthorizeTarget;
     /** How the OpenAPI document names a wildcard route: its path and parameters. */
     gitsheetsOpenapi?: { url: string; params: string[] };
     /** The body the OpenAPI document shows for a route whose body the plugin checks itself. */
@@ -73,9 +78,18 @@ export function gateway(authorize: Authorize, onRefused: (request: FastifyReques
       onRefused(request, reply, new ApiError('not_authorized', 'This route declares no action.'));
       return;
     }
+    let target: AuthorizeTarget;
+    try {
+      // An unmatched request names nothing; a URL whose target does not parse is refused here.
+      const read = request.is404 ? undefined : request.routeOptions.config.gitsheetsTarget;
+      target = Object.freeze({ ...(read === undefined ? {} : read(request)) });
+    } catch (err) {
+      onRefused(request, reply, err);
+      return;
+    }
     let pending: Promise<Actor>;
     try {
-      pending = Promise.resolve(authorize(request, declared));
+      pending = Promise.resolve(authorize(request, declared, target));
     } catch (err) {
       pending = Promise.reject(err);
     }
@@ -179,12 +193,17 @@ function header(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+/** The line `serve` and the Vite plugin print when they use `localAuthorize` (specs/api/http.md § The local authorize). */
+export const LOCAL_AUTHORIZE_NOTICE =
+  'gitsheets-api: authorize: localAuthorize: every request from this machine acts as the person "local", for every action; requests from anywhere else are refused';
+
 /**
- * The default authorize: one trusted local person, `{ kind: 'person', slug:
+ * The local authorize: one trusted local person, `{ kind: 'person', slug:
  * 'local' }`, for a request from this machine (a loopback peer address and
  * `Host`); a non-read that carries an `Origin` other than `Host` is refused,
  * closing DNS rebinding and cross-site posts against a developer's machine.
- * Refuses with `403` otherwise.
+ * Refuses with `403` otherwise. Pass it as `authorize` to opt in; `serve`
+ * and the Vite plugin use it when given none.
  */
 export const localAuthorize: Authorize = async (request, action) => {
   const facts: RequestFacts = {

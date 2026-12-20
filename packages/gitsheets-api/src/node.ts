@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 
 import { NO_STORE } from './caching.js';
 import { problem, toJson } from './errors.js';
-import { gitsheetsApi } from './plugin.js';
+import { AUTHORIZE_REQUIRED, gitsheetsApi } from './plugin.js';
 import type { GitsheetsApiOptions } from './types.js';
 
 export interface NodeHandlerOptions extends GitsheetsApiOptions {
@@ -62,6 +62,7 @@ function bodyConsumed(req: IncomingMessage): boolean {
  * `request_invalid` instead of a request that never completes.
  */
 export async function createNodeHandler(opts: NodeHandlerOptions): Promise<NodeHandler> {
+  if (typeof opts?.authorize !== 'function') throw new TypeError(AUTHORIZE_REQUIRED('createNodeHandler'));
   const { prefix: rawPrefix, fastify: fastifyOptions, ...pluginOptions } = opts;
   const prefix = normalizePrefix(rawPrefix);
   const app = Fastify({ logger: false, ...fastifyOptions });

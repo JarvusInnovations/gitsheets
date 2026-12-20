@@ -9,7 +9,7 @@ import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 
-import { gateway, localAuthorize } from './auth.js';
+import { gateway } from './auth.js';
 import { NO_STORE } from './caching.js';
 import { ApiError, GENERIC_DETAIL, problem, toProblem, toJson } from './errors.js';
 import { openapiRoute } from './routes/openapi.js';
@@ -74,15 +74,22 @@ function routePattern(url: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
+/** The message for a missing `authorize`, naming the two usual choices. */
+export const AUTHORIZE_REQUIRED = (who: string): string =>
+  `${who}: \`authorize\` is required: pass localAuthorize for local development (one trusted person, from this machine only), or your own function.`;
+
 function checkOptions(opts: GitsheetsApiOptions): void {
   if (opts === null || typeof opts !== 'object' || opts.backend === undefined || opts.backend === null) {
     throw new TypeError('gitsheetsApi: `backend` is required (for example localBackend()).');
   }
-  if (opts.authorize !== undefined && typeof opts.authorize !== 'function') {
-    throw new TypeError('gitsheetsApi: `authorize` must be a function.');
+  if (typeof opts.authorize !== 'function') {
+    throw new TypeError(AUTHORIZE_REQUIRED('gitsheetsApi'));
   }
-  if (opts.beforeSubmit !== undefined && typeof opts.beforeSubmit !== 'function') {
-    throw new TypeError('gitsheetsApi: `beforeSubmit` must be a function.');
+  if ((opts as { beforeSubmit?: unknown }).beforeSubmit !== undefined) {
+    throw new TypeError('gitsheetsApi: `beforeSubmit` is now `beforeWrite`, which also runs on writes, accepts and rejects.');
+  }
+  if (opts.beforeWrite !== undefined && typeof opts.beforeWrite !== 'function') {
+    throw new TypeError('gitsheetsApi: `beforeWrite` must be a function.');
   }
   if (opts.maxBodyBytes !== undefined && !(Number.isSafeInteger(opts.maxBodyBytes) && opts.maxBodyBytes > 0)) {
     throw new TypeError('gitsheetsApi: `maxBodyBytes` must be a positive integer.');
@@ -117,7 +124,7 @@ function checkOptions(opts: GitsheetsApiOptions): void {
  */
 export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app: FastifyInstance, opts) => {
   checkOptions(opts);
-  const authorize = opts.authorize ?? localAuthorize;
+  const authorize = opts.authorize;
   const prefix = app.prefix;
   const expose = opts.exposeErrors === true;
   const send = (reply: FastifyReply, err: unknown, request: FastifyRequest): FastifyReply =>
@@ -165,6 +172,11 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   // Every route of this scope, for the 405 check.
   const known: KnownRoute[] = [];
   app.addHook('onRoute', (route: RouteOptions) => {
+    // Every route that declares an action says what it names, for authorize.
+    const config = route.config as { gitsheetsAction?: unknown; gitsheetsTarget?: unknown } | undefined;
+    if (config?.gitsheetsAction !== undefined && typeof config.gitsheetsTarget !== 'function') {
+      throw new Error(`gitsheetsApi: the route ${String(route.method)} ${route.url} declares an action but no target.`);
+    }
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     const existing = known.find((k) => k.pattern.source === routePattern(route.url ?? '').source);
     if (existing) existing.methods.push(...methods);
@@ -197,7 +209,7 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   await app.register(multipart, { limits: multipartLimits(maxBodyBytes), throwFileSizeLimit: false });
 
   await readRoutes(app, { backend: opts.backend, version: VERSION });
-  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes, beforeSubmit: opts.beforeSubmit });
+  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes, beforeWrite: opts.beforeWrite });
   await openapiRoute(app);
 };
 

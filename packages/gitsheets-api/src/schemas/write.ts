@@ -195,7 +195,7 @@ export const writeResponses = {
 export const moderationResponses = {
   403: {
     ...problemSchema,
-    description: 'not_authorized: authorize refused, or the actor is anonymous (an anonymous actor never accepts or rejects).',
+    description: 'not_authorized: authorize or beforeWrite refused, or the actor is anonymous (an anonymous actor never accepts or rejects).',
   },
   ...writeResponses,
 } as const;

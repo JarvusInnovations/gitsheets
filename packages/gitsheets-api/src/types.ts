@@ -17,38 +17,78 @@ import type {
 
 export type * from './wire.js';
 
-/** Resolve a request to an actor, or throw to refuse it (`status: 401` for no credentials). */
-export type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
-
 /**
- * What `beforeSubmit` sees of a submission (specs/api/http.md § beforeSubmit):
- * the actor, the checked envelope, and each file as sent, without its bytes.
+ * What the matched route names, parsed by the plugin from the route's own
+ * parameters (specs/api/http.md § Authorize and Actor). A member the route
+ * does not name is absent.
  */
-export interface SubmissionDraft {
-  /** What `authorize` returned. */
-  actor: Actor;
-  /** A copy of the checked envelope: `message` and `changes`, records included. */
-  body: WriteBody;
-  /** Each file part as sent: its name, its `Content-Type` and its size in bytes. */
-  files: Array<{ part: string; contentType: string; size: number }>;
-  /** The `Idempotency-Key` header, or `null`. */
-  idempotencyKey: string | null;
+export interface AuthorizeTarget {
+  /** The records routes: the sheet. */
+  sheet?: string;
+  /** One record, or the record an attachment belongs to: its path. */
+  path?: string;
+  /** One attachment: its name. */
+  attachment?: string;
+  /** A submission's detail, accept and reject: its id. */
+  submission?: string;
+  /** A read's `?ref=`, or the ref `GET /v0/refs/{ref}` resolves. */
+  ref?: string;
 }
 
 /**
- * The host's checks on a submission's content, after its envelope is checked
- * and before any backend call. Throw to refuse: `403` `submission_refused`,
- * or the thrown value's `status` when it is an integer from 400 to 499.
+ * Resolve a request to an actor, or throw to refuse it (`status: 401` for no
+ * credentials). Anything but a well-formed actor is refused.
  */
-export type BeforeSubmit = (request: FastifyRequest, submission: SubmissionDraft) => void | Promise<void>;
+export type Authorize = (request: FastifyRequest, action: Action, target: AuthorizeTarget) => Promise<Actor>;
+
+/** One record a write, submission, accept or reject would change, resolved. */
+export interface ChangeTarget {
+  op: 'upsert' | 'patch' | 'delete';
+  sheet: string;
+  /** The record's path: as given (patch, delete) or rendered from the record (upsert). */
+  path: string;
+  /** A record is at that path: at the target's tip (write, submit), at the submission's base (accept, reject). */
+  exists: boolean;
+}
+
+/**
+ * What `beforeWrite` sees (specs/api/http.md § beforeWrite). Copies: a change
+ * to them changes nothing that is written.
+ */
+export interface WriteDraft {
+  action: 'write' | 'submit' | 'accept' | 'reject';
+  /** What `authorize` returned. */
+  actor: Actor;
+  /** Every record the request would change, resolved. */
+  changes: ChangeTarget[];
+  /** Write, submit: the checked envelope, records included. */
+  body?: WriteBody;
+  /** Write, submit: each file part as sent, its name, `Content-Type` and size; never the bytes. */
+  files?: Array<{ part: string; contentType: string; size: number }>;
+  /** Submit: the `Idempotency-Key` header, or `null`. */
+  idempotencyKey?: string | null;
+  /** Accept, reject: the submission. */
+  submission?: Submission;
+}
+
+/**
+ * The host's checks on what a write, submission, accept or reject touches,
+ * in the request's write-queue slot, before anything is written. Throw to
+ * refuse: `403` `not_authorized`, or the thrown value's `status` when it is
+ * an integer from 400 to 499.
+ */
+export type BeforeWrite = (request: FastifyRequest, draft: WriteDraft) => void | Promise<void>;
 
 export interface GitsheetsApiOptions {
   /** The backend that reaches git. Required. */
   backend: Backend;
-  /** Default: the local authorize (a request from this machine, one trusted person). */
-  authorize?: Authorize;
-  /** The host's content checks on `POST /v0/submissions`; default none. */
-  beforeSubmit?: BeforeSubmit;
+  /**
+   * Required: who the caller is, per request. `localAuthorize` for local
+   * development (one trusted person, from this machine only), or your own.
+   */
+  authorize: Authorize;
+  /** The host's checks on what a write, submit, accept or reject touches; default none. */
+  beforeWrite?: BeforeWrite;
   identity?: {
     /** Host of pseudonymous author addresses; default 'noreply.invalid'. */
     noreplyHost?: string;

@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { serve } from '../src/cli.js';
 import { createClient, GitsheetsApiError } from '../src/client.js';
-import { localBackend } from '../src/index.js';
+import { localAuthorize, localBackend } from '../src/index.js';
 import { createNodeHandler } from '../src/node.js';
 import { gitsheetsApiVite } from '../src/vite.js';
 import { exifJpeg, makeWriteFixture, png, type WriteFixture } from './write-fixture.js';
@@ -104,7 +104,7 @@ async function roundTrip(base: string): Promise<void> {
 
 describe('the write half over each adapter', () => {
   it('createNodeHandler under node:http', async () => {
-    const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    const handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     const server = createServer((req, res) => handler(req, res));
     try {
       await roundTrip(await listen(server));
@@ -124,9 +124,8 @@ describe('the write half over each adapter', () => {
     try {
       const api = createClient({ baseUrl: `${await listen(server)}${PREFIX}` });
       const sub = (await api.submit({ changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] })).submission!;
-      for (const refused of [api.accept(sub.id), api.reject(sub.id)]) {
-        await expect(refused).rejects.toMatchObject({ status: 403, code: 'not_authorized' });
-      }
+      await expect(api.accept(sub.id)).rejects.toMatchObject({ status: 403, code: 'not_authorized' });
+      await expect(api.reject(sub.id)).rejects.toMatchObject({ status: 403, code: 'not_authorized' });
       await expect(api.submissions({ headers: { 'x-actor': 'none' } })).rejects.toMatchObject({ status: 500, code: 'internal_error' });
       expect((await api.submission(sub.id)).status).toBe('open');
     } finally {
@@ -136,7 +135,7 @@ describe('the write half over each adapter', () => {
   });
 
   it('createNodeHandler in Express, ahead of express.json()', async () => {
-    const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    const handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     const app = express();
     app.use(handler);
     app.use(express.json());

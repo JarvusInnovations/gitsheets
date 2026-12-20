@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fast
 import { openRepo } from 'gitsheets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { gitsheetsApi, localBackend } from '../src/index.js';
+import { gitsheetsApi, localAuthorize, localBackend } from '../src/index.js';
 import { BIG, makeFixture, PHOTO, type Fixture } from './fixture.js';
 
 const PREFIX = '/api';
@@ -34,7 +34,7 @@ function expectProblem(res: LightMyRequestResponse, status: number, code: string
 beforeAll(async () => {
   fx = await makeFixture({ broken: true });
   app = Fastify();
-  await app.register(gitsheetsApi, { prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+  await app.register(gitsheetsApi, { authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
   await app.ready();
 });
 

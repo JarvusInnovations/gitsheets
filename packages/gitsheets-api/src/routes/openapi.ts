@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 
 import { NO_CACHE, ifNoneMatch } from '../caching.js';
 import { readResponses, problemSchema } from '../schemas/index.js';
+import { NO_TARGET } from './read.js';
 
 type Doc = { paths?: Record<string, Record<string, Record<string, unknown>>> } & Record<string, unknown>;
 
@@ -44,7 +45,7 @@ export async function openapiRoute(app: FastifyInstance): Promise<void> {
   app.get(
     '/v0/openapi.json',
     {
-      config: { gitsheetsAction: 'read' },
+      config: { gitsheetsAction: 'read', gitsheetsTarget: NO_TARGET },
       schema: { summary: 'This OpenAPI document', response: { 200: { type: 'object', additionalProperties: true }, ...readResponses } },
     },
     async (request, reply) => {

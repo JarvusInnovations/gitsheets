@@ -20,7 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { serve, type Served } from '../src/cli.js';
 import { createClient, GitsheetsApiError } from '../src/client.js';
-import { gitsheetsApi, localBackend } from '../src/index.js';
+import { gitsheetsApi, localAuthorize, localBackend } from '../src/index.js';
+import { LOCAL_AUTHORIZE_NOTICE } from '../src/auth.js';
 import { createNodeHandler, type NodeHandler } from '../src/node.js';
 import { gitsheetsApiVite } from '../src/vite.js';
 import { makeFixture, PHOTO, type Fixture } from './fixture.js';
@@ -75,7 +76,7 @@ async function sameAsInject(base: string): Promise<void> {
 beforeAll(async () => {
   fx = await makeFixture();
   reference = Fastify();
-  await reference.register(gitsheetsApi, { prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+  await reference.register(gitsheetsApi, { authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
   await reference.ready();
 });
 
@@ -90,7 +91,7 @@ describe('createNodeHandler under node:http', () => {
   let base: string;
 
   beforeAll(async () => {
-    handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     server = createServer((req, res) =>
       handler(req, res, () => {
         res.statusCode = 418;
@@ -151,7 +152,7 @@ describe('createNodeHandler in Express', () => {
   const servers: Server[] = [];
 
   beforeAll(async () => {
-    handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
   });
 
   afterAll(async () => {
@@ -307,7 +308,7 @@ describe('a phone on the LAN, in development (the README recipe)', () => {
     const res = await getWithHost(port, `${PREFIX}/v0/sheets/places/records?format=geojson`, lan);
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body).features).toHaveLength(5);
-    const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    const handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     const refused = await handler.fastify.inject({ url: `${PREFIX}/v0/health`, headers: { host: lan } });
     expect(refused.statusCode).toBe(403);
     await handler.close();
@@ -323,13 +324,26 @@ describe('gitsheetsApiVite and exposeErrors', () => {
       ...(exposeErrors !== undefined ? { exposeErrors } : {}),
     });
     let handler: NodeHandler | undefined;
-    const server = { middlewares: { use: (h: NodeHandler) => void (handler = h) }, httpServer: null };
+    const logged: string[] = [];
+    const server = { middlewares: { use: (h: NodeHandler) => void (handler = h) }, httpServer: null, config: { logger: { info: (m: string) => void logged.push(m) } } };
     await (plugin[hook] as unknown as (s: typeof server) => Promise<void>)(server);
     const res = await handler!.fastify.inject({ url: `${PREFIX}/v0/sheets`, headers: { host: 'localhost' } });
     await handler!.close();
     expect(res.statusCode).toBe(500);
+    // Given no authorize, it uses localAuthorize and says so.
+    expect(logged).toEqual([LOCAL_AUTHORIZE_NOTICE]);
     return (JSON.parse(res.body) as { detail: string }).detail;
   }
+
+  it('says nothing about authorize when given one', async () => {
+    const plugin = gitsheetsApiVite({ prefix: PREFIX, gitDir: fx.gitDir, authorize: async () => ({ kind: 'anonymous' }) });
+    const logged: string[] = [];
+    let handler: NodeHandler | undefined;
+    const server = { middlewares: { use: (h: NodeHandler) => void (handler = h) }, httpServer: null, config: { logger: { info: (m: string) => void logged.push(m) } } };
+    await (plugin.configureServer as unknown as (s: typeof server) => Promise<void>)(server);
+    expect(logged).toEqual([]);
+    await handler!.close();
+  });
 
   it('is on in the dev server and off in the preview server, unless given', async () => {
     expect(await detailIn('configureServer')).toContain('no-such-repo.git');
@@ -486,7 +500,7 @@ describe('the client', () => {
   let base: string;
 
   beforeAll(async () => {
-    handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    handler = await createNodeHandler({ authorize: localAuthorize, prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     server = createServer((req, res) => handler(req, res));
     base = await listen(server);
   });

@@ -4,12 +4,13 @@
 
 import { Readable } from 'node:stream';
 
-import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest, type LightMyRequestResponse } from 'fastify';
 import { openRepo } from 'gitsheets';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { gitsheetsApi, localBackend, type Authorize, type Backend } from '../src/index.js';
+import { gitsheetsApi, localAuthorize, localBackend, type Authorize, type Backend, type WriteDraft } from '../src/index.js';
+import { submissionChanges } from '../src/routes/write.js';
 import { exifJpeg, hugePngHeader, makeWriteFixture, multipart, png, webp, type WriteFixture } from './write-fixture.js';
 
 let fx: WriteFixture;
@@ -28,7 +29,7 @@ function expectProblem(res: LightMyRequestResponse, status: number, code: string
 
 async function makeApp(opts: { authorize?: Authorize; maxBodyBytes?: number; backend?: Backend; identity?: object } = {}): Promise<FastifyInstance> {
   const a = Fastify();
-  await a.register(gitsheetsApi, { backend: opts.backend ?? localBackend({ gitDir: fx.gitDir }), ...opts } as never);
+  await a.register(gitsheetsApi, { backend: opts.backend ?? localBackend({ gitDir: fx.gitDir }), authorize: localAuthorize, ...opts } as never);
   await a.ready();
   return a;
 }
@@ -460,79 +461,238 @@ describe('attachments through a write', () => {
   });
 });
 
-describe('beforeSubmit: the host\'s content checks', () => {
-  it('sees the actor, a copy of the checked envelope and the files described; a throw refuses before any backend call', async () => {
-    const real = localBackend({ gitDir: fx.gitDir });
-    const calls: string[] = [];
-    const backend = new Proxy(real, {
-      get(target, prop, receiver) {
-        const v = Reflect.get(target, prop, receiver);
-        return typeof v === 'function' ? (...args: unknown[]) => (calls.push(String(prop)), v.apply(target, args)) : v;
-      },
-    });
-    const seen: unknown[] = [];
-    const a = Fastify();
-    await a.register(gitsheetsApi, {
-      backend,
-      authorize: async () => ({ kind: 'anonymous' }),
-      beforeSubmit: async (request, draft) => {
+describe('beforeWrite: the host\'s checks on what a request touches', () => {
+  /** Every object in the repository, loose and packed: a refusal must add none. */
+  const objects = async (): Promise<number> => {
+    const out = await fx.git('count-objects', '-v');
+    const n = (k: string) => Number(new RegExp(`^${k}: (\\d+)$`, 'm').exec(out)![1]);
+    return n('count') + n('in-pack');
+  };
+  const state = async () => ({ refs: await fx.refs(), tip: await fx.tip(), objects: await objects() });
+
+  /** An app whose beforeWrite records every draft and refuses when `refuse` says so. */
+  const hooked = async (refuse: (draft: WriteDraft) => unknown = () => undefined, authorize?: Authorize) => {
+    const seen: Array<{ draft: WriteDraft; url: string }> = [];
+    const a = await makeApp({
+      ...(authorize !== undefined ? { authorize } : {}),
+      beforeWrite: async (request: FastifyRequest, draft: WriteDraft) => {
         seen.push({ draft, url: request.url });
-        const text = JSON.stringify(draft.body.changes);
-        if (text.includes('casino')) throw new Error('This looks like spam.');
-        if (text.includes('flood')) throw Object.assign(new Error('Slow down.'), { status: 429 });
-        if (text.includes('weird')) throw Object.assign(new Error('odd'), { status: 302 });
-        (draft.body.changes[0] as { record: Record<string, unknown> }).record['name'] = 'changed by the hook';
+        const err = refuse(draft);
+        if (err !== undefined) throw err;
       },
-    });
-    await a.ready();
+    } as never);
+    return { a, seen };
+  };
+
+  it('submit: the actor, a copy of the envelope, the files described, the key and the resolved changes; a throw is 403 not_authorized or its 4xx, and nothing is written', async () => {
+    const { a, seen } = await hooked((d) => {
+      const text = JSON.stringify(d.body!.changes);
+      if (text.includes('casino')) return new Error('This looks like spam.');
+      if (text.includes('flood')) return Object.assign(new Error('Slow down.'), { status: 429 });
+      if (text.includes('weird')) return Object.assign(new Error('odd'), { status: 302 });
+      (d.body!.changes[0] as { record: Record<string, unknown> }).record['name'] = 'changed by the hook';
+      d.changes[0]!.path = 'elsewhere';
+      return undefined;
+    }, async () => ({ kind: 'anonymous' }));
     const send = (name: string, headers: Record<string, string> = {}) =>
       post('/v0/submissions', { message: 'm', changes: [{ op: 'upsert', sheet: 'places', record: { slug: 's9', kind: 'water', name } }] }, headers, a);
 
-    calls.length = 0;
-    const spam = expectProblem(await send('Best casino'), 403, 'submission_refused');
-    expect(spam.detail).toBe('This looks like spam.');
-    expect(calls).toEqual([]);
-    expectProblem(await send('flood'), 429, 'submission_refused');
-    expectProblem(await send('weird'), 403, 'submission_refused');
-    expect((await fx.refs()).filter((r) => r.includes('submissions'))).toEqual([]);
+    const before = await state();
+    expect(expectProblem(await send('Best casino'), 403, 'not_authorized').detail).toBe('This looks like spam.');
+    expectProblem(await send('flood'), 429, 'not_authorized');
+    expectProblem(await send('weird'), 403, 'not_authorized');
+    expect(await state()).toEqual(before);
 
     const ok = await send('Spring', { 'idempotency-key': 'k1' });
     expect(ok.statusCode, ok.body).toBe(201);
-    // The hook's change to its copy is not written.
+    // The hook's changes to its copy are not written.
     const sub = json(ok).submission;
     const detail = json(await get(`/v0/submissions/${sub.id}`, a));
-    expect(detail.changes[0].after.name).toBe('Spring');
+    expect(detail.changes.map((c: { path: string; after: { name: string } }) => [c.path, c.after.name])).toEqual([['water/s9', 'Spring']]);
     expect(seen.at(-1)).toEqual({
       url: '/v0/submissions',
       draft: {
+        action: 'submit',
         actor: { kind: 'anonymous' },
+        changes: [{ op: 'upsert', sheet: 'places', path: 'elsewhere', exists: false }],
         body: { message: 'm', changes: [{ op: 'upsert', sheet: 'places', record: { slug: 's9', kind: 'water', name: 'changed by the hook' } }] },
         files: [],
         idempotencyKey: 'k1',
       },
     });
+    // A retry with the key returns the submission without running the hook: it writes nothing.
+    const calls = seen.length;
+    expect((await send('Spring', { 'idempotency-key': 'k1' })).statusCode).toBe(200);
+    expect(seen).toHaveLength(calls);
     await a.close();
   });
 
-  it('describes each file part, and runs only on submissions', async () => {
-    const seen: Array<{ files: unknown }> = [];
-    const a = await makeApp({ beforeSubmit: async (_r: unknown, d: { files: unknown }) => void seen.push({ files: d.files }) } as never);
+  it('submit, multipart: the files described, never their bytes', async () => {
+    const { a, seen } = await hooked();
     const bytes = await png();
     const mp = multipart(
       { changes: [{ op: 'upsert', sheet: 'places', record: { slug: 'p7', kind: 'water', name: 'P' }, attachments: { 'a.png': 'f0' } }] },
       [{ part: 'f0', bytes, type: 'image/png' }],
     );
     expect((await postMultipart('/v0/submissions', mp, {}, a)).statusCode).toBe(201);
-    expect(seen).toEqual([{ files: [{ part: 'f0', contentType: 'image/png', size: bytes.length }] }]);
-    expect((await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'east' } }] }, {}, a)).statusCode).toBe(201);
-    expect(seen).toHaveLength(1);
+    const { draft } = seen[0]!;
+    expect(draft.files).toEqual([{ part: 'f0', contentType: 'image/png', size: bytes.length }]);
+    expect(draft.changes).toEqual([{ op: 'upsert', sheet: 'places', path: 'water/p7', exists: false }]);
+    expect(JSON.stringify(draft)).not.toContain(Buffer.from(bytes).toString('base64').slice(0, 16));
     await a.close();
   });
 
-  it('must be a function', async () => {
-    const a = Fastify();
-    await expect(a.register(gitsheetsApi, { backend: localBackend({ gitDir: fx.gitDir }), beforeSubmit: 'no' as never }).ready()).rejects.toThrow(/beforeSubmit/);
+  it('write: upsert, patch and delete resolved at the tip, in request order; a refusal writes nothing', async () => {
+    const { a, seen } = await hooked((d) => (d.changes.length > 1 ? new Error('one change at a time') : undefined));
+    const before = await state();
+    const res = await post(
+      '/v0/records',
+      {
+        changes: [
+          { op: 'upsert', sheet: 'areas', record: { id: 'south', label: 'South' } },
+          { op: 'upsert', sheet: 'areas', record: { id: 'center', label: 'Centre' } },
+          { op: 'patch', sheet: 'places', path: 'food/f1', patch: { hours: '9-5' } },
+          { op: 'delete', sheet: 'notes', path: 'n1' },
+        ],
+      },
+      {},
+      a,
+    );
+    // places is a submission sheet: policy refuses before the hook runs.
+    expectProblem(res, 403, 'sheet_not_writable');
+    expect(seen).toEqual([]);
+    const refused = await post(
+      '/v0/records',
+      {
+        changes: [
+          { op: 'upsert', sheet: 'areas', record: { id: 'south', label: 'South' } },
+          { op: 'upsert', sheet: 'notes', record: { id: 'n1', text: 'hi' } },
+          { op: 'patch', sheet: 'areas', path: 'north', patch: { label: 'Northern' } },
+          { op: 'delete', sheet: 'areas', path: 'center' },
+        ],
+      },
+      {},
+      a,
+    );
+    expect(expectProblem(refused, 403, 'not_authorized').detail).toBe('one change at a time');
+    expect(seen.map((x) => x.draft.action)).toEqual(['write']);
+    expect(seen[0]!.draft).toMatchObject({
+      action: 'write',
+      actor: { kind: 'person', slug: 'local' },
+      files: [],
+      changes: [
+        { op: 'upsert', sheet: 'areas', path: 'south', exists: false },
+        { op: 'upsert', sheet: 'notes', path: 'n1', exists: true },
+        { op: 'patch', sheet: 'areas', path: 'north', exists: true },
+        { op: 'delete', sheet: 'areas', path: 'center', exists: true },
+      ],
+    });
+    expect(seen[0]!.draft.idempotencyKey).toBeUndefined();
+    expect(seen[0]!.draft.submission).toBeUndefined();
+    expect(await state()).toEqual(before);
+    const one = await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'south', label: 'South' } }] }, {}, a);
+    expect(one.statusCode, one.body).toBe(201);
     await a.close();
+  });
+
+  it('accept and reject: the submission and its changes as the detail lists them; a refusal moves nothing', async () => {
+    const tip0 = await fx.tip();
+    const one = json(
+      await post('/v0/submissions', {
+        message: 'Two things',
+        changes: [
+          { op: 'upsert', sheet: 'tips', record: { id: 't1' } },
+          { op: 'patch', sheet: 'places', path: 'food/f1', patch: { hours: '9-5' } },
+        ],
+      }),
+    ).submission;
+    const two = json(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't2' } }] })).submission;
+    const stewards: Record<string, string[]> = { kat: ['tips'], travis: ['tips', 'places'] };
+    const { a, seen } = await hooked(
+      (d) => (d.changes.every((c) => (stewards[d.actor.slug!] ?? []).includes(c.sheet)) ? undefined : new Error(`not yours to ${d.action}`)),
+      async (request) => ({ kind: 'person', slug: String(request.headers['x-who']) }),
+    );
+    const before = await state();
+    const as = (who: string, id: string, action: 'accept' | 'reject') => post(`/v0/submissions/${id}/${action}`, {}, { 'x-who': who }, a);
+    expect(expectProblem(await as('kat', one.id, 'accept'), 403, 'not_authorized').detail).toBe('not yours to accept');
+    expectProblem(await as('kat', one.id, 'reject'), 403, 'not_authorized');
+    expect(await state()).toEqual(before);
+    expect(json(await get(`/v0/submissions/${one.id}`))).toMatchObject({ status: 'open' });
+    expect(seen[0]!.draft).toEqual({
+      action: 'accept',
+      actor: { kind: 'person', slug: 'kat' },
+      changes: [
+        { op: 'upsert', sheet: 'places', path: 'food/f1', exists: true },
+        { op: 'upsert', sheet: 'tips', path: 't1', exists: false },
+      ],
+      submission: json(await get('/v0/submissions')).submissions.find((x: { id: string }) => x.id === one.id),
+    });
+    expect(seen[1]!.draft.action).toBe('reject');
+
+    const acc = await as('travis', one.id, 'accept');
+    expect(acc.statusCode, acc.body).toBe(200);
+    expect((await fx.repo.readCommit(json(acc).commit))!.author).toMatchObject({ name: 'travis' });
+    expect((await as('kat', two.id, 'reject')).statusCode).toBe(200);
+    expect(await fx.tip()).not.toBe(tip0);
+    await a.close();
+  });
+
+  it('maps a submission\'s detail statuses to changes', () => {
+    const c = (path: string, status: 'added' | 'modified' | 'deleted' | 'renamed') => ({ sheet: 's', path, status, before: null, after: null, attachments: [] });
+    expect(submissionChanges({ changes: [c('a', 'added'), c('m', 'modified'), c('d', 'deleted'), c('r', 'renamed')] } as never)).toEqual([
+      { op: 'upsert', sheet: 's', path: 'a', exists: false },
+      { op: 'upsert', sheet: 's', path: 'm', exists: true },
+      { op: 'delete', sheet: 's', path: 'd', exists: true },
+      { op: 'upsert', sheet: 's', path: 'r', exists: false },
+    ]);
+  });
+
+  it('the order of checks: the hook runs after envelope, policy and resolve, and before attachments and validation', async () => {
+    const refuseAll = await hooked(() => new Error('hook'));
+    const allowAll = await hooked();
+    const both = [refuseAll, allowAll];
+    for (const { a } of both) {
+      // Before the hook: the envelope (400), policy (403), resolve (404, 400), a direct write's signed-in actor.
+      expectProblem(await post('/v0/submissions', { changes: [] }, {}, a), 400, 'request_invalid');
+      expectProblem(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'x' } }] }, {}, a), 403, 'sheet_not_writable');
+      expectProblem(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'nope', record: { id: 'x' } }] }, {}, a), 404, 'sheet_not_found');
+      expectProblem(await post('/v0/submissions', { changes: [{ op: 'patch', sheet: 'places', path: 'food/none', patch: {} }] }, {}, a), 404, 'record_not_found');
+      expectProblem(
+        await post('/v0/submissions', { changes: [{ op: 'patch', sheet: 'places', path: 'food/f1', patch: { kind: 'water' } }] }, {}, a),
+        400,
+        'request_invalid',
+      );
+    }
+    for (const { seen } of both) expect(seen).toEqual([]);
+    const anon = await hooked(() => new Error('hook'), async () => ({ kind: 'anonymous' }));
+    expectProblem(await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'x' } }] }, {}, anon.a), 403, 'not_authorized');
+    expect(anon.seen).toEqual([]);
+    await anon.a.close();
+
+    // After the hook: attachments (415) and validation (422) only when the hook allows.
+    const badType = multipart(
+      { changes: [{ op: 'upsert', sheet: 'places', record: { slug: 'p8', kind: 'water', name: 'P' }, attachments: { 'a.png': 'f0' } }] },
+      [{ part: 'f0', bytes: await png(), type: 'image/jpeg' }],
+    );
+    const invalid = { changes: [{ op: 'upsert', sheet: 'places', record: { slug: 'p9', kind: 'water' } }] };
+    const before = await state();
+    expectProblem(await postMultipart('/v0/submissions', badType, {}, refuseAll.a), 403, 'not_authorized');
+    expectProblem(await post('/v0/submissions', invalid, {}, refuseAll.a), 403, 'not_authorized');
+    expect(refuseAll.seen).toHaveLength(2);
+    expectProblem(await postMultipart('/v0/submissions', badType, {}, allowAll.a), 415, 'attachment_type_refused');
+    expectProblem(await post('/v0/submissions', invalid, {}, allowAll.a), 422, 'validation_failed');
+    expect(allowAll.seen).toHaveLength(2);
+    expect(await state()).toEqual(before);
+    for (const { a } of both) await a.close();
+  });
+
+  it('must be a function; beforeSubmit is refused with its new name', async () => {
+    const a = Fastify();
+    await expect(a.register(gitsheetsApi, { backend: localBackend({ gitDir: fx.gitDir }), authorize: localAuthorize, beforeWrite: 'no' as never }).ready()).rejects.toThrow(/beforeWrite/);
+    await a.close();
+    const b = Fastify();
+    await expect(b.register(gitsheetsApi, { backend: localBackend({ gitDir: fx.gitDir }), authorize: localAuthorize, beforeSubmit: async () => {} } as never).ready()).rejects.toThrow(/now `beforeWrite`/);
+    await b.close();
   });
 });
 
@@ -916,6 +1076,78 @@ describe('authorization on the write routes', () => {
     expectProblem(await post('/v0/records', write, { origin: 'http://evil.example' }), 403, 'not_authorized');
     expectProblem(await post('/v0/records', write, { host: 'evil.example' }), 403, 'not_authorized');
     expect((await post('/v0/records', write, { origin: 'http://localhost' })).statusCode).toBe(201);
+  });
+});
+
+describe('what authorize is told: the target the route names', () => {
+  const id = '0123456789abcdef0123';
+  // Every route, by its OpenAPI path and method; a route missing here fails the coverage check below.
+  const table: Array<[string, string, string, Record<string, string>]> = [
+    ['GET /v0/health', 'GET', '/v0/health', {}],
+    ['GET /v0/openapi.json', 'GET', '/v0/openapi.json', {}],
+    ['GET /v0/refs/{ref}', 'GET', '/v0/refs/heads/data%2Dx', { ref: 'heads/data-x' }],
+    ['GET /v0/sheets', 'GET', '/v0/sheets', {}],
+    ['GET /v0/sheets', 'GET', '/v0/sheets?ref=v1', { ref: 'v1' }],
+    ['GET /v0/sheets/{sheet}/records', 'GET', '/v0/sheets/places/records?filter=kind%3Dwater', { sheet: 'places' }],
+    ['GET /v0/sheets/{sheet}/records', 'GET', '/v0/sheets/pla%20ces/records?ref=main', { sheet: 'pla ces', ref: 'main' }],
+    ['GET /v0/sheets/{sheet}/records/{path}', 'GET', '/v0/sheets/places/records/water/w1', { sheet: 'places', path: 'water/w1' }],
+    ['GET /v0/sheets/{sheet}/records/{path}', 'GET', '/v0/sheets/places/records/', { sheet: 'places' }],
+    ['GET /v0/sheets/{sheet}/records/{path}', 'GET', '/v0/sheets/places/records/attachments/a.jpg', { sheet: 'places', path: 'attachments/a.jpg' }],
+    [
+      'GET /v0/sheets/{sheet}/records/{path}/attachments/{name}',
+      'GET',
+      '/v0/sheets/places/records/water/w%20x/attachments/photo.jpg?ref=gitsheets/submissions/main/x',
+      { sheet: 'places', path: 'water/w x', attachment: 'photo.jpg', ref: 'gitsheets/submissions/main/x' },
+    ],
+    ['POST /v0/records', 'POST', '/v0/records', {}],
+    ['POST /v0/submissions', 'POST', '/v0/submissions', {}],
+    ['GET /v0/submissions', 'GET', '/v0/submissions?page=2', {}],
+    ['GET /v0/submissions/{id}', 'GET', `/v0/submissions/${id}`, { submission: id }],
+    ['POST /v0/submissions/{id}/accept', 'POST', `/v0/submissions/${id}/accept`, { submission: id }],
+    ['POST /v0/submissions/{id}/reject', 'POST', `/v0/submissions/${id}/reject`, { submission: id }],
+    ['(unmatched)', 'GET', '/v0/nothing/here', {}],
+  ];
+
+  it('is the target of every route, read from its own parameters, before the body; it is frozen', async () => {
+    const seen: Array<{ action: string; target: unknown; frozen: boolean }> = [];
+    const a = await makeApp({
+      authorize: async (_request, action, target) => {
+        seen.push({ action, target: { ...target }, frozen: Object.isFrozen(target) });
+        throw new Error('look only');
+      },
+    });
+    for (const [, method, url, target] of table) {
+      seen.length = 0;
+      const res = await a.inject({ method: method as 'GET', url, headers: { host: 'localhost', 'content-type': 'application/json' }, payload: method === 'POST' ? '{}' : undefined });
+      expectProblem(res, 403, 'not_authorized');
+      expect(seen, url).toEqual([{ action: expect.any(String), target, frozen: true }]);
+    }
+    await a.close();
+  });
+
+  it('covers every route the API serves', async () => {
+    const doc = json(await get('/v0/openapi.json'));
+    const routes = Object.entries(doc.paths as Record<string, object>).flatMap(([path, ops]) => Object.keys(ops).map((m) => `${m.toUpperCase()} ${path}`));
+    expect(new Set(table.map(([key]) => key).filter((k) => k !== '(unmatched)'))).toEqual(new Set(routes));
+  });
+
+  it('a URL whose target does not parse is 400 without calling authorize', async () => {
+    const authorize = vi.fn<Authorize>(async () => ({ kind: 'anonymous' }));
+    const a = await makeApp({ authorize });
+    // Fastify refuses a malformed percent-encoding itself, before routing.
+    for (const url of ['/v0/sheets/places/records/water/%E0%A4%A', '/v0/refs/%ZZ', '/v0/sheets/pl%ZZ/records']) {
+      expect((await get(url, a)).statusCode, url).toBe(400);
+    }
+    expect(authorize).not.toHaveBeenCalled();
+    await a.close();
+  });
+
+  it('a two-argument authorize works unchanged', async () => {
+    const twoArgs = async (_request: FastifyRequest, action: string) => (action === 'read' ? ({ kind: 'anonymous' } as const) : ({ kind: 'person', slug: 'jane' } as const));
+    const a = await makeApp({ authorize: twoArgs });
+    expect((await get('/v0/sheets/places/records/food/f1', a)).statusCode).toBe(200);
+    expect((await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'east' } }] }, {}, a)).statusCode).toBe(201);
+    await a.close();
   });
 });
 

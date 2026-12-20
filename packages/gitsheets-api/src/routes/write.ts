@@ -11,6 +11,7 @@ import { NO_STORE } from '../caching.js';
 import { ApiError, toJson } from '../errors.js';
 import { typeOfName } from '../policy.js';
 import { DEFAULT_PER_PAGE } from '../schemas/index.js';
+import { NO_TARGET } from './read.js';
 import {
   acceptBody,
   acceptResult,
@@ -26,7 +27,7 @@ import {
   writeResponses,
   writeResult,
 } from '../schemas/write.js';
-import type { Actor, Backend, BeforeSubmit, Change, ChangeFacts, SheetListing, SubmissionDraft } from '../types.js';
+import type { Actor, AuthorizeTarget, Backend, BeforeWrite, Change, ChangeFacts, ChangeTarget, SheetListing, Submission, SubmissionDetail, WriteDraft } from '../types.js';
 import type { WriteBody } from '../wire.js';
 import { readWriteBody, writeKind, type FilePart } from '../write/body.js';
 import { acceptCommit, queueOf, writeCommit, type Identity } from '../write/commit.js';
@@ -38,26 +39,36 @@ export interface WriteDeps {
   backend: Backend;
   identity: Identity;
   maxBodyBytes: number;
-  beforeSubmit?: BeforeSubmit | undefined;
+  beforeWrite?: BeforeWrite | undefined;
 }
 
-/** Run the host's `beforeSubmit`; any throw refuses the submission (§ beforeSubmit). */
-async function runBeforeSubmit(
-  hook: BeforeSubmit,
-  request: FastifyRequest,
-  draft: SubmissionDraft,
-): Promise<void> {
+/** Run the host's `beforeWrite` on a copy of the draft; any throw refuses the request (§ beforeWrite). */
+async function runBeforeWrite(hook: BeforeWrite, request: FastifyRequest, draft: WriteDraft): Promise<void> {
   try {
-    await hook(request, draft);
+    await hook(request, structuredClone(draft));
   } catch (err) {
     const status = (err as { status?: unknown } | null)?.status;
-    const detail = err instanceof Error && err.message ? err.message : 'Refused by beforeSubmit.';
+    const detail = err instanceof Error && err.message ? err.message : 'Refused by beforeWrite.';
     const ok = typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 499;
-    throw new ApiError('submission_refused', detail, ok ? { status } : {});
+    throw new ApiError('not_authorized', detail, ok ? { status } : {});
   }
 }
 
+/** A submission's changes as `beforeWrite` sees them, from its detail (§ beforeWrite). */
+export function submissionChanges(detail: SubmissionDetail): ChangeTarget[] {
+  return detail.changes.map((c) => {
+    if (c.status === 'deleted') return { op: 'delete' as const, sheet: c.sheet, path: c.path, exists: true };
+    return { op: 'upsert' as const, sheet: c.sheet, path: c.path, exists: c.status === 'modified' };
+  });
+}
+
+/** What runs between resolving a write's records and touching its files: the host's hook, if any. */
+type CheckChanges = (changes: ChangeTarget[]) => Promise<void>;
+
 const ID_RE = /^[0-9a-f]{20}$/;
+
+/** What the submission routes name: the id as the route's parameter holds it. */
+const submissionTarget = (request: FastifyRequest): AuthorizeTarget => ({ submission: (request.params as { id: string }).id });
 
 /** A submission id: from the actor and the Idempotency-Key when there is one, else random. */
 export function submissionId(actor: Actor, key: string | undefined): string {
@@ -110,7 +121,7 @@ interface Prepared {
 }
 
 export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promise<void> {
-  const { backend, identity, maxBodyBytes, beforeSubmit } = deps;
+  const { backend, identity, maxBodyBytes, beforeWrite } = deps;
   const queue = queueOf(backend);
 
   /** Per file part, how much to keep: the maxSize of its sheet's policy at the current tip, else nothing. */
@@ -138,6 +149,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     files: Map<string, FilePart>,
     actor: Actor,
     encoded: Map<string, Uint8Array>,
+    checkChanges: CheckChanges,
   ): Promise<Prepared> => {
     const resolved = await backend.resolve();
     const tip = resolved.commit;
@@ -185,7 +197,10 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       throw new ApiError('not_authorized', 'A direct write needs a signed-in actor (a person or an agent).');
     }
 
-    // 4. Attachments: the API's own checks, then re-encoding. The library
+    // 4. The host's beforeWrite, with the records resolved at this tip.
+    await checkChanges(body.changes.map((c, i) => ({ op: c.op, sheet: c.sheet, path: facts[i]!.path, exists: facts[i]!.exists })));
+
+    // 5. Attachments: the API's own checks, then re-encoding. The library
     //    checks type, signature, size and count again at setAttachments.
     const out = new Map<string, Uint8Array>();
     const paths = facts.map((f) => f.path);
@@ -238,6 +253,25 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     return { body, files };
   };
 
+  /** The hook for a write or a submission, over its checked envelope and its files described. */
+  const changesCheck = (
+    request: FastifyRequest,
+    draft: Omit<WriteDraft, 'changes' | 'files'>,
+    files: Map<string, FilePart>,
+  ): CheckChanges => {
+    if (beforeWrite === undefined) return async () => {};
+    const described = [...files].map(([part, f]) => ({ part, contentType: f.contentType, size: f.size }));
+    return (changes) => runBeforeWrite(beforeWrite, request, { ...draft, changes, files: described });
+  };
+
+  /** The hook for an accept or a reject, over the submission's changes as its detail lists them. */
+  const reviewCheck = async (request: FastifyRequest, action: 'accept' | 'reject', actor: Actor, sub: Submission): Promise<void> => {
+    if (beforeWrite === undefined) return;
+    const detail = await backend.submission(sub.id);
+    if (detail === null) throw new ApiError('submission_not_found', `No submission ${JSON.stringify(sub.id)}.`);
+    await runBeforeWrite(beforeWrite, request, { action, actor, changes: submissionChanges(detail), submission: sub });
+  };
+
   const writeDoc = (summary: string) => ({
     gitsheetsBody: {
       schema: writeBodySchema,
@@ -249,16 +283,17 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     '/v0/records',
     {
       bodyLimit: maxBodyBytes,
-      config: { gitsheetsAction: 'write', ...writeDoc('The write') },
+      config: { gitsheetsAction: 'write', gitsheetsTarget: NO_TARGET, ...writeDoc('The write') },
       schema: { summary: 'Write records: one commit on the target', response: { 200: writeResult, 201: writeResult, ...writeResponses } },
     },
     async (request, reply) => {
       const actor = request.gitsheetsActor!;
       const { body, files } = await readBody(request, reply);
+      const check = changesCheck(request, { action: 'write', actor, body }, files);
       const encoded = new Map<string, Uint8Array>();
       const result = await queue.run(() =>
         retryOnce(async () => {
-          const p = await prepare('direct', body, files, actor, encoded);
+          const p = await prepare('direct', body, files, actor, encoded, check);
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({ action: 'record.write', actor, identity, message: body.message, changes: body.changes, paths });
           const written = await backend
@@ -279,7 +314,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     '/v0/submissions',
     {
       bodyLimit: maxBodyBytes,
-      config: { gitsheetsAction: 'submit', ...writeDoc('The proposed write') },
+      config: { gitsheetsAction: 'submit', gitsheetsTarget: NO_TARGET, ...writeDoc('The proposed write') },
       schema: {
         summary: 'Propose a write: one commit on a new submission branch',
         headers: submitHeaders,
@@ -291,10 +326,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const key = request.headers['idempotency-key'];
       const id = submissionId(actor, key);
       const { body, files } = await readBody(request, reply);
-      if (beforeSubmit !== undefined) {
-        const described = [...files].map(([part, f]) => ({ part, contentType: f.contentType, size: f.size }));
-        await runBeforeSubmit(beforeSubmit, request, { actor, body: structuredClone(body), files: described, idempotencyKey: key ?? null });
-      }
+      const check = changesCheck(request, { action: 'submit', actor, body, idempotencyKey: key ?? null }, files);
       const encoded = new Map<string, Uint8Array>();
       const { submission, created } = await queue.run(async () => {
         if (key !== undefined) {
@@ -303,7 +335,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
           if (existing !== null) return { submission: existing, created: false };
         }
         return retryOnce(async () => {
-          const p = await prepare('submission', body, files, actor, encoded);
+          const p = await prepare('submission', body, files, actor, encoded, check);
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({
             action: 'submission.create',
@@ -326,7 +358,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
   app.get<{ Querystring: { page?: number; perPage?: number } }>(
     '/v0/submissions',
     {
-      config: { gitsheetsAction: 'read' },
+      config: { gitsheetsAction: 'read', gitsheetsTarget: NO_TARGET },
       schema: { summary: 'List the open submissions, newest first', querystring: submissionsQuery, response: { 200: submissionsBody, ...writeResponses } },
     },
     async (request, reply) => {
@@ -338,7 +370,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     },
   );
 
-  const findOpen = async (id: string): Promise<{ subject: string }> => {
+  const findOpen = async (id: string): Promise<Submission> => {
     const sub = ID_RE.test(id) ? await backend.lookup(id) : null;
     if (sub === null) throw new ApiError('submission_not_found', `No submission ${JSON.stringify(id)}.`);
     if (sub.status !== 'open') throw new ApiError('submission_not_open', `The submission ${id} is ${sub.status}.`);
@@ -348,7 +380,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
   app.get<{ Params: { id: string } }>(
     '/v0/submissions/:id',
     {
-      config: { gitsheetsAction: 'read' },
+      config: { gitsheetsAction: 'read', gitsheetsTarget: submissionTarget },
       schema: { summary: 'One submission, with what review needs', params: idParams, response: { 200: submissionDetailBody, ...writeResponses } },
     },
     async (request, reply) => {
@@ -370,7 +402,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
   app.post<{ Params: { id: string } }>(
     '/v0/submissions/:id/accept',
     {
-      config: { gitsheetsAction: 'accept', gitsheetsBody: { schema: acceptBody, description: 'Optional.' } },
+      config: { gitsheetsAction: 'accept', gitsheetsTarget: submissionTarget, gitsheetsBody: { schema: acceptBody, description: 'Optional.' } },
       schema: { summary: 'Accept a submission: a merge commit on the target', params: idParams, response: { 200: acceptResult, ...moderationResponses } },
     },
     async (request, reply) => {
@@ -379,6 +411,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const message = reviewBody(request, 'message');
       const result = await queue.run(async () => {
         const sub = await findOpen(id);
+        await reviewCheck(request, 'accept', actor, sub);
         const commit = acceptCommit({ actor, identity, message, id, subject: sub.subject });
         const merged = await backend.accept(id, actor, commit);
         const target = (await backend.resolve()).ref;
@@ -391,7 +424,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
   app.post<{ Params: { id: string } }>(
     '/v0/submissions/:id/reject',
     {
-      config: { gitsheetsAction: 'reject', gitsheetsBody: { schema: rejectBody, description: 'Optional.' } },
+      config: { gitsheetsAction: 'reject', gitsheetsTarget: submissionTarget, gitsheetsBody: { schema: rejectBody, description: 'Optional.' } },
       schema: { summary: 'Reject a submission: its branch is deleted', params: idParams, response: { 200: rejectResult, ...moderationResponses } },
     },
     async (request, reply) => {
@@ -399,7 +432,8 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const { id } = request.params;
       const reason = reviewBody(request, 'reason');
       await queue.run(async () => {
-        await findOpen(id);
+        const sub = await findOpen(id);
+        await reviewCheck(request, 'reject', actor, sub);
         await backend.reject(id, actor, reason);
       });
       return sendJson(reply, 200, { id, status: 'rejected' });

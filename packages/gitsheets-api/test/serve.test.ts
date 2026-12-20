@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { LOCAL_AUTHORIZE_NOTICE } from '../src/auth.js';
 import { isLoopbackHost, main, parseServeArgs, UsageError } from '../src/cli.js';
 import { makeFixture, type Fixture } from './fixture.js';
 
@@ -82,8 +83,11 @@ describe('main', () => {
     const c = capture();
     const done = main(['serve', '--port', '0', '--git-dir', fx.gitDir, '--prefix', '/data'], c.io);
     await waitFor(() => c.out().includes('listening'));
-    const m = /^gitsheets-api listening on (http:\/\/127\.0\.0\.1:\d+\/data) \(target: main\)\n$/.exec(c.out());
+    await waitFor(() => c.out().includes('localAuthorize'));
+    const m = /^gitsheets-api listening on (http:\/\/127\.0\.0\.1:\d+\/data) \(target: main\)\n(.*)\n$/.exec(c.out());
     expect(m, c.out()).not.toBeNull();
+    // Who is trusted, and from where.
+    expect(m![2]).toBe(LOCAL_AUTHORIZE_NOTICE);
     const res = await fetch(`${m![1]}/v0/health`);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ branch: 'main', commit: fx.second });

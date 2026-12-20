@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
+import { LOCAL_AUTHORIZE_NOTICE, localAuthorize } from './auth.js';
 import { localBackend } from './backend/local.js';
 import { gitsheetsApi } from './plugin.js';
 import type { LocalBackendOptions } from './types.js';
@@ -144,7 +145,7 @@ export async function serve(opts: ServeOptions): Promise<Served> {
   const binding = await backend.binding(); // opens the repository now, so a bad binding fails the start
   // The server log: a 5xx's full error (its problem's detail is generic), on stderr.
   const app = Fastify({ logger: { level: 'error', stream: process.stderr } });
-  await app.register(gitsheetsApi, { prefix: opts.prefix, backend });
+  await app.register(gitsheetsApi, { prefix: opts.prefix, backend, authorize: localAuthorize });
   await app.listen({ port: opts.port, host: opts.host });
   const address = app.server.address();
   const port = typeof address === 'object' && address !== null ? address.port : opts.port;
@@ -199,7 +200,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2), io: 
     io.stderr(`gitsheets-api: ${(err as Error).message}\n`);
     return err instanceof UsageError ? 2 : 1;
   }
-  io.stdout(`gitsheets-api listening on ${served.url} (target: ${served.target})\n`);
+  io.stdout(`gitsheets-api listening on ${served.url} (target: ${served.target})\n${LOCAL_AUTHORIZE_NOTICE}\n`);
   return new Promise<number>((resolve) => {
     let stopping = false;
     const stop = (): void => {
