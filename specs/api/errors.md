@@ -103,7 +103,7 @@ interface ValidationIssue {
   message: string;         // human-readable
   source: 'json-schema' | 'standard-schema' | 'reference';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern', 'x-gitsheets-geometry'); 'reference' for a reference issue
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue
   contract?: string;       // contract name, when the failing schema branch is a declared contract (behaviors/contracts.md)
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet

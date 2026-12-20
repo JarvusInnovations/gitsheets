@@ -113,7 +113,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 - `--limit` caps the stdout preview (default 100, clamped to 1–10000). Rows hidden by the limit are reported in a hint.
 - `--group-by <field>` replaces the record list with `{value,count}` facets over the whole matched set, biggest first. It is computed host-side, not through `aggregate`: any value kind groups (datetimes by ISO string), and records missing the field count under the empty value.
 - **Export.** `--json-out`, `--ndjson-out`, `--csv-out`, or `--geojson-out` additionally writes **every** matched record (ignoring `--limit`; sorted when `--sort` is given) to a file and reports `wrote`, `rows`, `cols`, and `columns`. A bare flag writes an owner-only (`0600`) file under the OS temp dir; `=path` writes there. JSON and NDJSON are verbatim records with no injected fields, so they round-trip into `upsert`; CSV is flat (nested values JSON-encoded) and lossy. Only one export flag per invocation. Stdout stays the TOON preview.
-- **GeoJSON export.** `--geojson-out` writes one RFC 7946 `FeatureCollection` from the library's encoder ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)): `rows` counts features, `columns` the `properties` keys, and it also reports `with_geometry` and `invalid_geometry` (present but invalid, written as `null`; a hint points at `check <sheet>` when non-zero). A sheet that declares no geometry is `GEOMETRY_UNDECLARED`, before any record is read. With `--group-by`, as for the other export flags, the file carries the matched records, not the facets.
+- **GeoJSON export.** `--geojson-out` writes one RFC 7946 `FeatureCollection` from the library's encoder ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)): `rows` counts features, `columns` the `properties` keys, and it also reports `with_geometry` and `invalid_geometry` (present but invalid, written as `null`; a hint points at `check <sheet>` when non-zero). A sheet that marks no geometry is `GEOMETRY_UNDECLARED`, before any record is read. With `--group-by`, as for the other export flags, the file carries the matched records, not the facets.
 
 #### `count`
 
@@ -272,7 +272,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | `NOT_FOUND` | `NotFoundError`, or a command's own missing record / attachment / file |
 | `CONFIG_MISSING` | Submodule mode: the data submodule is not set up |
 | `CONFIG_INVALID` | Any other `ConfigError`: a malformed or missing sheet config, a config committed nowhere but the working tree, a bad `--branch` / `--submodule` binding |
-| `GEOMETRY_UNDECLARED` | `query --geojson-out` on a sheet whose schema and contracts declare no geometry (`ConfigError` `geometry_undeclared`) |
+| `GEOMETRY_UNDECLARED` | `query --geojson-out` on a sheet whose schema and contracts mark no geometry (`ConfigError` `geometry_undeclared`) |
 | `CONFIG_EXISTS` | `init` would overwrite a differing config without `--force` |
 | `INVALID_JSON` | Unparseable `--data` / stdin / `--patch` / `--schema` input |
 | `NO_RECORDS` | `infer` on an empty sheet |

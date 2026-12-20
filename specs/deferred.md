@@ -72,7 +72,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### GeoJSON import — [#398](https://github.com/JarvusInnovations/gitsheets/issues/398)
 
 - **What:** Read an RFC 7946 `FeatureCollection` as records, the reverse of the [GeoJSON encoder](behaviors/geometry.md#geojson): each feature's `properties` become the record, its `geometry` written back to the declared fields.
-- **Why deferred:** The encoder came first because a map reads; nothing writes GeoJSON into a sheet yet. Import needs its own answers (what `id` means on the way in, a point that is not a `Point`, features with no geometry) and the [object form](behaviors/geometry.md#object-form) makes a lossless round trip possible when it is wanted.
+- **Why deferred:** The encoder came first because a map reads; nothing writes GeoJSON into a sheet yet. Import needs its own answers (what `id` means on the way in, a point that is not a `Point`, features with no geometry) and the [field form](behaviors/geometry.md#field-form) makes a lossless round trip possible when it is wanted.
 
 ### Reading by area: bounding-box filters and spatial indexes — [#398](https://github.com/JarvusInnovations/gitsheets/issues/398)
 
@@ -81,13 +81,13 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 ### Geometry collections and other geometry forms
 
-- **What:** `GeometryCollection` in the [object form](behaviors/geometry.md#object-form); a point from nested fields (`location.lat`); an altitude field in the point form; restricting the object form to some geometry types.
-- **Why deferred:** No consumer has them. The declaration's reserved keys leave room for each without changing what today's keys mean.
+- **What:** A point from nested fields (`location.lat`); an altitude role in the pair form; secondary geometries (OGC's `secondary-geometry` role); checking a stored geometry against the property's OGC `format`.
+- **Why deferred:** No consumer has them. Roles below the top level, other OGC roles and `format` are plain annotations today, so each can be given a meaning later without changing what today's marks mean.
 
 ### GeoJSON in the Python binding
 
 - **What:** The GeoJSON encoder in the Python binding ([api/python-binding.md](api/python-binding.md)).
-- **Why deferred:** The keyword, its validation and the effective-declaration accessor (`sheet_geometry`) are in the core, so Python already enforces and reads geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
+- **Why deferred:** Reading the marks and the effective-geometry accessor (`sheet_geometry`) are in the core, so Python already reads geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
 
 ### Persisted indexes
 
