@@ -93,6 +93,18 @@ export class CliUsageError extends Error {
 }
 
 /**
+ * Ends a command with `exitCode` once it has printed its own message; `main`
+ * reports nothing more. Commands never call `process.exit`, which would drop
+ * output still queued for a pipe (specs/api/cli.md "Output and exit").
+ */
+export class CliExit extends Error {
+  constructor(readonly exitCode: number) {
+    super(`exit ${exitCode}`);
+    this.name = 'CliExit';
+  }
+}
+
+/**
  * `openRepo` options from the global flags: `--git-dir`, `--branch`,
  * `--submodule`, `--at` (env already folded in by yargs), and
  * `--stage-pointer` when given on the command line. `--no-branch` /

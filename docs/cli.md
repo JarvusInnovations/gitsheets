@@ -457,6 +457,11 @@ forced. Prints `pushed <hash>` or `up-to-date <hash>`.
 
 Per [`specs/api/cli.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/cli.md#exit-codes).
 
+Output through a pipe is whole: `gitsheets query places --format=geojson | jq .` gets the
+same bytes as a redirect to a file. A reader that stops early, such as `| head`, is not an
+error: the command finishes, a write command still commits, and the exit code is the
+command's own.
+
 ## Error output
 
 Errors print to stderr in this shape:

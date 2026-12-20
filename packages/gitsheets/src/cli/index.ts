@@ -37,10 +37,11 @@ import {
   type OutputFormat,
 } from './formats.js';
 import { registerContractsCommands } from './contracts.js';
-import { buildTxOpts, CliUsageError, openCliRepo, parseTrailerFlag, readRef, type GlobalArgs } from './shared.js';
+import { buildTxOpts, CliExit, CliUsageError, openCliRepo, parseTrailerFlag, readRef, type GlobalArgs } from './shared.js';
 import { registerSubmoduleCommands } from './submodule.js';
 
 export type { GlobalArgs } from './shared.js';
+export { dropOutputOnClosedPipe } from './stdio.js';
 
 interface UpsertArgs extends GlobalArgs {
   sheet: string;
@@ -143,6 +144,7 @@ interface CheckArgs extends GlobalArgs {
 
 // Exit codes per specs/api/cli.md
 function exitCodeForError(err: unknown): number {
+  if (err instanceof CliExit) return err.exitCode;
   if (err instanceof CliUsageError) return 2;
   if (err instanceof ValidationError) return 22;
   if (err instanceof AggregationError) return 23;
@@ -158,6 +160,7 @@ function exitCodeForError(err: unknown): number {
 
 function reportError(err: unknown): void {
   const out = process.stderr;
+  if (err instanceof CliExit) return; // the command printed its own message
   if (err instanceof CliUsageError) {
     out.write(`gitsheets: ${err.message}\n`);
     return;
@@ -1194,7 +1197,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
   process.stderr.write(
     `gitsheets check: ${file} is not in canonical form. Run with --fix to rewrite.\n`,
   );
-  process.exit(1);
+  throw new CliExit(1);
 }
 
 /**
@@ -1740,7 +1743,10 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     })
     .help()
     .alias('h', 'help')
-    .version();
+    .version()
+    // `--help` and `--version` return through `main` like every command:
+    // yargs' own process.exit would drop output queued for a pipe.
+    .exitProcess(false);
 
   try {
     await parser.parseAsync();

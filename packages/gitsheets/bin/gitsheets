@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { main } from '../dist/cli/index.js';
+import { dropOutputOnClosedPipe, main } from '../dist/cli/index.js';
 
-const code = await main();
-process.exit(code);
+dropOutputOnClosedPipe();
+// Set the exit code and let the process end on its own, once stdout and
+// stderr have flushed: process.exit() drops output still queued for a pipe
+// (#403, specs/api/cli.md "Output and exit").
+process.exitCode = await main();
