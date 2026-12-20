@@ -159,8 +159,8 @@ All write methods route through a transaction — permissive mode auto-opens one
 | `sheet.getAttachment(record, name)` | One attachment's `BlobHandle` (`hash`, `size`, `read()`, `stream()`) or null |
 | `sheet.getAttachments(record)` | Map of name → `BlobHandle` |
 | `sheet.getAttachmentStream(recordOrPath, name)` | `Promise<Readable \| null>` — stream an attachment's bytes without materializing the record |
-| `sheet.setAttachment(record, name, content)` | Add or replace — `content` may be raw bytes (`Buffer`/`Uint8Array`), a UTF-8 `string`, or a `BlobHandle` |
-| `sheet.setAttachments(record, map)` | Bulk variant; values accept the same types, mixed freely |
+| `sheet.setAttachment(record, name, content)` | Add or replace — `content` may be raw bytes (`Buffer`/`Uint8Array`), a UTF-8 `string`, or a `BlobHandle`. Resolves to the stored blob's `BlobHandle` |
+| `sheet.setAttachments(record, map)` | Bulk variant; values accept the same types, mixed freely. Resolves to name → stored `BlobHandle` |
 
 A sheet may limit what is attached to its records with an attachment policy in its config. Every `setAttachment(s)` is checked against it, in every binding and both CLIs, and refused whole before anything is staged:
 
@@ -169,9 +169,19 @@ A sheet may limit what is attached to its records with an attachment policy in i
 maxSize = 5_242_880                               # bytes
 types = ['image/jpeg', 'image/png', 'image/webp'] # by the name's extension, checked against the file's first bytes
 maxCount = 6                                      # a write may not add a name past this
+metadata = 'strip'                                # the default; 'keep' stores bytes as given
 ```
 
-Refusals are `ValidationError` with code `attachment_type_refused` (415), `attachment_too_large` (413) or `attachment_count_exceeded` (422) and one issue (`source: 'attachment'`). Without the table there are no limits; a malformed table is `config_invalid` when the sheet opens. Attachments already in the tree stay. `SheetConfig.attachments` carries the parsed policy.
+Under `metadata = 'strip'`, the default whenever the table is present, every attachment written has its metadata removed before it is stored: Exif (camera, GPS, dates), XMP, IPTC, comments and text chunks, embedded thumbnails and extra images, and anything after the end of the image. Image data, the ICC colour profile, transparency and animation are kept byte for byte, and a photo's orientation is kept as a minimal Exif block. Nothing is decoded or re-encoded. The stored blob then differs from the bytes given, so use the handle `setAttachment` resolves to (or `setAttachments`' map) for the stored `hash` and `size`:
+
+```typescript
+const stored = await sheet.setAttachment('jane', 'photo.jpg', uploadedBuffer);
+reply.send({ hash: stored.hash, size: stored.size }); // the stripped bytes
+```
+
+> **Upgrading:** a sheet that already declares `[gitsheet.attachments]` without `metadata` starts stripping when you upgrade. Add `metadata = 'keep'` to keep storing bytes as given. Attachments already stored are never rewritten.
+
+Refusals are `ValidationError` with code `attachment_type_refused` (415), `attachment_too_large` (413), `attachment_malformed` (422: under `strip`, a file too broken to walk, such as a truncated JPEG; it is never stored unstripped) or `attachment_count_exceeded` (422) and one issue (`source: 'attachment'`). `maxSize` is measured on the bytes given, before stripping. Without the table there are no limits and no stripping; a malformed table is `config_invalid` when the sheet opens. Attachments already in the tree stay. `SheetConfig.attachments` carries the parsed policy. The full per-format rules are in [specs/behaviors/attachments.md § Metadata stripping](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/attachments.md#metadata-stripping).
 | `sheet.deleteAttachment(record, name)` | Remove a single attachment; throws `NotFoundError` if missing |
 | `sheet.deleteAttachments(record)` | Remove all attachments; idempotent no-op when no attachment dir |
 | `sheet.attachments(record)` | `AsyncGenerator<AttachmentEntry>` yielding `{name, mimeType, blob}` with `.read()` / `.stream()` |

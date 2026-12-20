@@ -349,7 +349,7 @@ Manage binary blobs colocated with records. Subcommands:
 | --- | --- |
 | `list <sheet> <path>` | Table of attachment names + mime types + blob hashes |
 | `get <sheet> <path> <name>` | Base64-encoded content + metadata; truncated at ~64 KB unless `--full` |
-| `set <sheet> <path> <name> [--file f / --data t / stdin]` | Idempotent on byte-match. (v2.19+) A sheet's `[gitsheet.attachments]` policy can refuse it: `ATTACHMENT_TYPE_REFUSED` / `ATTACHMENT_TOO_LARGE` / `ATTACHMENT_COUNT_EXCEEDED` |
+| `set <sheet> <path> <name> [--file f / --data t / stdin]` | Idempotent on byte-match. (v2.19+) A sheet's `[gitsheet.attachments]` policy can refuse it: `ATTACHMENT_TYPE_REFUSED` / `ATTACHMENT_TOO_LARGE` / `ATTACHMENT_COUNT_EXCEEDED`. (v2.20+) Under the policy's default `metadata = 'strip'` the output's `hash`/`bytes` are the stripped blob's, with `metadata: stripped` and `given_bytes` when the bytes changed; a file too broken to strip is `ATTACHMENT_MALFORMED` |
 | `delete <sheet> <path> [<name>]` | Delete one (idempotent on already-missing) or all if name omitted |
 
 ### `gitsheets-axi commit` / `head` / commit-shape flags (v2.15+)
