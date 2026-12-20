@@ -153,6 +153,48 @@ export interface SubmissionDetail extends Submission {
   } | null;
 }
 
+/** The body of `POST /v0/records` and `POST /v0/submissions` (specs/api/http.md § The request). */
+export interface WriteBody {
+  /** At most 4096 bytes; its first line is the commit subject. */
+  message?: string;
+  /** 1 to 100 changes, each naming a different record. */
+  changes: Change[];
+}
+
+/** `POST /v0/records` */
+export interface WriteResult {
+  /** The commit, or `null` when every change was already true. */
+  commit: string | null;
+  ref: string;
+  changes: Array<{ sheet: string; path: string; action: 'create' | 'update' | 'delete' }>;
+}
+
+/** `POST /v0/submissions`: `null` when every change was already true. */
+export interface SubmitResult {
+  submission: Submission | null;
+}
+
+/** `GET /v0/submissions` */
+export interface SubmissionsBody {
+  target: string;
+  total: number;
+  submissions: Submission[];
+}
+
+/** `POST /v0/submissions/{id}/accept` */
+export interface AcceptResult {
+  id: string;
+  status: 'accepted';
+  commit: string;
+  target: string;
+}
+
+/** `POST /v0/submissions/{id}/reject` */
+export interface RejectResult {
+  id: string;
+  status: 'rejected';
+}
+
 /** An RFC 9457 problem document (specs/api/http.md § Errors). */
 export interface Problem {
   type: string;

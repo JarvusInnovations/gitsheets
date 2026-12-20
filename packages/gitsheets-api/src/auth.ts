@@ -15,6 +15,8 @@ declare module 'fastify' {
     gitsheetsAction?: Action;
     /** How the OpenAPI document names a wildcard route: its path and parameters. */
     gitsheetsOpenapi?: { url: string; params: string[] };
+    /** The body the OpenAPI document shows for a route whose body the plugin checks itself. */
+    gitsheetsBody?: { schema: object; description: string };
   }
   interface FastifyRequest {
     /** The actor `authorize` resolved for this request (gitsheets-api routes only). */

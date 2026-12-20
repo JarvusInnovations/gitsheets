@@ -20,6 +20,7 @@ import { ApiError } from '../errors.js';
 import { readPolicy } from '../policy.js';
 import { compareCodePoints } from '../query.js';
 import { bundleSchema, composeSchema } from '../schema.js';
+import { submissionStore } from './submissions.js';
 import type {
   Attachment,
   AttachmentInfo,
@@ -202,7 +203,18 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
     }
   };
 
+  const store = submissionStore(repo, sheetsAt);
+
   const backend: Backend = {
+    inspect: (commit, changes) => store.inspect(commit, changes),
+    write: (input) => store.write(input),
+    submit: (input, _actor, id) => store.submit(input, id),
+    submissions: (opts) => store.submissions(opts),
+    lookup: (id) => store.lookup(id),
+    submission: (id) => store.submission(id),
+    accept: (id, _actor, commit) => store.accept(id, commit),
+    reject: (id) => store.reject(id),
+
     async binding() {
       const r = await repo();
       return { kind: 'local', branch: r.branch, submodule: r.submodule };

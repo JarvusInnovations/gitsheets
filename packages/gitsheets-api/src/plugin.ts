@@ -5,6 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 
+import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 
@@ -13,7 +14,10 @@ import { NO_STORE } from './caching.js';
 import { ApiError, GENERIC_DETAIL, problem, toProblem, toJson } from './errors.js';
 import { openapiRoute } from './routes/openapi.js';
 import { readRoutes } from './routes/read.js';
+import { writeRoutes } from './routes/write.js';
 import type { GitsheetsApiOptions } from './types.js';
+import { multipartLimits } from './write/body.js';
+import { identityOf } from './write/commit.js';
 
 export const DEFAULT_MAX_BODY_BYTES = 33_554_432;
 
@@ -83,16 +87,30 @@ function checkOptions(opts: GitsheetsApiOptions): void {
   if (opts.exposeErrors !== undefined && typeof opts.exposeErrors !== 'boolean') {
     throw new TypeError('gitsheetsApi: `exposeErrors` must be a boolean.');
   }
+  const identity = opts.identity;
+  if (identity !== undefined) {
+    if (identity === null || typeof identity !== 'object') throw new TypeError('gitsheetsApi: `identity` must be an object.');
+    const host = identity.noreplyHost;
+    if (host !== undefined && (typeof host !== 'string' || !/^[A-Za-z0-9.-]+$/.test(host) || host.startsWith('.') || host.endsWith('.'))) {
+      throw new TypeError('gitsheetsApi: `identity.noreplyHost` must be a host name.');
+    }
+    const c = identity.committer;
+    const line = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '' && !/[\r\n<>]/.test(v);
+    if (c !== undefined && (c === null || typeof c !== 'object' || !line(c.name) || !line(c.email))) {
+      throw new TypeError('gitsheetsApi: `identity.committer` must be { name, email }, single-line strings without < or >.');
+    }
+  }
+  const required = ['inspect', 'write', 'submit', 'submissions', 'lookup', 'submission', 'accept', 'reject'] as const;
+  for (const m of required) {
+    if (typeof (opts.backend as unknown as Record<string, unknown>)[m] !== 'function') {
+      throw new TypeError(`gitsheetsApi: the backend has no ${m}() method.`);
+    }
+  }
 }
 
 /**
  * The plugin. Register it with Fastify's own `prefix` option:
  * `app.register(gitsheetsApi, { prefix: '/api/gitsheets', backend: localBackend() })`.
- *
- * This is the read half: the write and submission routes
- * (plans/gitsheets-api-write.md) are not registered, so a request to one is
- * `404 route_not_found`. `identity` and `maxBodyBytes` are accepted and
- * checked, and take effect with the write routes.
  */
 export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app: FastifyInstance, opts) => {
   checkOptions(opts);
@@ -116,9 +134,16 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
     transform: ({ schema, url, route }) => {
       // Paths are relative to the prefix (the server entry names it), and the
       // wildcard routes are documented by the parameters they stand for.
-      const doc = (route.config as { gitsheetsOpenapi?: { url: string; params: string[] } } | undefined)?.gitsheetsOpenapi;
+      const config = route.config as
+        | { gitsheetsOpenapi?: { url: string; params: string[] }; gitsheetsBody?: { schema: object; description: string } }
+        | undefined;
+      const doc = config?.gitsheetsOpenapi;
       let docUrl = url.startsWith(prefix) ? url.slice(prefix.length) || '/' : url;
       let docSchema = schema as Record<string, unknown> | undefined;
+      if (config?.gitsheetsBody !== undefined) {
+        // The write envelope: documented as the body, checked by the plugin itself.
+        docSchema = { ...docSchema, body: { ...config.gitsheetsBody.schema, description: config.gitsheetsBody.description } };
+      }
       if (doc !== undefined) {
         docUrl = doc.url;
         docSchema = {
@@ -163,7 +188,13 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
     return send(reply, new ApiError('route_not_found', `No route at ${request.method} ${path}.`), request);
   });
 
+  // Multipart writes, parsed in this scope only and streamed by the write
+  // routes within their limits (src/write/body.ts).
+  const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  await app.register(multipart, { limits: multipartLimits(maxBodyBytes), throwFileSizeLimit: false });
+
   await readRoutes(app, { backend: opts.backend, version: VERSION });
+  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes });
   await openapiRoute(app);
 };
 

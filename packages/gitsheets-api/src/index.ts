@@ -10,6 +10,7 @@ export type {
   Authorize,
   Backend,
   Change,
+  ChangeFacts,
   CommitMeta,
   GitsheetsApiOptions,
   LocalBackendOptions,
@@ -22,5 +23,6 @@ export type {
   SheetPolicy,
   Submission,
   SubmissionDetail,
+  WriteBody,
   WriteInput,
 } from './types.js';

@@ -53,9 +53,22 @@ export interface CommitMeta {
   trailers: Array<{ key: string; value: string }>;
 }
 
+/** One change's record facts at the commit inspected (specs/api/http.md § The backend). */
+export interface ChangeFacts {
+  sheet: string;
+  /** The record path: as given (patch, delete) or rendered (upsert). */
+  path: string;
+  /** A record is at that path. */
+  exists: boolean;
+  /** The sheet is a rollup sheet. */
+  rollup: boolean;
+}
+
 export interface WriteInput {
   /** The bound branch, qualified (refs/heads/<name>). */
   target: string;
+  /** The target's tip the plugin's checks ran against. */
+  parent: string;
   changes: Change[];
   /** Multipart part name → bytes, after the attachment policy and re-encoding. */
   files: Map<string, Uint8Array>;
@@ -65,11 +78,9 @@ export interface WriteInput {
 
 /**
  * The seam between HTTP and git (specs/api/http.md § The backend). Every read
- * takes a resolved commit, so reads are pinned by construction.
- *
- * The write methods belong to the write half (plans/gitsheets-api-write.md).
- * Until it lands they are optional, and the plugin registers no route that
- * calls them.
+ * takes a resolved commit, so reads are pinned by construction. The plugin
+ * owns authorization, policy, the attachment checks and the commit metadata;
+ * the backend owns git and never chooses an author, a trailer or a message.
  */
 export interface Backend {
   binding(): Promise<{ kind: string; branch: string | null; submodule: string | null }>;
@@ -88,16 +99,27 @@ export interface Backend {
   /** One attachment, or `null` when the record or the attachment is absent. */
   attachment(commit: string, sheet: string, path: string, name: string): Promise<Attachment | null>;
 
-  write?(input: WriteInput, actor: Actor): Promise<{ commit: string | null }>;
-  submit?(
-    input: WriteInput,
-    actor: Actor,
-    idempotencyKey?: string,
-  ): Promise<{ submission: Submission | null; created: boolean }>;
-  submissions?(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
-  submission?(id: string): Promise<SubmissionDetail | null>;
-  accept?(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
-  reject?(id: string, actor: Actor): Promise<void>;
+  /**
+   * The record facts the plugin's policy needs, read at `commit`, writing
+   * nothing: a patch or delete of a path with no record is
+   * `record_not_found`, a patch that would rename is `request_invalid`, a
+   * record that renders to an unsafe path is `path_invalid_chars`.
+   */
+  inspect(commit: string, changes: Change[]): Promise<ChangeFacts[]>;
+  /** One commit on `input.target` from `input.parent`; `parent_moved` when the target is elsewhere. */
+  write(input: WriteInput, actor: Actor): Promise<{ commit: string | null }>;
+  /** One commit on submission `id`'s new branch from `input.parent`; an existing branch is returned, `created: false`. */
+  submit(input: WriteInput, actor: Actor, id: string): Promise<{ submission: Submission | null; created: boolean }>;
+  /** Open submissions, newest first. */
+  submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
+  /** A submission, open or accepted, without its review detail. */
+  lookup(id: string): Promise<Submission | null>;
+  /** A submission with what review needs. */
+  submission(id: string): Promise<SubmissionDetail | null>;
+  /** Check and merge an open submission into the target, as one merge commit. */
+  accept(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
+  /** Delete an open submission's branch. */
+  reject(id: string, actor: Actor, reason?: string): Promise<void>;
 }
 
 /** `openRepo`'s binding options (specs/api/repository.md § Construction). */

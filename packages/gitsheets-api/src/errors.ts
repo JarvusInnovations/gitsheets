@@ -6,7 +6,10 @@ import type { Problem } from './wire.js';
 
 export type { Problem };
 
-/** The API's own codes (specs/api/http.md § Errors, "The API's own codes"). */
+/**
+ * The API's own codes (specs/api/http.md § Errors, "The API's own codes").
+ * The attachment codes are the library's (`ValidationError`), raised as such.
+ */
 export type ApiErrorCode =
   | 'request_invalid'
   | 'filter_unknown'
@@ -18,11 +21,8 @@ export type ApiErrorCode =
   | 'method_not_allowed'
   | 'merge_conflict'
   | 'submission_not_open'
-  | 'attachment_too_large'
   | 'request_too_large'
-  | 'attachment_type_refused'
   | 'media_type_unsupported'
-  | 'attachment_count_exceeded'
   | 'internal_error';
 
 const API_STATUS: Record<ApiErrorCode, number> = {
@@ -36,11 +36,8 @@ const API_STATUS: Record<ApiErrorCode, number> = {
   method_not_allowed: 405,
   merge_conflict: 409,
   submission_not_open: 409,
-  attachment_too_large: 413,
   request_too_large: 413,
-  attachment_type_refused: 415,
   media_type_unsupported: 415,
-  attachment_count_exceeded: 422,
   internal_error: 500,
 };
 
@@ -121,6 +118,15 @@ const FASTIFY_CODES: Record<string, ApiErrorCode> = {
   FST_ERR_CTP_INVALID_JSON_BODY: 'request_invalid',
   FST_ERR_BAD_URL: 'request_invalid',
   FST_ERR_ASYNC_CONSTRAINT: 'request_invalid',
+  // @fastify/multipart's limits: a second non-file part, too many files or
+  // parts, a part named like an Object.prototype member, a malformed body.
+  FST_FIELDS_LIMIT: 'request_invalid',
+  FST_FILES_LIMIT: 'request_invalid',
+  FST_PARTS_LIMIT: 'request_invalid',
+  FST_PROTO_VIOLATION: 'request_invalid',
+  FST_INVALID_JSON_FIELD_ERROR: 'request_invalid',
+  FST_MP_PREMATURE_CLOSE: 'request_invalid',
+  FST_INVALID_MULTIPART_CONTENT_TYPE: 'media_type_unsupported',
 };
 
 /**
