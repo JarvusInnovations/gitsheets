@@ -26,16 +26,19 @@ The API reads a repository on disk through the library's local backend. `localBa
 
 ```typescript
 import Fastify from 'fastify';
-import { gitsheetsApi, localBackend } from 'gitsheets-api';
+import { gitsheetsApi, localAuthorize, localBackend } from 'gitsheets-api';
 
 const app = Fastify();
 await app.register(gitsheetsApi, {
   prefix: '/api/data',
   backend: localBackend({ gitDir: '.data/app-data.git', branch: 'main' }),
+  authorize: localAuthorize, // required: who may do what (see Security)
 });
 await app.listen({ port: 3000 });
 // GET http://localhost:3000/api/data/v0/sheets
 ```
+
+`authorize` is required: the plugin will not start without one. `localAuthorize` trusts one person at this machine with everything and refuses every other caller, which suits local development; an application that serves anyone else passes its own ([Security](#security-defaults)).
 
 The plugin is encapsulated: its hooks, error handler and OpenAPI generator stay inside its prefix and leave your other routes alone.
 
@@ -43,11 +46,11 @@ The plugin is encapsulated: its hooks, error handler and OpenAPI generator stay 
 
 ```typescript
 import express from 'express';
-import { localBackend } from 'gitsheets-api';
+import { localAuthorize, localBackend } from 'gitsheets-api';
 import { createNodeHandler } from 'gitsheets-api/node';
 
 const app = express();
-app.use(await createNodeHandler({ prefix: '/api/data', backend: localBackend() }));
+app.use(await createNodeHandler({ prefix: '/api/data', backend: localBackend(), authorize: localAuthorize }));
 app.use(express.json()); // body parsers go after the handler, or off its prefix
 app.listen(3000);
 ```
@@ -66,13 +69,18 @@ export default defineConfig({
 });
 ```
 
-The API is then at `/api/gitsheets` in `vite` and `vite preview`, served from the repository on your machine.
+The API is then at `/api/gitsheets` in `vite` and `vite preview`, served from the repository on your machine. Given no `authorize`, the Vite plugin uses `localAuthorize` and says so when the server starts:
+
+```text
+gitsheets-api: authorize: localAuthorize: every request from this machine acts as the person "local", for every action; requests from anywhere else are refused
+```
 
 ### Standalone: `gitsheets-api serve`
 
 ```bash
 npx gitsheets-api serve --git-dir .data/app-data.git
 # gitsheets-api listening on http://127.0.0.1:8484 (target: main)
+# gitsheets-api: authorize: localAuthorize: every request from this machine acts as the person "local", for every action; requests from anywhere else are refused
 curl 'http://127.0.0.1:8484/v0/sheets/places/records?filter=kind%3Dwater&perPage=2'
 ```
 
@@ -186,6 +194,25 @@ maxCount = 6                 # most attachments a write that adds one may leave 
 
 ### A submission, start to finish
 
+On the server, the API is told who may do what. Here anyone may read and suggest, and only signed-in maintainers may write, accept and reject:
+
+```typescript
+import Fastify from 'fastify';
+import { gitsheetsApi, localBackend } from 'gitsheets-api';
+
+const app = Fastify();
+await app.register(gitsheetsApi, {
+  prefix: '/api/gitsheets',
+  backend: localBackend({ gitDir: '.data/app-data.git' }),
+  authorize: async (request) => {
+    const user = await signedInMaintainer(request); // your session lookup
+    return user ? { kind: 'person', slug: user.slug } : { kind: 'anonymous' }; // anonymous callers never accept or reject
+  },
+});
+```
+
+In the apps:
+
 ```typescript
 import { createClient } from 'gitsheets-api/client';
 
@@ -215,9 +242,10 @@ else await review.reject(detail.id, { reason: 'duplicate' });
 
 ### What your application decides
 
-- **Who may do what.** `authorize(request, action)` sees each request with its action, `read`, `write`, `submit`, `accept` or `reject`, before its body is read, and returns the actor or throws. Accepting and rejecting are the decisions that change the bound branch's history: give them only to the people who review. A public map that takes suggestions typically answers `read` and `submit` for anyone (`{ kind: 'anonymous' }`), and `accept` and `reject` for signed-in maintainers only.
+- **Who may do what.** `authorize(request, action, target)` sees each request with its action, `read`, `write`, `submit`, `accept` or `reject`, and what its URL names (`target`: `sheet`, `path`, `attachment`, `submission`, `ref`), before its body is read, and returns the actor or throws. Accepting and rejecting are the decisions that change the bound branch's history: give them only to the people who review. A public map that takes suggestions typically answers `read` and `submit` for anyone (`{ kind: 'anonymous' }`), and `accept` and `reject` for signed-in maintainers only; an anonymous actor can never accept or reject.
+- **What each write may touch.** Which sheets and records a write changes are in its body, so `authorize` cannot see them. `beforeWrite(request, draft)` can: it runs on every write, submission, accept and reject, after the plugin's own checks and before anything is written, with `draft.changes` holding each record as `{ op, sheet, path, exists }` (for an accept or a reject, the submission's records, and `draft.submission`). Throw to refuse (`403 not_authorized`, or the `status` you throw). It runs inside the write queue, so it sees exactly what the write will act on, and every other write waits while it runs: keep it quick.
 - **Which sheets take which writes**, in each sheet's `[gitsheet.submissions]` (above), committed with the data.
-- **Abuse.** The API bounds each request (`maxBodyBytes`, 32 MiB by default; each file's `maxSize`; 100 changes and 100 files) but does not rate-limit or screen content itself. Your application does, in two places. `authorize` sees every request before its body is read: the headers and the peer (`request.socket.remoteAddress`), so a rate limit, a honeypot header or a minimum fill time sent as a header belongs there. `beforeSubmit` sees a submission's content after it is parsed and before anything is looked up or written: the actor, a copy of the changes with their records, and each file's part name, type and size (never its bytes). Throw from either to refuse; from `beforeSubmit` the response is `403 submission_refused`, or the `status` you throw (`429` for a rate limit):
+- **Abuse.** The API bounds each request (`maxBodyBytes`, 32 MiB by default; each file's `maxSize`; 100 changes and 100 files) but does not rate-limit or screen content itself. Your application does, in two places. `authorize` sees every request before its body is read: the headers and the peer (`request.socket.remoteAddress`), so a rate limit, a honeypot header or a minimum fill time sent as a header belongs there. `beforeWrite` sees a write's content once it is parsed and its records resolved, before anything is written: the actor, a copy of the changes with their records (`draft.body`), and each file's part name, type and size (never its bytes). Throw from either to refuse; from `beforeWrite` the response is `403 not_authorized` with your message, or the `status` you throw (`429` for a rate limit):
 
   ```typescript
   import Fastify from 'fastify';
@@ -232,8 +260,8 @@ else await review.reject(detail.id, { reason: 'duplicate' });
       if (action === 'read' || action === 'submit') return { kind: 'anonymous' };
       throw new Error('reviewers only');
     },
-    beforeSubmit: async (_request, { body }) => {
-      if (blocked.test(JSON.stringify(body.changes))) throw new Error('This suggestion looks like spam.');
+    beforeWrite: async (_request, { body }) => {
+      if (body !== undefined && blocked.test(JSON.stringify(body.changes))) throw new Error('This suggestion looks like spam.');
     },
   });
   ```
@@ -264,7 +292,37 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
 
 ## Security defaults
 
-- **Who may call is yours to decide**, through `authorize(request, action)`: return an actor or throw to refuse. Without one, the **local authorize** treats the caller as one trusted local person, and so it answers only a request from the machine it runs on: a loopback peer address, a `Host` of `localhost`, `127.0.0.1` or `[::1]`, and, for anything but a read, an `Origin` (when sent) that is that same host. `serve` listens on `127.0.0.1` and refuses another address unless you pass `--allow-remote`; even then, it still answers requests from this machine only. Behind a proxy on the same machine every peer is loopback, so give such a deployment its own `authorize`.
+- **Who may call is yours to decide, and you must decide it.** The plugin and `createNodeHandler` require `authorize(request, action, target)`: return an actor or throw to refuse. There is no default to fall back on. The ready-made one, **`localAuthorize`**, treats the caller as one trusted local person with every action, and so it answers only a request from the machine it runs on: a loopback peer address, a `Host` of `localhost`, `127.0.0.1` or `[::1]`, and, for anything but a read, an `Origin` (when sent) that is that same host. The two local development tools, `serve` and the Vite plugin, use it when you give them none, and print a line saying so. `serve` listens on `127.0.0.1` and refuses another address unless you pass `--allow-remote`; even then, it still answers requests from this machine only. Behind a proxy on the same machine every peer is loopback, so give such a deployment its own `authorize`.
+- **Reads are per sheet, not per record.** `target.sheet` lets `authorize` refuse a sheet, a record or an attachment; nothing hides some records of a list or masks fields. And reading open submissions is a `read`: anyone who may read sees what was suggested before it is reviewed, through `GET /v0/submissions` and through a read with `?ref=` naming a submission's branch (`target.ref`). Refuse both if suggestions must stay private until accepted:
+
+  ```typescript
+  import type { Authorize } from 'gitsheets-api';
+
+  export const authorize: Authorize = async (request, action, target) => {
+    const user = await signedInUser(request); // your session lookup
+    if (user) return { kind: 'person', slug: user.slug };
+    const unreviewed = request.routeOptions.url?.includes('/v0/submissions') || target.ref?.includes('gitsheets/submissions/');
+    if (action === 'read' && target.sheet !== 'contacts' && !unreviewed) return { kind: 'anonymous' }; // public, except one sheet
+    if (action === 'submit') return { kind: 'anonymous' };
+    throw Object.assign(new Error('sign in'), { status: 401 });
+  };
+  ```
+- **A rule by sheet for writes and reviews**, with `beforeWrite`: anyone may suggest places, maintainers may write anything, and a moderator accepts or rejects only submissions to the sheets they steward:
+
+  ```typescript
+  import type { BeforeWrite } from 'gitsheets-api';
+
+  const maintainers = new Set(['chris']);
+  const stewards: Record<string, string[]> = { kat: ['places'], travis: ['places', 'areas'] };
+
+  export const beforeWrite: BeforeWrite = async (_request, { action, actor, changes }) => {
+    const slug = actor.slug ?? '';
+    if (action === 'submit' && changes.every((c) => c.sheet === 'places')) return;
+    if (action === 'write' && maintainers.has(slug)) return;
+    if ((action === 'accept' || action === 'reject') && changes.every((c) => (stewards[slug] ?? []).includes(c.sheet))) return;
+    throw new Error(`not yours to ${action}`);
+  };
+  ```
 - **Reuse the local checks.** `localAuthorize` and its checks are exported (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`), so an `authorize` can let anyone read and suggest and keep review to the person at the machine:
 
   ```typescript
@@ -299,7 +357,7 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
 
 ### Trying your app from a phone during development
 
-The local authorize refuses the phone's request (its address and its `Host` are not your machine's). Keep the default and give the dev server an explicit `authorize` for this, such as reads only:
+`localAuthorize` refuses the phone's request (its address and its `Host` are not your machine's), and it is not loosened for this. Give the dev server an explicit `authorize` instead, such as reads only:
 
 ```typescript
 // vite.config.ts, development only
@@ -328,8 +386,8 @@ The first pre-release served reads only. Since then:
 
 - **GeoJSON geometry is the full RFC 7946 union.** `recordsGeojson()` features' `geometry` is `GeoJSONGeometry | null`: `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` or `GeometryCollection`, not only `Point`. Narrow on `geometry.type` before reading `coordinates`.
 - **Geometry is the library's.** `SheetInfo.geometry` (`{ form: 'pair', latitude, longitude }` or `{ form: 'field', field, format? }`) replaces `policy.geometry`, and a sheet marks its geometry in its schema (`x-gitsheets-role`, `x-ogc-role`). A `[gitsheet.geometry]` table is ignored.
-- **Writes and submissions**, with their policy tables, `beforeSubmit`, and typed `ValidationIssue`s on a `422`. An `authorize` must return a well-formed actor (anything else is a `500`), and an anonymous actor cannot accept or reject.
-- **The local authorize also requires a loopback peer address**, and is exported with its checks.
+- **Writes and submissions**, with their policy tables, `beforeWrite`, and typed `ValidationIssue`s on a `422`. An `authorize` must return a well-formed actor (anything else is a `500`), and an anonymous actor cannot accept or reject.
+- **`authorize` is required** by the plugin and `createNodeHandler`: pass `localAuthorize` to keep what rc.1 did by default (one trusted local person). `serve` and the Vite plugin still use it when given none, and now say so. It also requires a loopback peer address, and is exported with its checks. `authorize` gets a third argument, `target`; two-argument functions work unchanged.
 - **The client** takes `headers` and `signal` per call, and `submission<R>()` returns `SubmissionDetail<R>`. `Problem` is now `ProblemDocument` (the old name remains).
 - **Node.js 22 or later**, as for `gitsheets`.
 - **The `gitsheets` dependency** of a pre-release is pinned to the same pre-release, so it no longer installs a published `gitsheets` beside it.
