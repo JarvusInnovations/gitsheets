@@ -48,6 +48,19 @@ jobs:
             grep '"gitsheets"' packages/$PKG/package.json
           done
 
+      # A pre-release version (2.18.0-rc.1) must not become `latest`. npm 11
+      # refuses to publish one without an explicit dist-tag, and npm 10 would
+      # move `latest` to it. Pre-releases go to `next`.
+      - name: Choose the npm dist-tag
+        run: |
+          set -e
+          SOURCE_TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${SOURCE_TAG#v}"
+          case "$VERSION" in
+            *-*) echo "NPM_DIST_TAG=next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+          esac
+
       - run: npm ci
 
       # Build before type-check and test — gitsheets-axi consumes `gitsheets`
@@ -62,10 +75,10 @@ jobs:
         run: npm test
 
       - name: Publish gitsheets
-        run: npm publish --provenance --access public -w gitsheets
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets
 
       - name: Publish gitsheets-axi
-        run: npm publish --provenance --access public -w gitsheets-axi
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets-axi
 
       - name: Publish gitsheets-api
-        run: npm publish --provenance --access public -w gitsheets-api
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets-api
