@@ -541,4 +541,39 @@ describe('the client', () => {
     await expect(api.records('places', { filter: ['colour=red'] })).rejects.toMatchObject({ code: 'filter_unknown', status: 400 });
     await expect(api.sheets({ ref: 'nope' })).rejects.toMatchObject({ code: 'ref_not_found' });
   });
+
+  it('sends per-call headers over the client\'s own, on every method', async () => {
+    const sent: Array<{ url: string; headers: Headers; signal: AbortSignal | null }> = [];
+    const fetchSpy: typeof fetch = async (input, init) => {
+      sent.push({ url: String(input), headers: new Headers(init?.headers), signal: init?.signal ?? null });
+      return fetch(input, init);
+    };
+    const api = createClient({ baseUrl: `${base}${PREFIX}`, fetch: fetchSpy, headers: { 'x-client': 'c', 'x-both': 'client' } });
+    const call = { headers: { 'x-call': 'k', 'x-both': 'call' }, signal: new AbortController().signal };
+    await api.health(call);
+    await api.openapi(call);
+    await api.ref('v1', call);
+    await api.sheets(call);
+    await api.records('places', call);
+    await api.recordsNdjson('places', call);
+    await api.recordsCsv('places', call);
+    await api.recordsGeojson('places', call);
+    await api.record('places', 'water/w1', call);
+    await api.attachment('places', 'water/w1', 'photo.jpg', call);
+    await api.submissions(call);
+    await api.submission('0123456789abcdef0123', call).catch(() => undefined);
+    await api.accept('0123456789abcdef0123', call).catch(() => undefined);
+    await api.reject('0123456789abcdef0123', call).catch(() => undefined);
+    await api.write({ changes: [{ op: 'delete', sheet: 'places', path: 'water/none' }] }, call).catch(() => undefined);
+    await api.submit({ changes: [{ op: 'delete', sheet: 'places', path: 'water/none' }] }, { ...call, idempotencyKey: 'k' }).catch(() => undefined);
+    expect(sent).toHaveLength(16);
+    for (const s of sent) {
+      expect([s.url, s.headers.get('x-client'), s.headers.get('x-call'), s.headers.get('x-both')]).toEqual([s.url, 'c', 'k', 'call']);
+      expect(s.signal).toBe(call.signal);
+    }
+    // The call's headers are its own: the next call does not carry them.
+    await api.health();
+    expect(sent.at(-1)!.headers.get('x-call')).toBeNull();
+    expect(sent.at(-1)!.headers.get('x-both')).toBe('client');
+  });
 });

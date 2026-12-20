@@ -49,10 +49,16 @@ export class GitsheetsApiError extends Error {
   }
 }
 
-export interface ReadOptions {
+/** What every method takes for one call. */
+export interface CallOptions {
+  signal?: AbortSignal;
+  /** Headers for this call only, over the client's `headers`. */
+  headers?: Record<string, string>;
+}
+
+export interface ReadOptions extends CallOptions {
   /** A branch, tag or commit id; default the target. */
   ref?: string;
-  signal?: AbortSignal;
 }
 
 export interface RecordsOptions extends ReadOptions {
@@ -88,9 +94,9 @@ export interface AttachmentBody {
 }
 
 export interface Client {
-  health(opts?: { signal?: AbortSignal }): Promise<HealthBody>;
-  openapi(opts?: { signal?: AbortSignal }): Promise<Record<string, unknown>>;
-  ref(ref: string, opts?: { signal?: AbortSignal }): Promise<RefBody>;
+  health(opts?: CallOptions): Promise<HealthBody>;
+  openapi(opts?: CallOptions): Promise<Record<string, unknown>>;
+  ref(ref: string, opts?: CallOptions): Promise<RefBody>;
   sheets(opts?: ReadOptions): Promise<SheetsBody>;
   records<R = Record<string, unknown>>(sheet: string, opts?: RecordsOptions): Promise<RecordsBody<R>>;
   /** `format=ndjson`: the verbatim records. Every match unless `page` or `perPage` is given. */
@@ -107,25 +113,24 @@ export interface Client {
   /** `POST /v0/submissions`: a submission branch. `submission` is `null` when nothing changed. */
   submit(body: WriteBody, opts?: SubmitOptions): Promise<SubmitResult & { created: boolean }>;
   /** `GET /v0/submissions`: the open submissions, newest first. */
-  submissions(opts?: { page?: number; perPage?: number; signal?: AbortSignal }): Promise<SubmissionsBody>;
+  submissions(opts?: CallOptions & { page?: number; perPage?: number }): Promise<SubmissionsBody>;
   /** `GET /v0/submissions/{id}`: one submission with its changes and the accept check. */
-  submission(id: string, opts?: { signal?: AbortSignal }): Promise<SubmissionDetail>;
-  accept(id: string, opts?: { message?: string; signal?: AbortSignal }): Promise<AcceptResult>;
+  submission(id: string, opts?: CallOptions): Promise<SubmissionDetail>;
+  accept(id: string, opts?: CallOptions & { message?: string }): Promise<AcceptResult>;
   /**
    * `POST /v0/submissions/{id}/reject`: delete the submission's branch.
    * `reason` is passed to the server's backend; the local backend does not
    * store it, so keep your own record when you need one.
    */
-  reject(id: string, opts?: { reason?: string; signal?: AbortSignal }): Promise<RejectResult>;
+  reject(id: string, opts?: CallOptions & { reason?: string }): Promise<RejectResult>;
 }
 
 /** A file for a write: a `Blob` (its `type` is the part's Content-Type), or bytes with a type. */
 export type WriteFile = Blob | { bytes: Uint8Array; type: string; filename?: string };
 
-export interface WriteOptions {
+export interface WriteOptions extends CallOptions {
   /** File part name → file, for the `attachments` maps of the changes. Sent as multipart, `changes` first. */
   files?: Record<string, WriteFile>;
-  signal?: AbortSignal;
 }
 
 export interface SubmitOptions extends WriteOptions {
@@ -159,12 +164,12 @@ export function createClient(opts: ClientOptions): Client {
 
   const request = async (
     path: string,
-    signal: AbortSignal | undefined,
+    call: CallOptions | undefined,
     send?: { method: string; body?: Body; headers?: Record<string, string> },
   ): Promise<Response> => {
-    const init: RequestInit = { method: send?.method ?? 'GET', headers: { ...opts.headers, ...send?.headers } };
+    const init: RequestInit = { method: send?.method ?? 'GET', headers: { ...opts.headers, ...call?.headers, ...send?.headers } };
     if (send?.body !== undefined) init.body = send.body;
-    if (signal !== undefined) init.signal = signal;
+    if (call?.signal !== undefined) init.signal = call.signal;
     const res = await doFetch(`${base}${path}`, init);
     if (res.ok) return res;
     const text = await res.text();
@@ -184,7 +189,7 @@ export function createClient(opts: ClientOptions): Client {
     throw new GitsheetsApiError(body);
   };
 
-  const json = async <T>(path: string, signal?: AbortSignal): Promise<T> => (await request(path, signal)).json() as Promise<T>;
+  const json = async <T>(path: string, call?: CallOptions): Promise<T> => (await request(path, call)).json() as Promise<T>;
 
   const recordsQuery = (o: RecordsOptions | undefined, format: string): string =>
     query({
@@ -197,7 +202,7 @@ export function createClient(opts: ClientOptions): Client {
     });
 
   const exported = async (sheet: string, o: RecordsOptions | undefined, format: string): Promise<{ res: Response; meta: ExportMeta }> => {
-    const res = await request(`/v0/sheets/${encodeURIComponent(sheet)}/records${recordsQuery(o, format)}`, o?.signal);
+    const res = await request(`/v0/sheets/${encodeURIComponent(sheet)}/records${recordsQuery(o, format)}`, o);
     return {
       res,
       meta: { commit: res.headers.get('gitsheets-commit') ?? '', total: Number(res.headers.get('gitsheets-total-count') ?? '0') },
@@ -219,20 +224,20 @@ export function createClient(opts: ClientOptions): Client {
     return { body: form, headers: {} };
   };
 
-  const postJson = async <T>(path: string, body: unknown, signal: AbortSignal | undefined): Promise<T> => {
+  const postJson = async <T>(path: string, body: unknown, call: CallOptions | undefined): Promise<T> => {
     const send =
       body === undefined
         ? { method: 'POST' }
         : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
-    return (await request(path, signal, send)).json() as Promise<T>;
+    return (await request(path, call, send)).json() as Promise<T>;
   };
 
   return {
-    health: (o) => json(`/v0/health`, o?.signal),
-    openapi: (o) => json(`/v0/openapi.json`, o?.signal),
-    ref: (ref, o) => json(`/v0/refs/${pathSegments(ref)}`, o?.signal),
-    sheets: (o) => json(`/v0/sheets${query({ ref: o?.ref })}`, o?.signal),
-    records: (sheet, o) => json(`/v0/sheets/${encodeURIComponent(sheet)}/records${recordsQuery(o, 'json')}`, o?.signal),
+    health: (o) => json(`/v0/health`, o),
+    openapi: (o) => json(`/v0/openapi.json`, o),
+    ref: (ref, o) => json(`/v0/refs/${pathSegments(ref)}`, o),
+    sheets: (o) => json(`/v0/sheets${query({ ref: o?.ref })}`, o),
+    records: (sheet, o) => json(`/v0/sheets/${encodeURIComponent(sheet)}/records${recordsQuery(o, 'json')}`, o),
     async recordsNdjson(sheet, o) {
       const { res, meta } = await exported(sheet, o, 'ndjson');
       const text = await res.text();
@@ -251,11 +256,11 @@ export function createClient(opts: ClientOptions): Client {
       return { ...meta, ...((await res.json()) as FeatureCollection<never>) };
     },
     record: (sheet, path, o) =>
-      json(`/v0/sheets/${encodeURIComponent(sheet)}/records/${pathSegments(path)}${query({ ref: o?.ref })}`, o?.signal),
+      json(`/v0/sheets/${encodeURIComponent(sheet)}/records/${pathSegments(path)}${query({ ref: o?.ref })}`, o),
     async attachment(sheet, path, name, o) {
       const res = await request(
         `/v0/sheets/${encodeURIComponent(sheet)}/records/${pathSegments(path)}/attachments/${encodeURIComponent(name)}${query({ ref: o?.ref })}`,
-        o?.signal,
+        o,
       );
       const etag = res.headers.get('etag') ?? '';
       return {
@@ -268,19 +273,19 @@ export function createClient(opts: ClientOptions): Client {
 
     async write(body, o) {
       const send = writeBody(body, o?.files);
-      return (await request('/v0/records', o?.signal, { method: 'POST', ...send })).json() as Promise<WriteResult>;
+      return (await request('/v0/records', o, { method: 'POST', ...send })).json() as Promise<WriteResult>;
     },
     async submit(body, o) {
       const send = writeBody(body, o?.files);
       if (o?.idempotencyKey !== undefined) send.headers['idempotency-key'] = o.idempotencyKey;
-      const res = await request('/v0/submissions', o?.signal, { method: 'POST', ...send });
+      const res = await request('/v0/submissions', o, { method: 'POST', ...send });
       return { ...((await res.json()) as SubmitResult), created: res.status === 201 };
     },
-    submissions: (o) => json(`/v0/submissions${query({ page: o?.page, perPage: o?.perPage })}`, o?.signal),
-    submission: (id, o) => json(`/v0/submissions/${encodeURIComponent(id)}`, o?.signal),
+    submissions: (o) => json(`/v0/submissions${query({ page: o?.page, perPage: o?.perPage })}`, o),
+    submission: (id, o) => json(`/v0/submissions/${encodeURIComponent(id)}`, o),
     accept: (id, o) =>
-      postJson(`/v0/submissions/${encodeURIComponent(id)}/accept`, o?.message === undefined ? undefined : { message: o.message }, o?.signal),
+      postJson(`/v0/submissions/${encodeURIComponent(id)}/accept`, o?.message === undefined ? undefined : { message: o.message }, o),
     reject: (id, o) =>
-      postJson(`/v0/submissions/${encodeURIComponent(id)}/reject`, o?.reason === undefined ? undefined : { reason: o.reason }, o?.signal),
+      postJson(`/v0/submissions/${encodeURIComponent(id)}/reject`, o?.reason === undefined ? undefined : { reason: o.reason }, o),
   };
 }
