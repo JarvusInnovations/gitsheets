@@ -92,7 +92,8 @@ describe('CLI check', () => {
     const code = await main(['--git-dir', fixture.gitDir, 'check', 'users', recordPath]);
     const { stderr } = cap.restore();
     expect(code).toBe(1);
-    expect(stderr).toContain('not in canonical form');
+    // Exactly the one line: exit 1 comes back through main, not process.exit (#403).
+    expect(stderr).toBe(`gitsheets check: ${recordPath} is not in canonical form. Run with --fix to rewrite.\n`);
   });
 
   it('--fix rewrites the file to canonical form and exits 0', async () => {

@@ -29,6 +29,7 @@ import {
   ValidationError,
   type GitsheetsErrorCode,
   type RefErrorCode,
+  type ValidationErrorCode,
   type ValidationIssue,
 } from './errors.js';
 
@@ -183,6 +184,14 @@ function isStructuredCoreError(raw: unknown): raw is StructuredCoreError {
   );
 }
 
+const VALIDATION_CODES: ReadonlySet<string> = new Set<ValidationErrorCode>([
+  'validation_failed',
+  'reference_unresolved',
+  'attachment_type_refused',
+  'attachment_too_large',
+  'attachment_count_exceeded',
+]);
+
 /**
  * Map a structured core error onto its canonical typed class (keyed off the
  * `gitsheetsClass` discriminant, never the message) so consumers can
@@ -196,7 +205,7 @@ export function mapCoreError(raw: StructuredCoreError): GitsheetsError {
         cause: raw,
       });
     case 'ValidationError':
-      return new ValidationError(code === 'reference_unresolved' ? code : 'validation_failed', raw.message, {
+      return new ValidationError(VALIDATION_CODES.has(code) ? (code as ValidationErrorCode) : 'validation_failed', raw.message, {
         issues: raw.issues ?? [],
         cause: raw,
       });

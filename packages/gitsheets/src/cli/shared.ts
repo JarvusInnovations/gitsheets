@@ -24,7 +24,8 @@ export interface GlobalArgs {
   message?: string;
   authorName?: string;
   authorEmail?: string;
-  trailer?: Record<string, string>;
+  /** `--trailer` flags, in command-line order; a key may repeat. */
+  trailer?: Array<{ key: string; value: string }>;
   /** Additional parents (`--also-parent`, repeatable). Command line only — no env tier. */
   alsoParent?: string[];
   /** Replace the tip, which must be this commit (`--replace`). Command line only — no env tier. */
@@ -34,7 +35,7 @@ export interface GlobalArgs {
 export interface TxOpts {
   message: string;
   author?: { name: string; email: string };
-  trailers?: Record<string, string>;
+  trailers?: Array<{ key: string; value: string }>;
   parent?: string;
   branch?: string;
   alsoParents?: string[];
@@ -60,7 +61,7 @@ export function buildTxOpts(argv: GlobalArgs, defaultMessage: string): TxOpts {
   if (argv.authorName && argv.authorEmail) {
     opts.author = { name: argv.authorName, email: argv.authorEmail };
   }
-  if (argv.trailer && Object.keys(argv.trailer).length > 0) {
+  if (argv.trailer && argv.trailer.length > 0) {
     opts.trailers = argv.trailer;
   }
   if (argv.ref) opts.parent = argv.ref;
@@ -88,6 +89,18 @@ export class CliUsageError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CliUsageError';
+  }
+}
+
+/**
+ * Ends a command with `exitCode` once it has printed its own message; `main`
+ * reports nothing more. Commands never call `process.exit`, which would drop
+ * output still queued for a pipe (specs/api/cli.md "Output and exit").
+ */
+export class CliExit extends Error {
+  constructor(readonly exitCode: number) {
+    super(`exit ${exitCode}`);
+    this.name = 'CliExit';
   }
 }
 

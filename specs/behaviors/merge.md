@@ -12,6 +12,7 @@ Surfaces: the library's `repo.merge(opts)`, the CLI's `git sheet merge <theirs>`
 - [api/cli.md](../api/cli.md) — `git sheet merge`, `git sheet merge-driver`
 - [behaviors/normalization.md](normalization.md) — the canonical form every merged record is written in
 - [behaviors/push-sync.md](push-sync.md) — `repo.sync()` replays commits with a *tree* merge; this behavior is the record-level merge of two branches
+- [behaviors/references.md](references.md#on-merge) — the reference pass a merge runs before it moves a branch
 
 ## Details
 
@@ -23,6 +24,7 @@ With `O` = ours (the branch being merged into), `T` = theirs, `B` = their merge 
 | --- | --- | --- |
 | `T == O`, or `T` reachable from `O` | `up-to-date` | nothing |
 | `O` reachable from `T` | `fast-forward` | `O`'s branch moves to `T` (no merge commit) |
+| `O` reachable from `T`, with `fastForward: false` | `merged` / `dry-run` | a merge commit with parents `[O, T]` and `T`'s tree ([Merge commits](#merge-commits)) |
 | otherwise | `merged` / `conflict` / `dry-run` | below |
 | no common history | throws `RefError` (`not_an_ancestor`) | nothing |
 
@@ -36,13 +38,30 @@ With `O` = ours (the branch being merged into), `T` = theirs, `B` = their merge 
 3. **Policy.** `prefer` decides conflicts:
    - `'fail'` (default) — every conflict is reported; **nothing is written and no ref moves**. The result lists each conflict with its path, kind (`field`, `delete-modify`, `blob`, `tree`), and the field path for field conflicts.
    - `'ours'` / `'theirs'` — a field conflict takes that side's value; a delete/modify conflict takes that side's state (the deletion or the modified record); a non-record content conflict takes that side's blob. Rename/directory conflicts the tree merge could not resolve are always reported.
-4. **Commit.** With no outstanding conflicts, the merged tree is committed with parents `[O, T]` (message default `Merge <theirs> into <ours>`), and `O`'s branch moves to it by compare-and-swap. `commit: false` writes the tree, moves nothing, and returns it (`dry-run`).
+4. **Reference pass.** With no outstanding conflicts, the [reference pass](references.md#on-merge) runs on the final tree against `O`'s tree. A reference the merge would leave dangling refuses the merge with `ValidationError` (`reference_unresolved`): nothing is committed and no ref moves. A fast-forward and a refused fast-forward run the same pass on `T`'s tree before they move anything.
+5. **Commit.** The merged tree is committed with parents `[O, T]` ([Merge commits](#merge-commits)), and `O`'s branch moves to it by compare-and-swap. `commit: false` writes the tree, moves nothing, and returns it (`dry-run`), with the reference pass's findings in `issues` instead of a throw.
 
-Records are never left with conflict markers: a conflict either resolves by policy or stops the merge before any commit.
+Records are never left with conflict markers: a conflict either resolves by policy or stops the merge before any commit. Nor is a reference left dangling by the combination of two sides that each passed at their own commits ([references.md § On merge](references.md#on-merge)). A merge does not re-run schema validation on field-merged records, so a merge of two valid records can still produce one the schema refuses; `checkRecords` on the dry run's tree reports it.
 
 When `ours` is omitted, the default branch is passed to the core fully qualified (`refs/heads/<name>`), so a branch whose name looks like a hex object id (`2026`) is still the branch that moves, never misread as a commit. An explicit `ours` is resolved as given; pass `refs/heads/<name>` for such a branch.
 
 Rollup records ([rollups.md](rollups.md)) are not merged at all: whatever the tree merge produced for a rollup path is discarded, and the rollup pass regenerates every partition changed on either side since the base into the merge tree, so a merge commit carries rollups that match its records. The merge driver, working one file at a time, cannot do this — rollup files it merges carry stale stamps that reads self-heal and `git sheet rollup` repairs.
+
+### Merge commits
+
+Every merge commit gitsheets writes, whether from the record-level merge above or from a refused fast-forward, has this shape:
+
+- **Parents** `[O, T]`, in that order: the first parent is the branch merged into.
+- **Tree** the merged tree; for a refused fast-forward, `T`'s tree unchanged (no record pass and no rollup pass run, exactly as for a fast-forward, because there is nothing to merge).
+- **Message** `opts.message`, default `Merge <theirs> into <ours>`. Without `trailers` it is written exactly as given, as it always has been. With `trailers` it is formatted as a transaction's is ([transactions.md § Commit message format](transactions.md#commit-message-format)): the message with trailing whitespace trimmed, a blank line, then one `Key: value` line per trailer.
+- **Trailers** the `trailers` option, in either of its shapes, written in the given order with repeated keys kept and checked by the same rules, before any merge work: a malformed one is `TransactionError` (`trailer_invalid`) and nothing is written ([transactions.md § Repeated keys and order](transactions.md#repeated-keys-and-order)).
+- **Author and committer** by the transaction rule ([transactions.md § Author and committer](transactions.md#author-and-committer)): `opts.author`, else git config `user.name` / `user.email`, else `Anonymous <anonymous@gitsheets.local>`; the committer defaults to the author. Both are dated now, with the host's local offset.
+
+The result's `commit` is the new merge commit, `tree` its tree, and `base` the merge base (`O` itself for a refused fast-forward).
+
+**Refusing a fast-forward.** `fastForward: false` (`git merge --no-ff`) makes a merge whose `O` is reachable from `T` write a merge commit instead of moving `O`'s branch to `T`, so the merge leaves a commit of its own that carries its message and trailers, as a reviewer's accept of a proposed branch needs. `O`'s branch moves to it by compare-and-swap. With `commit: false` the outcome is `dry-run` with `T`'s tree. The option changes nothing when the histories already need a merge commit, and nothing when `T` is reachable from `O` (`up-to-date`). It defaults to `true`: without it every merge behaves as it did.
+
+**When no commit is written** (`up-to-date`, `fast-forward`, `conflict`, `dry-run`), `message`, `trailers`, `author` and `committer` are unused, and are not an error. A caller that must have its trailers recorded passes `fastForward: false`.
 
 ### Additional parents
 
@@ -80,6 +99,7 @@ A plain `git merge` of record files merges TOML text line by line, so each side'
 
 - **Records merge as records.** When a line-wise merge and a field-wise merge disagree, the field-wise merge wins; the on-disk bytes are an encoding, not the data. This is the same stance that makes canonical normalization the bytes-authority.
 - **No guessed resolutions.** A conflict is resolved by an explicit `prefer` or reported; a merge never commits a record whose value was chosen by line order.
+- **A merge keeps the store's promises a write keeps.** Whatever a transaction would refuse to commit (a dangling reference), a merge refuses to land, by the same pass with the same error, so a branch merged in is held to what a write on it directly would be.
 
 ## Coordinates with
 

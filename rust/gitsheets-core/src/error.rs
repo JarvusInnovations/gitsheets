@@ -19,6 +19,9 @@ pub enum IssueSource {
     StandardSchema,
     /// The commit-time reference pass (`specs/behaviors/references.md`).
     Reference,
+    /// A sheet's attachment policy (`specs/behaviors/attachments.md`
+    /// "Attachment policy").
+    Attachment,
 }
 
 impl IssueSource {
@@ -28,6 +31,7 @@ impl IssueSource {
             IssueSource::JsonSchema => "json-schema",
             IssueSource::StandardSchema => "standard-schema",
             IssueSource::Reference => "reference",
+            IssueSource::Attachment => "attachment",
         }
     }
 }
@@ -122,6 +126,25 @@ pub enum Error {
     /// naming no target record, or a removed target is still referenced
     /// (`specs/behaviors/references.md`).
     ReferenceUnresolved {
+        message: String,
+        issues: Vec<ValidationIssue>,
+    },
+    /// `attachment_type_refused` — an attachment write the sheet's policy
+    /// refuses by type: the name's extension, or the bytes' signature
+    /// (`specs/behaviors/attachments.md` "Attachment policy").
+    AttachmentTypeRefused {
+        message: String,
+        issues: Vec<ValidationIssue>,
+    },
+    /// `attachment_too_large` — an attachment write over the policy's
+    /// `maxSize`.
+    AttachmentTooLarge {
+        message: String,
+        issues: Vec<ValidationIssue>,
+    },
+    /// `attachment_count_exceeded` — an attachment write that adds a name
+    /// and would leave the record over the policy's `maxCount`.
+    AttachmentCountExceeded {
         message: String,
         issues: Vec<ValidationIssue>,
     },
@@ -232,6 +255,9 @@ impl Error {
             Error::ConfigInvalid { .. } => "config_invalid",
             Error::ValidationFailed { .. } => "validation_failed",
             Error::ReferenceUnresolved { .. } => "reference_unresolved",
+            Error::AttachmentTypeRefused { .. } => "attachment_type_refused",
+            Error::AttachmentTooLarge { .. } => "attachment_too_large",
+            Error::AttachmentCountExceeded { .. } => "attachment_count_exceeded",
             Error::TransactionInProgress { .. } => "transaction_in_progress",
             Error::TransactionRequired { .. } => "transaction_required",
             Error::ParentMoved { .. } => "parent_moved",
@@ -262,9 +288,11 @@ impl Error {
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::ConfigMissing { .. } | Error::ConfigInvalid { .. } => ErrorClass::ConfigError,
-            Error::ValidationFailed { .. } | Error::ReferenceUnresolved { .. } => {
-                ErrorClass::ValidationError
-            }
+            Error::ValidationFailed { .. }
+            | Error::ReferenceUnresolved { .. }
+            | Error::AttachmentTypeRefused { .. }
+            | Error::AttachmentTooLarge { .. }
+            | Error::AttachmentCountExceeded { .. } => ErrorClass::ValidationError,
             Error::TransactionInProgress { .. }
             | Error::TransactionRequired { .. }
             | Error::ParentMoved { .. }
@@ -308,7 +336,10 @@ impl Error {
             | Error::PathInvalidChars { .. }
             | Error::ContractUnsatisfied { .. }
             | Error::AggregationFailed { .. }
-            | Error::TrailerInvalid { .. } => 422,
+            | Error::TrailerInvalid { .. }
+            | Error::AttachmentCountExceeded { .. } => 422,
+            Error::AttachmentTooLarge { .. } => 413,
+            Error::AttachmentTypeRefused { .. } => 415,
             Error::TransactionInProgress { .. }
             | Error::TransactionRequired { .. }
             | Error::ParentMoved { .. }
@@ -331,6 +362,9 @@ impl Error {
             | Error::ConfigInvalid { message }
             | Error::ValidationFailed { message, .. }
             | Error::ReferenceUnresolved { message, .. }
+            | Error::AttachmentTypeRefused { message, .. }
+            | Error::AttachmentTooLarge { message, .. }
+            | Error::AttachmentCountExceeded { message, .. }
             | Error::TransactionInProgress { message }
             | Error::TransactionRequired { message }
             | Error::ParentMoved { message }
@@ -363,6 +397,9 @@ impl Error {
         match self {
             Error::ValidationFailed { issues, .. } => issues,
             Error::ReferenceUnresolved { issues, .. } => issues,
+            Error::AttachmentTypeRefused { issues, .. }
+            | Error::AttachmentTooLarge { issues, .. }
+            | Error::AttachmentCountExceeded { issues, .. } => issues,
             Error::ContractUnsatisfied { issues, .. } => issues,
             _ => &[],
         }
@@ -452,6 +489,33 @@ mod tests {
                     issues: vec![],
                 },
                 "reference_unresolved",
+                ErrorClass::ValidationError,
+                422,
+            ),
+            (
+                Error::AttachmentTypeRefused {
+                    message: "x".into(),
+                    issues: vec![],
+                },
+                "attachment_type_refused",
+                ErrorClass::ValidationError,
+                415,
+            ),
+            (
+                Error::AttachmentTooLarge {
+                    message: "x".into(),
+                    issues: vec![],
+                },
+                "attachment_too_large",
+                ErrorClass::ValidationError,
+                413,
+            ),
+            (
+                Error::AttachmentCountExceeded {
+                    message: "x".into(),
+                    issues: vec![],
+                },
+                "attachment_count_exceeded",
                 ErrorClass::ValidationError,
                 422,
             ),

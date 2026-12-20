@@ -1,6 +1,6 @@
 # Rust core CI — builds and tests the gitsheets-core crate and its napi FFI
 # boundary. Kept SEPARATE from the main `ci.yml` (which runs the JS suite on
-# node 20 + 22 without a Rust toolchain): the Rust core is additive scaffolding
+# node 22 + 24 without a Rust toolchain): the Rust core is additive scaffolding
 # consumed by no JS code yet, so the main build must never depend on the built
 # `.node` addon. This workflow is the only place a Rust toolchain is required.
 #
@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['20', '22']
+        node: ['22', '24']
     steps:
       - uses: actions/checkout@v7
 
@@ -87,8 +87,9 @@ jobs:
         run: npm run build
 
       - name: Boundary + parity tests (canonical, path templates, ajv, node:vm engine, ICU locale collation, record CRUD/diff/patch, query, index, Sheet/Transaction/Store, markdown codec, attachments)
-        # Explicit file paths (not a glob) so the suite runs identically on
-        # node 20 and 22 — `node --test "test/*.mjs"` does NOT expand on node 20.
+        # Explicit file paths (not a glob): `node --test "test/*.mjs"` did not
+        # expand on node 20, the floor when this was written. Node >= 22
+        # expands it; the explicit list still runs the same on 22 and 24.
         # The `test` npm script lists every .mjs explicitly (see package.json),
         # including collator-parity.mjs, which asserts the native ICU collator for
         # declarative `sort = true` matches this node's `localeCompare` byte-exactly

@@ -110,11 +110,28 @@ Examples: `Subject-Type`, `User-Agent`, `Response-Code`. Single-word keys: `Acti
 
 A trailer whose key isn't HTTP-header style, or whose value isn't a single-line string, is rejected up front (at option-normalization time, before any tree work) with `TransactionError` (`trailer_invalid`). See [api/transaction.md#errors](../api/transaction.md#errors).
 
+### Repeated keys and order
+
+A commit may carry the same trailer key more than once, as git's own trailers may: a commit that changes several records names each one, for example a `Subject-Type` / `Subject-Id` pair per record.
+
+The `trailers` option takes either of two shapes:
+
+| Shape | Example | Written |
+| --- | --- | --- |
+| A record, one value per key | `{ Action: 'person.create', 'Actor-Slug': 'jane' }` | One line per key, in the record's own key order (JavaScript insertion order). A key cannot repeat. This is the shape trailers have always had, and it writes the same bytes it always has |
+| An array of `{ key, value }` pairs | `[{ key: 'Subject-Type', value: 'people' }, { key: 'Subject-Id', value: 'jane' }, { key: 'Subject-Type', value: 'events' }, { key: 'Subject-Id', value: '2026/meetup' }]` | One line per pair, in array order. A key may repeat |
+
+The trailer paragraph is written **in exactly the given order**: nothing is sorted, grouped by key, merged or deduplicated, and an empty array writes no trailers (the same as omitting the option). Order matters to a consumer that pairs keys by position (the n-th `Subject-Type` with the n-th `Subject-Id`), and gitsheets keeps it from the option, through the commit, to [`readCommit`](#reading-a-commit-back), which returns the same array. `git interpret-trailers --parse` reads the same lines in the same order. The array is the same shape `readCommit` returns, so a caller can copy a commit's trailers into a new commit unchanged.
+
+Every pair is checked by the rules above, whichever shape it came in: an HTTP-header-style key and a string value with no carriage return or newline. An array entry that is not an object with a string `key` and a string `value`, or a `trailers` value that is neither a record nor an array, is also `trailer_invalid`. Checking happens before any tree work, and the first bad pair fails the whole option.
+
+The same option, with the same shapes and rules, is taken by [`repo.merge`](../api/repository.md#repomergeopts) for the merge commit it writes ([merge.md § Merge commits](merge.md#merge-commits)). The Python binding takes trailers as a list of `(key, value)` tuples, which is already ordered and may repeat a key ([api/python-binding.md](../api/python-binding.md)); a Node array and a Python list with the same pairs write byte-identical commits.
+
 Until this release a malformed trailer was `commit_failed`. It moves to its own code because `commit_failed` tells a caller "nothing landed, a retry may work", and a retry of a malformed trailer never works ([api/errors.md](../api/errors.md#malformed-trailers-were-commit_failed)).
 
 ### Trailers from the command line
 
-Both CLIs take trailers as a repeatable `--trailer` flag on every committing command ([api/cli.md](../api/cli.md), [api/axi.md](../api/axi.md)). The flag value is `Key: value` or `Key=value`, split at the first `:` or `=` (a valid key contains neither, so the split is unambiguous); in the `:` form, whitespace after the colon is dropped, as `git interpret-trailers` does. The same key and value rules apply as for the library option. Trailers are a per-call option ([principles.md](../principles.md#behave-like-a-first-party-git-extension)): a command flag only, with no `GITSHEETS_*` variable and no git config.
+Both CLIs take trailers as a repeatable `--trailer` flag on every committing command ([api/cli.md](../api/cli.md), [api/axi.md](../api/axi.md)). The flag value is `Key: value` or `Key=value`, split at the first `:` or `=` (a valid key contains neither, so the split is unambiguous); in the `:` form, whitespace after the colon is dropped, as `git interpret-trailers` does. The same key and value rules apply as for the library option. Every flag is written, in command-line order, as the array form above: a key given twice writes two lines (`--trailer 'Subject-Id: a' --trailer 'Subject-Id: b'`). Until this release the human CLI kept only the last value of a repeated key and `gitsheets-axi` refused a repeated key; both now write what they are given, because a repeated key is a fact the commit can carry. Trailers are a per-call option ([principles.md](../principles.md#behave-like-a-first-party-git-extension)): a command flag only, with no `GITSHEETS_*` variable and no git config.
 
 ### Semantic vs. request trailers
 
@@ -219,7 +236,7 @@ A transaction may **replace** its branch's current tip instead of committing on 
 
 `repo.readCommit(rev?)` returns one commit as data, so a caller can resume from what it wrote ([api/repository.md](../api/repository.md#reporeadcommitrev)): its hash, tree, parents as an ordered list of hashes (first parent first), author and committer with dates, subject, body, and trailers as an ordered list of `{ key, value }` pairs (repeated keys kept). With no `rev` it reads the default branch's tip and returns `null` when the branch is unborn.
 
-Trailers are read back from the **last paragraph** of the message (the text after the last blank line) when every line of that paragraph has the form `Key: value` with a key of letters, digits, and hyphens. Otherwise the commit has no trailers and the whole message after the subject is the body. That is exactly the shape gitsheets writes, so a round trip is lossless: the subject and body come back as given (trailing whitespace trimmed), and the trailers come back in order.
+Trailers are read back from the **last paragraph** of the message (the text after the last blank line) when every line of that paragraph has the form `Key: value` with a key of letters, digits, and hyphens. Otherwise the commit has no trailers and the whole message after the subject is the body. That is exactly the shape gitsheets writes, so a round trip is lossless: the subject and body come back as given (trailing whitespace trimmed), and the trailers come back in order, repeated keys included ([Repeated keys and order](#repeated-keys-and-order)).
 
 ## Permissive mode (default)
 

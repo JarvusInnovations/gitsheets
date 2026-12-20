@@ -39,10 +39,10 @@ use holo_tree::{Context, MutableTree};
 use crate::canonical;
 use crate::codec;
 use crate::collator;
-use crate::config::{self, SheetConfig, SortRule};
+use crate::config::{self, AttachmentPolicy, AttachmentType, SheetConfig, SortRule};
 use crate::contract;
 use crate::engine::{Engine, SnippetError, SnippetHandle};
-use crate::error::{Error, Result};
+use crate::error::{Error, IssueSource, Result, ValidationIssue};
 use crate::index::{MultiIndex, UniqueIndex};
 use crate::path_template::Template;
 use crate::query::{self, Filter};
@@ -602,6 +602,10 @@ impl Sheet {
     /// [`crate::record::write_blob`]); the hash is content-addressed, so the
     /// placed bytes are exactly the written bytes. An existing attachment of the
     /// same name is overwritten. Matches `Sheet.setAttachments`.
+    ///
+    /// On a sheet with an attachment policy the whole call is checked first
+    /// and refused before anything is staged
+    /// (`specs/behaviors/attachments.md` "Attachment policy").
     pub fn set_attachments(
         &mut self,
         ctx: &Context<'_>,
@@ -610,6 +614,9 @@ impl Sheet {
         attachments: &[(String, String)],
     ) -> Result<()> {
         self.ensure_writable()?;
+        if let Some(policy) = self.config.attachments.clone() {
+            self.check_attachment_policy(ctx, tree, record_path, attachments, &policy)?;
+        }
         for (name, blob_hash) in attachments {
             let full = self.attachment_path(record_path, name);
             // Place the already-written blob at `full` by hash — holo-tree's
@@ -621,6 +628,100 @@ impl Sheet {
                 .map_err(record::map_ht)?;
         }
         self.index_cache = None;
+        Ok(())
+    }
+
+    /// Check one `set_attachments` call against the sheet's policy, in the
+    /// order given: type by extension, size from the object header, the
+    /// type's leading bytes; then the count for the whole call. The first
+    /// failure is the error (`ValidationError`, one issue).
+    fn check_attachment_policy(
+        &self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        record_path: &str,
+        attachments: &[(String, String)],
+        policy: &AttachmentPolicy,
+    ) -> Result<()> {
+        let refuse = |name: &str, key: &str, message: String| -> (String, Vec<ValidationIssue>) {
+            let full = format!("{}/{record_path}: {message}", self.name);
+            let issue = ValidationIssue {
+                path: vec![name.to_string()],
+                message,
+                source: IssueSource::Attachment,
+                schema_path: None,
+                code: Some(key.to_string()),
+                contract: None,
+                record: Some(record_path.to_string()),
+                reference: None,
+            };
+            (full, vec![issue])
+        };
+        let allowed = policy
+            .types
+            .iter()
+            .map(|t| t.mime())
+            .collect::<Vec<_>>()
+            .join(", ");
+        for (name, blob_hash) in attachments {
+            let typed = AttachmentType::from_name(name);
+            let Some(kind) = typed.filter(|t| policy.types.contains(t)) else {
+                let why = match typed {
+                    Some(t) => format!("type {} is not allowed", t.mime()),
+                    None => "its extension gives no allowed type".to_string(),
+                };
+                let (message, issues) =
+                    refuse(name, "types", format!("{name}: {why} (allowed: {allowed})"));
+                return Err(Error::AttachmentTypeRefused { message, issues });
+            };
+            // A hash with no blob behind it is left to staging, which refuses it.
+            let Some((_, size)) = record::blob_header(ctx.repo, blob_hash)? else {
+                continue;
+            };
+            if size > policy.max_size {
+                let (message, issues) = refuse(
+                    name,
+                    "maxSize",
+                    format!("{name}: {size} bytes is over maxSize {}", policy.max_size),
+                );
+                return Err(Error::AttachmentTooLarge { message, issues });
+            }
+            let bytes = record::read_blob_bytes(ctx.repo, record::parse_oid(blob_hash)?)?;
+            if !kind.signature_matches(&bytes) {
+                let (message, issues) = refuse(
+                    name,
+                    "types",
+                    format!("{name}: does not begin with the {} signature", kind.mime()),
+                );
+                return Err(Error::AttachmentTypeRefused { message, issues });
+            }
+        }
+        let existing: Vec<String> = self
+            .get_attachments(ctx, tree, record_path)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        let mut added: Vec<&str> = Vec::new();
+        for (name, _) in attachments {
+            if !existing.iter().any(|n| n == name) && !added.contains(&name.as_str()) {
+                added.push(name);
+            }
+        }
+        let after = (existing.len() + added.len()) as u64;
+        if let Some(first) = added.first() {
+            if after > policy.max_count {
+                let (message, issues) = refuse(
+                    first,
+                    "maxCount",
+                    format!(
+                        "record would hold {after} attachments, over maxCount {}",
+                        policy.max_count
+                    ),
+                );
+                return Err(Error::AttachmentCountExceeded { message, issues });
+            }
+        }
         Ok(())
     }
 
@@ -1742,6 +1843,232 @@ sort = false
     fn attach(sheet: &mut Sheet, ctx: &Context<'_>, tree: &mut MutableTree, record_path: &str, name: &str, bytes: &[u8]) {
         let hash = crate::record::write_blob(ctx.repo, bytes).unwrap();
         sheet.set_attachments(ctx, tree, record_path, &[(name.to_string(), hash)]).unwrap();
+    }
+
+    // ── attachment policy (specs/behaviors/attachments.md "Attachment policy")
+
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F'];
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    /// A people sheet with `[gitsheet.attachments]` (maxSize 16, png + jpeg,
+    /// maxCount 2) and the record jane staged.
+    fn policy_sheet(repo: &gix::Repository) -> (MutableTree, Sheet) {
+        let mut cfg = config("${{ slug }}", "people");
+        let Value::Table(top) = &mut cfg else {
+            unreachable!()
+        };
+        let Some(Value::Table(gs)) = top.get_mut("gitsheet") else {
+            unreachable!()
+        };
+        let mut pol = IndexMap::new();
+        pol.insert("maxSize".to_string(), Value::Integer(16));
+        pol.insert(
+            "types".to_string(),
+            Value::Array(vec![s("image/png"), s("image/jpeg")]),
+        );
+        pol.insert("maxCount".to_string(), Value::Integer(2));
+        gs.insert("attachments".to_string(), Value::Table(pol));
+        let mut tree = tree_with_config(&tctx(repo), cfg);
+        let mut sheet = open(&tctx(repo), &mut tree);
+        stage_record(&mut sheet, &tctx(repo), &mut tree, "jane");
+        (tree, sheet)
+    }
+
+    fn try_attach(
+        sheet: &mut Sheet,
+        repo: &gix::Repository,
+        tree: &mut MutableTree,
+        items: &[(&str, &[u8])],
+    ) -> Result<()> {
+        let items: Vec<(String, String)> = items
+            .iter()
+            .map(|(n, b)| (n.to_string(), crate::record::write_blob(repo, b).unwrap()))
+            .collect();
+        sheet.set_attachments(&tctx(repo), tree, "jane", &items)
+    }
+
+    fn names(sheet: &Sheet, repo: &gix::Repository, tree: &mut MutableTree) -> Vec<String> {
+        sheet
+            .get_attachments(&tctx(repo), tree, "jane")
+            .unwrap()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect()
+    }
+
+    #[test]
+    fn policy_allows_a_conforming_attachment() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet(&repo);
+        try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", PNG), ("b.JPG", JPEG)],
+        )
+        .unwrap();
+        assert_eq!(names(&sheet, &repo, &mut tree), vec!["a.png", "b.JPG"]);
+    }
+
+    #[test]
+    fn policy_refuses_a_type_by_extension_or_signature() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet(&repo);
+        for (name, bytes, want) in [
+            (
+                "a.gif",
+                PNG,
+                "a.gif: its extension gives no allowed type (allowed: image/png, image/jpeg)",
+            ),
+            (
+                "a.webp",
+                b"RIFF\0\0\0\0WEBPVP8 ".as_slice(),
+                "a.webp: type image/webp is not allowed (allowed: image/png, image/jpeg)",
+            ),
+            ("noext", PNG, "noext: its extension gives no allowed type"),
+            (
+                "a.jpg",
+                PNG,
+                "a.jpg: does not begin with the image/jpeg signature",
+            ),
+        ] {
+            let err = try_attach(&mut sheet, &repo, &mut tree, &[(name, bytes)]).unwrap_err();
+            assert_eq!(err.code(), "attachment_type_refused", "{name}");
+            assert_eq!(err.status(), 415);
+            assert_eq!(err.class().as_str(), "ValidationError");
+            let issue = &err.issues()[0];
+            assert!(issue.message.starts_with(want), "{}", issue.message);
+            assert_eq!(issue.path, vec![name.to_string()]);
+            assert_eq!(issue.source, IssueSource::Attachment);
+            assert_eq!(issue.code.as_deref(), Some("types"));
+            assert_eq!(issue.record.as_deref(), Some("jane"));
+            assert_eq!(err.message(), format!("people/jane: {}", issue.message));
+        }
+        assert!(names(&sheet, &repo, &mut tree).is_empty());
+    }
+
+    #[test]
+    fn policy_refuses_an_oversized_attachment() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet(&repo);
+        let mut big = PNG.to_vec();
+        big.resize(17, 0);
+        let err = try_attach(&mut sheet, &repo, &mut tree, &[("big.png", &big)]).unwrap_err();
+        assert_eq!((err.code(), err.status()), ("attachment_too_large", 413));
+        assert_eq!(
+            err.issues()[0].message,
+            "big.png: 17 bytes is over maxSize 16"
+        );
+        assert_eq!(err.issues()[0].code.as_deref(), Some("maxSize"));
+        big.truncate(16);
+        try_attach(&mut sheet, &repo, &mut tree, &[("ok.png", &big)]).unwrap();
+    }
+
+    #[test]
+    fn policy_refuses_the_whole_call_on_any_failure() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet(&repo);
+        let err = try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", PNG), ("b.gif", PNG)],
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "attachment_type_refused");
+        assert!(
+            names(&sheet, &repo, &mut tree).is_empty(),
+            "nothing from the call is staged"
+        );
+    }
+
+    #[test]
+    fn policy_count_refuses_adding_past_max_but_allows_replacing() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet(&repo);
+        try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", PNG), ("b.png", PNG)],
+        )
+        .unwrap();
+        let err = try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", JPEG), ("c.png", PNG)],
+        )
+        .unwrap_err();
+        // a.png is a jpeg's bytes under a png name: the type check comes first.
+        assert_eq!(err.code(), "attachment_type_refused");
+        let err = try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", PNG), ("c.png", PNG)],
+        )
+        .unwrap_err();
+        assert_eq!(
+            (err.code(), err.status()),
+            ("attachment_count_exceeded", 422)
+        );
+        assert_eq!(err.issues()[0].path, vec!["c.png".to_string()]);
+        assert_eq!(
+            err.issues()[0].message,
+            "record would hold 3 attachments, over maxCount 2"
+        );
+        // Replacing existing names never fails the count.
+        let mut other = PNG.to_vec();
+        other[15] = b'!';
+        try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("a.png", &other), ("b.png", &other)],
+        )
+        .unwrap();
+        assert_eq!(names(&sheet, &repo, &mut tree), vec!["a.png", "b.png"]);
+    }
+
+    #[test]
+    fn existing_attachments_past_a_policy_stay_and_can_be_replaced() {
+        // Three attachments written with no policy; then a policy of two.
+        let (_d, repo) = temp_repo();
+        let ctx = tctx(&repo);
+        let mut tree = tree_with_config(&ctx, config("${{ slug }}", "people"));
+        let mut plain = open(&ctx, &mut tree);
+        stage_record(&mut plain, &ctx, &mut tree, "jane");
+        for n in ["a.gif", "b.png", "c.png"] {
+            attach(&mut plain, &ctx, &mut tree, "jane", n, b"not checked");
+        }
+        let (mut ptree, mut policed) = policy_sheet(&repo);
+        for n in ["a.gif", "b.png", "c.png"] {
+            let h = crate::record::write_blob(&repo, b"not checked").unwrap();
+            ptree
+                .write_child_hash(
+                    &ctx,
+                    &format!("people/jane/{n}"),
+                    crate::record::parse_oid(&h).unwrap(),
+                    0o100644,
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            names(&policed, &repo, &mut ptree),
+            vec!["a.gif", "b.png", "c.png"]
+        );
+        try_attach(&mut policed, &repo, &mut ptree, &[("b.png", PNG)]).unwrap();
+        assert_eq!(
+            try_attach(&mut policed, &repo, &mut ptree, &[("d.png", PNG)])
+                .unwrap_err()
+                .code(),
+            "attachment_count_exceeded"
+        );
+        policed
+            .delete_attachment(&ctx, &mut ptree, "jane", "a.gif")
+            .unwrap();
     }
 
     #[test]

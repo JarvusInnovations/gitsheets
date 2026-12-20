@@ -861,10 +861,35 @@ fn sync_branch<'py>(
     Ok(d)
 }
 
+/// A core `ValidationIssue` as the dict shape `ValidationError.issues` uses.
+fn issue_to_py<'py>(
+    py: Python<'py>,
+    issue: gitsheets_core::ValidationIssue,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("path", issue.path)?;
+    d.set_item("message", issue.message)?;
+    d.set_item("source", issue.source.as_str())?;
+    d.set_item("schema_path", issue.schema_path)?;
+    d.set_item("code", issue.code)?;
+    d.set_item("contract", issue.contract)?;
+    d.set_item("record", issue.record)?;
+    if let Some(r) = issue.reference {
+        d.set_item("sheet", r.sheet)?;
+        d.set_item("target", r.target)?;
+        d.set_item("value", r.value)?;
+    }
+    Ok(d)
+}
+
 /// Sheet-aware merge of `theirs` into `ours` (specs/behaviors/merge.md). Returns
-/// `{outcome, ours_commit, theirs_commit, base, tree, commit, merged_records, conflicts}`.
+/// `{outcome, ours_commit, theirs_commit, base, tree, commit, merged_records,
+/// conflicts, issues}`. `trailers` (a list of `(key, value)`) and
+/// `fast_forward=False` shape the merge commit ("Merge commits"); a merge that
+/// would dangle a reference raises `ValidationError` (`reference_unresolved`),
+/// and a dry run returns those issues instead.
 #[pyfunction]
-#[pyo3(signature = (git_dir, ours, theirs, time_seconds, offset_minutes=0, open_root=".", prefer="fail", commit=true, message=None, author=None, committer=None))]
+#[pyo3(signature = (git_dir, ours, theirs, time_seconds, offset_minutes=0, open_root=".", prefer="fail", commit=true, message=None, author=None, committer=None, trailers=None, fast_forward=true))]
 #[allow(clippy::too_many_arguments)]
 fn merge_sheets<'py>(
     py: Python<'py>,
@@ -879,6 +904,8 @@ fn merge_sheets<'py>(
     message: Option<String>,
     author: Option<(String, String)>,
     committer: Option<(String, String)>,
+    trailers: Option<Vec<(String, String)>>,
+    fast_forward: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let prefer = gitsheets_core::Prefer::parse(prefer)
         .ok_or_else(|| PyValueError::new_err(format!("merge_sheets: unknown prefer {prefer:?} — expected 'fail', 'ours', or 'theirs'")))?;
@@ -890,6 +917,8 @@ fn merge_sheets<'py>(
         prefer,
         commit,
         message,
+        trailers: trailers.unwrap_or_default(),
+        fast_forward,
         author: author.map(|(name, email)| CoreAuthor { name, email }),
         committer: committer.map(|(name, email)| CoreAuthor { name, email }),
         time_seconds,
@@ -915,6 +944,11 @@ fn merge_sheets<'py>(
         conflicts.append(cd)?;
     }
     d.set_item("conflicts", conflicts)?;
+    let issues = PyList::empty(py);
+    for issue in r.issues {
+        issues.append(issue_to_py(py, issue)?)?;
+    }
+    d.set_item("issues", issues)?;
     Ok(d)
 }
 

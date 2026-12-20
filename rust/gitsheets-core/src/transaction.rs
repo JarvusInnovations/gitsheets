@@ -757,7 +757,7 @@ pub(crate) fn resolve_author(repo: &gix::Repository, explicit: Option<Author>) -
 const TRAILER_KEY_ERR: &str =
     "does not match HTTP-header style (e.g., \"Subject-Id\", \"Action\")";
 
-fn validate_trailers(trailers: &[(String, String)]) -> Result<()> {
+pub(crate) fn validate_trailers(trailers: &[(String, String)]) -> Result<()> {
     for (key, value) in trailers {
         if !is_http_header_key(key) {
             return Err(Error::TrailerInvalid {
@@ -1353,6 +1353,42 @@ mod tests {
                 &[("Action".into(), "x".into()), ("Reason".into(), "y".into())]
             ),
             "s\n\nAction: x\nReason: y\n"
+        );
+    }
+
+    #[test]
+    fn repeated_trailer_keys_are_written_in_order_and_read_back() {
+        // specs/behaviors/transactions.md "Repeated keys and order".
+        let pairs: Vec<(String, String)> = [
+            ("Action", "record.write"),
+            ("Subject-Type", "people"),
+            ("Subject-Id", "jane"),
+            ("Subject-Type", "events"),
+            ("Subject-Id", "2026/meetup"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        validate_trailers(&pairs).unwrap();
+        let text = format_commit_message("two changes\n", &pairs);
+        assert_eq!(
+            text,
+            "two changes\n\nAction: record.write\nSubject-Type: people\nSubject-Id: jane\nSubject-Type: events\nSubject-Id: 2026/meetup\n"
+        );
+        let parsed = crate::history::parse_message(&text);
+        assert_eq!(parsed.trailers, pairs);
+        assert_eq!(parsed.subject, "two changes");
+    }
+
+    #[test]
+    fn a_repeated_key_with_a_bad_second_value_is_rejected() {
+        let pairs = vec![
+            ("Action".to_string(), "ok".to_string()),
+            ("Action".to_string(), "a\nb".to_string()),
+        ];
+        assert_eq!(
+            validate_trailers(&pairs).unwrap_err().code(),
+            "trailer_invalid"
         );
     }
 

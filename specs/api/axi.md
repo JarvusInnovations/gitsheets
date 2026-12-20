@@ -56,7 +56,7 @@ There is no `--format` flag: stdout is always TOON. A malformed value for any gl
 
 The committing commands are `upsert`, `patch`, `delete`, `rename`, `normalize`, `rollup` (without `--check`), `init`, `infer`, `migrate-config`, `attachment set`, `attachment delete`, and `commit`. Each takes the commit-shape options of [api/transaction.md](transaction.md#commit-shape-additional-parents-replace-empty) as flags; a flag a command does not take is `VALIDATION_ERROR`, like any unknown flag.
 
-- **`--trailer <Key: value>`** (repeatable) → `trailers`. The value is split at the first `:` or `=`; in the `:` form leading whitespace in the value is dropped ([behaviors/transactions.md](../behaviors/transactions.md#trailers-from-the-command-line)). No separator, an empty key, a key that is not HTTP-header style, or the **same key twice** is `TRAILER_INVALID` (exit `1`; the SDK reserves exit `2` for `VALIDATION_ERROR`), before the repository is touched. (The human CLI keeps its older last-value-wins rule for a repeated key; this CLI fails closed instead, because a silently dropped trailer is a lost fact.)
+- **`--trailer <Key: value>`** (repeatable) → `trailers`. The value is split at the first `:` or `=`; in the `:` form leading whitespace in the value is dropped ([behaviors/transactions.md](../behaviors/transactions.md#trailers-from-the-command-line)). No separator, an empty key, or a key that is not HTTP-header style is `TRAILER_INVALID` (exit `1`; the SDK reserves exit `2` for `VALIDATION_ERROR`), before the repository is touched. Every flag is written, in command-line order, so a key given twice writes two trailer lines ([behaviors/transactions.md § Repeated keys and order](../behaviors/transactions.md#repeated-keys-and-order)), as in the human CLI. Before this release a repeated key was `TRAILER_INVALID`: the library could write only one value per key, and a silently dropped trailer is a lost fact.
 - **`--also-parent <commit>`** (repeatable, in order) → `alsoParents`: an [additional parent](../behaviors/transactions.md#additional-parents). One that does not resolve to a commit is `PARENT_NOT_FOUND`. On a record command whose write turns out to be a no-op, no commit is made and the additional parent is not recorded: it rides on a commit, it does not cause one.
 - **`--replace <commit>`** → `replace`: [replace the tip](../behaviors/transactions.md#replacing-the-tip) of the bound branch, which must be `<commit>`. Anything else is `TIP_MISMATCH` and nothing changes; a tip that a remote-tracking ref already contains is `TIP_PUBLISHED`. A record command whose preflight finds nothing to change makes no commit under `--replace` either (rewriting only the tip's message, trailers, or parents is `commit --replace`'s job), and `--also-parent` replaces the tip's extra parents instead of adding to them. A successful replacement adds `replaced: <old tip>` to the output.
 - **`--allow-empty`** (`commit` only) → `allowEmpty`.
@@ -184,7 +184,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 - `attachment list <sheet> <path>` — the record's attachments (`name`, `mime_type`, `hash`).
 - `attachment get <sheet> <path> <name>` — metadata plus base64-encoded content, capped at 64 KiB unless `--full`. Missing is `NOT_FOUND`.
-- `attachment set <sheet> <path> <name> [--file f | --data <text>]` (or bytes on stdin) — sets the attachment in one commit; identical bytes are `result: no-op`.
+- `attachment set <sheet> <path> <name> [--file f | --data <text>]` (or bytes on stdin) — sets the attachment in one commit; identical bytes are `result: no-op`. On a sheet with an [attachment policy](../behaviors/attachments.md#attachment-policy) a refused attachment is `ATTACHMENT_TYPE_REFUSED`, `ATTACHMENT_TOO_LARGE` or `ATTACHMENT_COUNT_EXCEEDED` and nothing is committed.
 - `attachment delete <sheet> <path> [<name>]` — deletes one attachment, or all of the record's when `<name>` is omitted; nothing to delete is `result: no-op`.
 
 See [behaviors/attachments.md](../behaviors/attachments.md).
@@ -269,6 +269,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | --- | --- |
 | `VALIDATION_ERROR` | Usage errors (exit `2`) — see [Exit codes](#exit-codes) |
 | `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema or contract, or a commit left a reference unresolved (`reference_unresolved`); the first issue is in the message, the rest in `help` |
+| `ATTACHMENT_TYPE_REFUSED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_COUNT_EXCEEDED` | `ValidationError` from a sheet's [attachment policy](../behaviors/attachments.md#attachment-policy), by its code; the message names the attachment and the limit |
 | `NOT_FOUND` | `NotFoundError`, or a command's own missing record / attachment / file |
 | `CONFIG_MISSING` | Submodule mode: the data submodule is not set up |
 | `CONFIG_INVALID` | Any other `ConfigError`: a malformed or missing sheet config, a config committed nowhere but the working tree, a bad `--branch` / `--submodule` binding |
@@ -282,7 +283,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | `PATH_TEMPLATE_ERROR` | `PathTemplateError` |
 | `REF_ERROR` | Any other `RefError`; `push` on a detached-`HEAD` binding |
 | `SHEET_DERIVED` | A write to a rollup sheet (`TransactionError` `sheet_derived`) |
-| `TRAILER_INVALID` | A malformed or repeated `--trailer`; also `TransactionError` `trailer_invalid` |
+| `TRAILER_INVALID` | A malformed `--trailer`; also `TransactionError` `trailer_invalid` |
 | `PARENT_NOT_FOUND` | An `--also-parent` that does not resolve to a commit (`RefError` `parent_not_found`) |
 | `TIP_MISMATCH` | `--replace` named a commit that is not the branch tip (`TransactionError` `tip_mismatch`); the message names the expected and actual tips, and the help suggests `gitsheets-axi head` |
 | `TIP_PUBLISHED` | `--replace` on a tip a remote-tracking ref already contains (`TransactionError` `tip_published`) |

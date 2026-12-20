@@ -61,7 +61,7 @@ gitsheets: ValidationError: datasets/bus-routes: organization: "City of Philly" 
 
 In a `repo.transact` the error comes from the commit, after the handler returns. A permissive `sheet.upsert` / `delete` commits immediately, so it throws there.
 
-`repo.merge`, `repo.sync` and plain `git commit` do not run the check.
+`repo.merge` (and `git sheet merge`) runs the same check on the tree it would land, against the branch merged into: a branch that deletes an organization merged with one that adds a dataset naming it is refused with `reference_unresolved`, and nothing moves. A dry run (`commit: false`, `--dry-run`) reports the issues instead. `repo.sync` and plain `git commit` do not run the check.
 
 ## Checking existing data
 
@@ -89,4 +89,4 @@ gitsheets is built for human-scale data, and so is this check. A commit in a rep
 
 ## Not in v1
 
-Expanding references on read, cascade rules, references to another repository, checks at merge and sync, and per-prefix references are not supported yet. Contracts do not carry references.
+Expanding references on read, cascade rules, references to another repository, checks at sync, and per-prefix references are not supported yet. Contracts do not carry references.

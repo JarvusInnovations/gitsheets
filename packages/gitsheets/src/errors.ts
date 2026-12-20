@@ -4,8 +4,12 @@
 export interface ValidationIssue {
   readonly path: string[];
   readonly message: string;
-  /** Which layer raised it: a per-write validation layer, or the commit-time reference pass. */
-  readonly source: 'json-schema' | 'standard-schema' | 'reference';
+  /**
+   * Which layer raised it: a per-write validation layer, the commit-time
+   * reference pass, or a sheet's attachment policy
+   * (specs/behaviors/attachments.md "Attachment policy").
+   */
+  readonly source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
   readonly schemaPath?: string;
   readonly code?: string;
   /** The contract name, when the failing branch is a declared contract composed via `allOf`. */
@@ -31,6 +35,9 @@ const STATUS_BY_CODE = {
   geometry_undeclared: 400,
   validation_failed: 422,
   reference_unresolved: 422,
+  attachment_type_refused: 415,
+  attachment_too_large: 413,
+  attachment_count_exceeded: 422,
   transaction_in_progress: 409,
   transaction_required: 409,
   parent_moved: 409,
@@ -86,7 +93,12 @@ export class ConfigError extends GitsheetsError {
   }
 }
 
-export type ValidationErrorCode = 'validation_failed' | 'reference_unresolved';
+export type ValidationErrorCode =
+  | 'validation_failed'
+  | 'reference_unresolved'
+  | 'attachment_type_refused'
+  | 'attachment_too_large'
+  | 'attachment_count_exceeded';
 
 interface ValidationErrorOptions extends GitsheetsErrorOptions {
   readonly issues: readonly ValidationIssue[];

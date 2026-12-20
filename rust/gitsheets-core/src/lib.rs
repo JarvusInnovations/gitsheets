@@ -46,7 +46,10 @@ pub mod value;
 pub use aggregate::{Aggregates, AggregateSpec, Form};
 pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
-pub use config::{FieldConfig, FormatConfig, FormatKind, ReferenceConfig, SheetConfig, SortDir, SortRule};
+pub use config::{
+    AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind, ReferenceConfig,
+    SheetConfig, SortDir, SortRule,
+};
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
     verify_sheet_contract, ConformanceReport, ContractHashInput, Rung, VerifyMode,
@@ -114,6 +117,32 @@ pub fn example_error(code: &str) -> Option<Error> {
                 }),
             }],
         },
+        "attachment_type_refused" | "attachment_too_large" | "attachment_count_exceeded" => {
+            let issue = ValidationIssue {
+                path: vec!["photo.gif".into()],
+                message: "photo.gif: type image/gif is not allowed (allowed: image/png)".into(),
+                source: IssueSource::Attachment,
+                schema_path: None,
+                code: Some("types".into()),
+                contract: None,
+                record: Some("jane".into()),
+                reference: None,
+            };
+            match code {
+                "attachment_type_refused" => Error::AttachmentTypeRefused {
+                    message: msg,
+                    issues: vec![issue],
+                },
+                "attachment_too_large" => Error::AttachmentTooLarge {
+                    message: msg,
+                    issues: vec![issue],
+                },
+                _ => Error::AttachmentCountExceeded {
+                    message: msg,
+                    issues: vec![issue],
+                },
+            }
+        }
         "transaction_in_progress" => Error::TransactionInProgress { message: msg },
         "transaction_required" => Error::TransactionRequired { message: msg },
         "parent_moved" => Error::ParentMoved { message: msg },

@@ -70,6 +70,16 @@ describe('git sheet commit', () => {
     expect(msg).toContain('Actor: loop');
   });
 
+  it('a repeated --trailer key writes every value in command-line order', async () => {
+    const { h, g } = await repo();
+    const r = await run([
+      ...g, 'commit', '--allow-empty', '--message', 'two',
+      '--trailer', 'Subject-Id: a', '--trailer', 'Subject-Type=people', '--trailer', 'Subject-Id: b',
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect((await h.git('log', '-1', '--format=%B')).stdout.trimEnd()).toBe('two\n\nSubject-Id: a\nSubject-Type: people\nSubject-Id: b');
+  });
+
   it('a bad trailer key exits 69; an unknown extra parent exits 65; a wrong --replace exits 69', async () => {
     const { g, rev } = await repo();
     const tip = await rev('HEAD');

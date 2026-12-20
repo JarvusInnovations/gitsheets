@@ -14,7 +14,7 @@ npm install -g gitsheets-axi
 gitsheets-axi              # session-aware home view
 ```
 
-Requires Node.js ≥ 20 and a `gitsheets`-managed git repository. Lockstep-versioned with the `gitsheets` library on minor (`gitsheets-axi@1.3.x` ↔ `gitsheets@1.3.x`).
+Requires Node.js ≥ 22 and a `gitsheets`-managed git repository. Lockstep-versioned with the `gitsheets` library on minor (`gitsheets-axi@1.3.x` ↔ `gitsheets@1.3.x`).
 
 ## When to use this vs. `gitsheets`
 

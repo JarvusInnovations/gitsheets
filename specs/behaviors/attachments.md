@@ -9,6 +9,8 @@ A record may have any number of **attachments** — binary blobs colocated with 
 - [api/sheet.md](../api/sheet.md) — `getAttachment`, `getAttachments`, `getAttachmentStream`, `setAttachment`, `setAttachments`, `deleteAttachment`, `deleteAttachments`, `attachments` (iterator)
 - [api/repository.md](../api/repository.md) — `readBlobStream`
 - [behaviors/path-templates.md](path-templates.md) — query traversal skips attachment subtrees
+- [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — the optional `[gitsheet.attachments]` policy table
+- [api/errors.md](../api/errors.md) — `attachment_type_refused`, `attachment_too_large`, `attachment_count_exceeded`
 
 ## Storage layout
 
@@ -27,7 +29,7 @@ The record's own file (`<recordPath>.toml`) and the attachment directory (`<reco
 
 Attachment names are simple filenames — no slashes. Nested subdirectories under an attachment directory are reserved for future use; v1.0 attachments are flat per record.
 
-The attachment name typically encodes the type via extension (`.jpg`, `.pdf`, `.zip`). The library does not enforce extension correctness or content-type validation — that's the consumer's responsibility.
+The attachment name typically encodes the type via extension (`.jpg`, `.pdf`, `.zip`). Without an [attachment policy](#attachment-policy) the library does not enforce extension correctness or content-type validation — that's the consumer's responsibility. A sheet that declares a policy has both checked on every attachment write.
 
 ## API
 
@@ -210,9 +212,62 @@ Git handles binary blob diffs by recording before/after blob hashes. Gitsheets' 
 
 For diffing the attachment content itself (image diffs, PDF text extraction), consumers run their own tools against the blob hashes.
 
+## Attachment policy
+
+A sheet may declare limits on the attachments written to its records, in its own config:
+
+```toml
+# .gitsheets/resources.toml
+[gitsheet.attachments]
+maxSize = 5_242_880                               # bytes
+types = ['image/jpeg', 'image/png', 'image/webp']
+maxCount = 6
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `maxSize` | positive integer (bytes) | The largest attachment a write may place |
+| `types` | non-empty array of MIME types from the [type table](#attachment-types) | The types a write may place |
+| `maxCount` | positive integer | The most attachments a write that adds one may leave a record with |
+
+**Absent: no limits**, exactly as before this table existed. **Present: every key is required.** A table that is not a table, a missing or unknown key, a value of the wrong type, a non-positive number, an empty `types`, or a type outside the type table is `ConfigError` (`config_invalid`) naming the key, raised when the sheet is opened, like any other malformed definition (reads included). These are the same keys, types and rules as the HTTP API's policy table, so one table means the same thing to every writer.
+
+### Attachment types
+
+| Type | Extensions | First bytes |
+| --- | --- | --- |
+| `image/jpeg` | `.jpg`, `.jpeg` | `FF D8 FF` |
+| `image/png` | `.png` | `89 50 4E 47 0D 0A 1A 0A` |
+| `image/webp` | `.webp` | `52 49 46 46` (`RIFF`), any four bytes, `57 45 42 50` (`WEBP`) |
+
+An attachment's type is the one its name's extension gives (the text after the last `.`, compared case-insensitively), as the [iterator's `mimeType`](#iterator-api) is inferred, and its bytes must begin with that type's signature. The bytes are never sniffed to choose a type: a PNG named `photo.jpg` is refused, not re-typed. The table is short on purpose: a type joins it when a writer needs it, with its extensions and its signature.
+
+### What is checked
+
+`setAttachment` and `setAttachments`, in every binding and both CLIs (`git sheet upsert --attachment`, `gitsheets-axi attachment set`), inside a transaction or in permissive mode, check each attachment of the call, in the order given, against the policy in the sheet's config as the writer sees it (a transaction's own tree — [api/transaction.md § Read isolation](../api/transaction.md#read-isolation)):
+
+1. **Type.** The name's extension is in the type table and gives a type listed in `types`. Otherwise `attachment_type_refused`.
+2. **Size.** The blob is at most `maxSize` bytes, read from the object header. Otherwise `attachment_too_large`.
+3. **Signature.** The blob begins with its type's first bytes. Otherwise `attachment_type_refused`.
+4. **Count.** When the call adds at least one name the record does not already have, the record's attachments after the call (the names it has plus the new ones) number at most `maxCount`. Otherwise `attachment_count_exceeded`. A call that only replaces existing names never fails this check.
+
+The first failure refuses the **whole call**: nothing from it is staged, and in permissive mode nothing is committed. The error is `ValidationError` with the code above and one issue:
+
+| Issue field | Holds |
+| --- | --- |
+| `path` | `[<attachment name>]` |
+| `source` | `'attachment'` |
+| `code` | The policy key that refused it: `'types'`, `'maxSize'` or `'maxCount'` |
+| `record` | The record's path under the sheet's root |
+| `message` | e.g. `photo.gif: type image/gif is not allowed (allowed: image/jpeg, image/png)`, `photo.jpg: 6291456 bytes is over maxSize 5242880`, `photo.jpg: does not begin with the image/jpeg signature`, `record would hold 7 attachments, over maxCount 6` |
+
+The error message is `<sheet>/<record>: <issue message>`. Raw bytes given to `setAttachment` are written to the object store before they are checked, so a refused write can leave an unreferenced blob until git's garbage collection removes it, as a failed transaction can.
+
+**Only writes are checked.** Attachments already in the tree when a policy is declared, or tightened, stay and stay readable; the policy refuses the next write that would break it, never a write that inherits an earlier violation (the stance [references take](references.md#principles)). Nothing else is checked: `deleteAttachment(s)`, the move of an attachment directory on a record rename ([Move on record rename](#move-on-record-rename)), `tx.writeFile`, merges and syncs, and plain git commits place or move attachments without the policy. `checkRecords` does not report policy violations.
+
 ## Size limits
 
-Gitsheets imposes no inherent size limit. Practical limits come from git itself:
+Without an [attachment policy](#attachment-policy), gitsheets imposes no size limit. Practical limits come from git itself:
 
 - Single blob: git happily stores multi-GB blobs but performance degrades
 - Repo total: git LFS is the conventional answer for large binary repos

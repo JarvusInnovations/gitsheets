@@ -1,6 +1,6 @@
 # gitsheets TypeScript API reference
 
-ESM-only. `import { … } from 'gitsheets'`. Targets Node ≥ 20 / Bun ≥ 1, `strict: true`.
+ESM-only. `import { … } from 'gitsheets'`. Targets Node ≥ 22 / Bun ≥ 1, `strict: true`.
 
 ## Table of contents
 
@@ -96,7 +96,7 @@ Backed by the Rust core's git repository discovery (gix). Fresh-but-initialized 
 | `repo.isAncestor(a, b)` | `Promise<boolean>` (v2.8+) — is commit `a` reachable from `b` |
 | `repo.tag(name, target?, { force? })` | (v2.11+) lightweight tag in-core; existing tag refused unless `force` — use instead of shelling out to `git tag -f` |
 | `repo.listTree(ref, path?)` | (v2.11+) direct entries `{ name, type, mode, hash }` at `<ref>:<path>` or `null` — use instead of `git ls-tree` |
-| `repo.merge({ theirs, ours?, prefer?, commit?, message? })` | `Promise<MergeResult>` (v2.8+) — sheet-aware merge: records changed on both sides are field-merged and written canonically; `prefer: 'fail'` (default) reports conflicts in `result.conflicts` with nothing written, `'ours'` / `'theirs'` resolves field, delete/modify and blob conflicts; `commit: false` = dry run. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run` |
+| `repo.merge({ theirs, ours?, prefer?, commit?, message? })` | `Promise<MergeResult>` (v2.8+) — sheet-aware merge: records changed on both sides are field-merged and written canonically; `prefer: 'fail'` (default) reports conflicts in `result.conflicts` with nothing written, `'ours'` / `'theirs'` resolves field, delete/modify and blob conflicts; `commit: false` = dry run. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run`. (v2.19+) `fastForward: false` always writes a merge commit `[ours, theirs]`; `trailers` (as `transact`) go on it; a merge that would dangle a reference throws `reference_unresolved` with nothing moved, and a dry run lists those in `result.issues` |
 
 ### `repo.transact`
 
@@ -109,7 +109,9 @@ const result = await repo.transact(
     author: { name: 'Jane', email: 'jane@x.org' },
     committer: { name: 'Jane', email: 'jane@x.org' },  // default: author
     message: 'janedoe: POST /api/users',
-    trailers: { 'X-Request-Id': 'req-123' },  // appended per git-interpret-trailers
+    trailers: { 'X-Request-Id': 'req-123' },  // appended per git-interpret-trailers, in order
+    // (v2.19+) or an ordered array that may repeat a key:
+    // trailers: [{ key: 'Subject-Id', value: 'a' }, { key: 'Subject-Id', value: 'b' }],
     branch: 'refs/heads/main',       // ref to advance on success
   },
   async (tx: Transaction) => {
@@ -213,6 +215,11 @@ const blob = await sheet.getAttachment(record, 'avatar.jpg');
 const map = await sheet.getAttachments(record);          // Map of name → BlobHandle { hash, size, read(), stream() } (size + stream() v2.8+)
 
 await sheet.deleteAttachment(record, 'avatar.jpg');      // throws if missing
+```
+
+(v2.19+) A sheet's `[gitsheet.attachments]` table (`maxSize` bytes, `types` from `image/jpeg` · `image/png` · `image/webp`, `maxCount`; all three required) binds every `setAttachment(s)`: type by the name's extension plus the file's first bytes, size, and no added name past `maxCount`. Refusals are `ValidationError` `attachment_type_refused` (415) / `attachment_too_large` (413) / `attachment_count_exceeded` (422), nothing staged. No table, no limits; existing attachments stay.
+
+```typescript
 await sheet.deleteAttachments(record);                   // no-op if no attachment dir
 
 for await (const { name, mimeType, blob } of sheet.attachments(record)) {

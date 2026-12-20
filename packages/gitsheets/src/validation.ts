@@ -193,7 +193,9 @@ export function coreReportIssueToIssue(issue: {
     path: issue.path,
     message: issue.message,
     source:
-      issue.source === 'standard-schema' || issue.source === 'reference' ? issue.source : 'json-schema',
+      issue.source === 'standard-schema' || issue.source === 'reference' || issue.source === 'attachment'
+        ? issue.source
+        : 'json-schema',
   };
   for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'value'] as const) {
     const v = issue[key];

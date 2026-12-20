@@ -21,7 +21,7 @@ operation on a `Repository` (or `Sheet`/`Transaction`).
 | `--commit-to <ref>` | derived from `--ref` | — |
 | `--message <msg>` | auto-generated | — |
 | `--author-name <name>`, `--author-email <email>` | git config | — |
-| `--trailer <Key>=<value>` (repeatable) | none | — |
+| `--trailer <Key>=<value>` (repeatable; written in order, a key may repeat) | none | — |
 
 `--prefix` scopes records to a sub-tree under each sheet's configured root —
 useful for multi-tenant deployments where one git repo holds many tenants
@@ -117,7 +117,7 @@ Flags:
 - `--format <json|toml|csv>` — input format. Default: inferred from extension (`*.toml` → TOML, `*.csv` → CSV), otherwise JSON.
 - `--encoding <enc>` — encoding for file/stdin input. Default `utf8`. Accepts any Node `BufferEncoding`.
 - `--delete-missing` — **DESTRUCTIVE**: full-replace mode. After upserting every input record, deletes any record in the sheet whose path isn't in the input set, in the same transaction. If validation fails on any input record, the whole transaction rolls back and the tree is unchanged.
-- `--attachment <name>=<source>` (repeatable) — attach a file alongside the (single) upserted record in the same transaction. `<source>` is a file path (relative to the input file's directory, or cwd when input is stdin) or `-` for stdin (only one `-` per command). Requires a single-record input set.
+- `--attachment <name>=<source>` (repeatable) — attach a file alongside the (single) upserted record in the same transaction. `<source>` is a file path (relative to the input file's directory, or cwd when input is stdin) or `-` for stdin (only one `-` per command). Requires a single-record input set. On a sheet with an attachment policy (`[gitsheet.attachments]`, see the [API reference](api.md#attachments)) a refused attachment exits 22 and nothing is committed, the record included.
 
 ```bash
 gitsheets upsert users '{"slug":"jane"}' \
@@ -340,9 +340,13 @@ gitsheets merge import                      # into the default branch
 gitsheets merge import --into published     # into another branch
 gitsheets merge import --dry-run            # report the merged tree, move nothing
 gitsheets merge import --prefer theirs      # resolve field / delete-modify / blob conflicts for one side
+gitsheets merge import --no-ff --message 'Accept import' \
+  --trailer 'Action: import.accept' --trailer 'Actor-Slug: jane'   # always a merge commit, with trailers
 ```
 
-Without `--prefer`, any conflict is listed on stderr (`merge conflict: <path> (field <name> | delete-modify | blob)`) and the command exits 1 with nothing written. Up-to-date and fast-forward cases are reported as such.
+Without `--prefer`, any conflict is listed on stderr (`merge conflict: <path> (field <name> | delete-modify | blob)`) and the command exits 1 with nothing written. Up-to-date and fast-forward cases are reported as such. `--no-ff` writes a merge commit even when the merge could fast-forward; `--message`, `--trailer` and `--author-*` shape that commit and are unused when none is written. `--also-parent` and `--replace` are refused (exit 2).
+
+A merge that would leave a [reference](references.md) dangling (one side deletes a record the other side's new record names) writes nothing and exits 22, listing each issue on stderr; `--dry-run` reports the same issues and exits 22 too.
 
 ### `gitsheets merge-driver <base> <ours> <theirs> <path>`
 
@@ -416,7 +420,8 @@ gitsheets submodule init data        # fresh clone of the superproject
 
 Commit without writing a record: `--allow-empty` for an empty commit, `--replace <tip>` to
 commit in place of the branch tip (which must be `<tip>`), or both. `--message` is required.
-Every mutating command also takes `--trailer 'Key: value'` (or `Key=Value`),
+Every mutating command also takes `--trailer 'Key: value'` (or `Key=Value`; repeatable, written in
+command-line order, so a key given twice writes two lines),
 `--also-parent <commit>` (an extra parent; gitsheets attaches no behaviour to it), and
 `--replace <tip>`. These have no environment variable.
 
@@ -451,6 +456,11 @@ forced. Prints `pushed <hash>` or `up-to-date <hash>`.
 | 70 | `IndexError` |
 
 Per [`specs/api/cli.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/cli.md#exit-codes).
+
+Output through a pipe is whole: `gitsheets query places --format=geojson | jq .` gets the
+same bytes as a redirect to a file. A reader that stops early, such as `| head`, is not an
+error: the command finishes, a write command still commits, and the exit code is the
+command's own.
 
 ## Error output
 

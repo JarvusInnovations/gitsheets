@@ -86,6 +86,95 @@ describe('commit shape', () => {
     }
   });
 
+  describe('repeated trailer keys (specs/behaviors/transactions.md "Repeated keys and order")', () => {
+    const PAIRS = [
+      { key: 'Action', value: 'record.write' },
+      { key: 'Subject-Type', value: 'people' },
+      { key: 'Subject-Id', value: 'jane' },
+      { key: 'Subject-Type', value: 'events' },
+      { key: 'Subject-Id', value: '2026/meetup' },
+    ];
+
+    it('writes an array of pairs in order, repeats kept, and readCommit returns the same array', async () => {
+      const { local, repo } = await world();
+      const r = await repo.transact({ message: 'two changes\n', trailers: PAIRS, allowEmpty: true }, empty);
+      const head = await repo.readCommit();
+      expect(head!.hash).toBe(r.commitHash);
+      expect(head!.trailers).toEqual(PAIRS);
+      const raw = (await local.git('cat-file', 'commit', r.commitHash!)).stdout;
+      expect(raw.endsWith(
+        '\ntwo changes\n\nAction: record.write\nSubject-Type: people\nSubject-Id: jane\nSubject-Type: events\nSubject-Id: 2026/meetup\n',
+      )).toBe(true);
+      // git's own trailer parser reads the same pairs in the same order.
+      const body = (await local.git('log', '-1', '--format=%B', r.commitHash!)).stdout;
+      const parsed = await new Promise<string>((resolve, reject) => {
+        const child = execFile('git', ['interpret-trailers', '--parse'], { cwd: local.path }, (err, out) =>
+          err ? reject(err) : resolve(out),
+        );
+        child.stdin!.end(body);
+      });
+      expect(parsed).toBe(PAIRS.map((p) => `${p.key}: ${p.value}\n`).join(''));
+    });
+
+    it('the record form writes the bytes it always has', async () => {
+      const { local, repo } = await world();
+      const r = await repo.transact(
+        {
+          message: 'cycle 1',
+          trailers: { 'Cycle-Id': '1', State: 'running' },
+          allowEmpty: true,
+          author: { name: 'Pin', email: 'pin@x.org' },
+        },
+        empty,
+      );
+      const raw = (await local.git('cat-file', 'commit', r.commitHash!)).stdout;
+      expect(raw.endsWith('\ncycle 1\n\nCycle-Id: 1\nState: running\n')).toBe(true);
+      expect((await repo.readCommit())!.trailers).toEqual([
+        { key: 'Cycle-Id', value: '1' },
+        { key: 'State', value: 'running' },
+      ]);
+    });
+
+    it('an empty array writes no trailers', async () => {
+      const { local, repo } = await world();
+      const r = await repo.transact({ message: 'plain', trailers: [], allowEmpty: true }, empty);
+      expect((await local.git('log', '-1', '--format=%B', r.commitHash!)).stdout).toBe('plain\n\n');
+      expect((await repo.readCommit())!.trailers).toEqual([]);
+    });
+
+    it('a commit\'s trailers copy into a new commit unchanged', async () => {
+      const { repo } = await world();
+      await repo.transact({ message: 'a', trailers: PAIRS, allowEmpty: true }, empty);
+      const first = await repo.readCommit();
+      await repo.transact({ message: 'b', trailers: first!.trailers, allowEmpty: true }, empty);
+      expect((await repo.readCommit())!.trailers).toEqual(PAIRS);
+    });
+
+    it('a malformed array entry, key, or value is trailer_invalid before anything is written', async () => {
+      const { local, repo } = await world();
+      const tip = (await local.git('rev-parse', 'HEAD')).stdout.trim();
+      const bad: unknown[] = [
+        [{ key: 'bad key', value: 'v' }],
+        [{ key: 'Action', value: 'a\nb' }],
+        [{ key: 'Action', value: 'ok' }, { key: 'Action', value: 'x\ry' }],
+        [{ key: 'Action' }],
+        [{ value: 'v' }],
+        ['Action: x'],
+        [null],
+        'Action: x',
+        42,
+      ];
+      for (const trailers of bad) {
+        const err = await repo
+          .transact({ message: 'x', trailers: trailers as never, allowEmpty: true }, empty)
+          .catch((e: unknown) => e);
+        expect(err, JSON.stringify(trailers)).toBeInstanceOf(TransactionError);
+        expect((err as TransactionError).code).toBe('trailer_invalid');
+      }
+      expect((await local.git('rev-parse', 'HEAD')).stdout.trim()).toBe(tip);
+    });
+  });
+
   it('an unresolvable additional parent is parent_not_found', async () => {
     const { repo } = await world();
     const err = await repo

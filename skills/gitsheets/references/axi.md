@@ -349,12 +349,12 @@ Manage binary blobs colocated with records. Subcommands:
 | --- | --- |
 | `list <sheet> <path>` | Table of attachment names + mime types + blob hashes |
 | `get <sheet> <path> <name>` | Base64-encoded content + metadata; truncated at ~64 KB unless `--full` |
-| `set <sheet> <path> <name> [--file f / --data t / stdin]` | Idempotent on byte-match |
+| `set <sheet> <path> <name> [--file f / --data t / stdin]` | Idempotent on byte-match. (v2.19+) A sheet's `[gitsheet.attachments]` policy can refuse it: `ATTACHMENT_TYPE_REFUSED` / `ATTACHMENT_TOO_LARGE` / `ATTACHMENT_COUNT_EXCEEDED` |
 | `delete <sheet> <path> [<name>]` | Delete one (idempotent on already-missing) or all if name omitted |
 
 ### `gitsheets-axi commit` / `head` / commit-shape flags (v2.15+)
 
-Every committing command takes `--trailer 'Key: value'`, `--also-parent <commit>`, `--replace <tip>`. `commit --message m [--allow-empty] [--replace <tip>]` commits with no record change; `head [<commit>] [--json-out]` shows the tip (parents, trailers one per row). `push --to <commit>` publishes only up to a commit, so an open tip can keep being replaced. Codes: `TRAILER_INVALID`, `PARENT_NOT_FOUND`, `TIP_MISMATCH`, `TIP_PUBLISHED`.
+Every committing command takes `--trailer 'Key: value'`, `--also-parent <commit>`, `--replace <tip>`. `commit --message m [--allow-empty] [--replace <tip>]` commits with no record change; `head [<commit>] [--json-out]` shows the tip (parents, trailers one per row). `push --to <commit>` publishes only up to a commit, so an open tip can keep being replaced. Codes: `TRAILER_INVALID`, `PARENT_NOT_FOUND`, `TIP_MISMATCH`, `TIP_PUBLISHED`. (v2.19+) `--trailer` may repeat a key: every flag is written, in order.
 
 ### `gitsheets-axi push [--remote r] [--branch b]`
 

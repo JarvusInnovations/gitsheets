@@ -40,6 +40,7 @@ export type {
   AggregatesSpec,
   AggregateOptions,
   RollupConfig,
+  AttachmentPolicy,
   MaterializeResult,
   RollupStatusEntry,
   DiffStatus,
@@ -105,6 +106,8 @@ export type {
 export { Transaction } from './transaction.js';
 export type {
   Author,
+  Trailer,
+  Trailers,
   TransactionOptions,
   TransactionResult,
   TransactionHandler,

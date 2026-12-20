@@ -11,7 +11,8 @@ import { joinBlocks, renderObject } from '../output/render.js';
  * only, never an environment variable or git config.
  */
 export interface CommitShape {
-  trailers: Record<string, string>;
+  /** `--trailer` flags, in command-line order; a key may repeat. */
+  trailers: Array<{ key: string; value: string }>;
   alsoParents: string[];
   replace: string | undefined;
   allowEmpty: boolean;
@@ -47,7 +48,7 @@ export function takeCommitFlags(
   args: readonly string[],
   opts: { allowEmpty: boolean },
 ): { rest: string[]; shape: CommitShape } {
-  const shape: CommitShape = { trailers: {}, alsoParents: [], replace: undefined, allowEmpty: false };
+  const shape: CommitShape = { trailers: [], alsoParents: [], replace: undefined, allowEmpty: false };
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -75,12 +76,7 @@ export function takeCommitFlags(
     }
     if (name === '--trailer') {
       const [key, v] = parseTrailer(value);
-      if (Object.hasOwn(shape.trailers, key)) {
-        throw new AxiError(`--trailer ${key} given twice`, 'TRAILER_INVALID', [
-          'Each trailer key may appear once per command',
-        ]);
-      }
-      shape.trailers[key] = v;
+      shape.trailers.push({ key, value: v });
     } else if (name === '--also-parent') {
       shape.alsoParents.push(value);
     } else {
@@ -93,8 +89,8 @@ export function takeCommitFlags(
 
 /** The `repo.transact` options a shape adds. */
 export function shapeOptions(shape: CommitShape): Partial<TransactionOptions> {
-  const out: { trailers?: Record<string, string>; alsoParents?: string[]; replace?: string; allowEmpty?: boolean } = {};
-  if (Object.keys(shape.trailers).length > 0) out.trailers = shape.trailers;
+  const out: { trailers?: Array<{ key: string; value: string }>; alsoParents?: string[]; replace?: string; allowEmpty?: boolean } = {};
+  if (shape.trailers.length > 0) out.trailers = shape.trailers;
   if (shape.alsoParents.length > 0) out.alsoParents = shape.alsoParents;
   if (shape.replace !== undefined) out.replace = shape.replace;
   if (shape.allowEmpty) out.allowEmpty = true;
@@ -135,6 +131,13 @@ export function withCommitShape(fn: CommandFn): CommandFn {
   };
 }
 
+/** Either shape of `trailers` as ordered pairs (the library validates them). */
+function trailerPairs(trailers: TransactionOptions['trailers']): Array<{ key: string; value: string }> {
+  if (trailers === undefined) return [];
+  if (Array.isArray(trailers)) return [...(trailers as ReadonlyArray<{ key: string; value: string }>)];
+  return Object.entries(trailers as Readonly<Record<string, string>>).map(([key, value]) => ({ key, value }));
+}
+
 function shapeRepo(
   repo: Repository,
   extra: Partial<TransactionOptions>,
@@ -144,7 +147,9 @@ function shapeRepo(
     get(target, prop) {
       if (prop === 'transact') {
         return async (opts: TransactionOptions, handler: Parameters<Repository['transact']>[1]) => {
-          const r = await target.transact({ ...opts, ...extra, trailers: { ...(opts.trailers ?? {}), ...(extra.trailers ?? {}) } }, handler);
+          // The command's own trailers first, then the flags', in order.
+          const trailers = [...trailerPairs(opts.trailers), ...trailerPairs(extra.trailers)];
+          const r = await target.transact({ ...opts, ...extra, trailers }, handler);
           if (r.replacedCommitHash) onReplaced(r.replacedCommitHash);
           return r;
         };

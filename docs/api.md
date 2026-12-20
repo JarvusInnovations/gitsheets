@@ -105,7 +105,7 @@ const store = await openStore(repo, {
 | `repo.isAncestor(a, b)` | `Promise<boolean>` — is commit `a` reachable from `b` |
 | `repo.tag(name, target?, { force? })` | Lightweight tag (default target: the default branch's tip, `HEAD` when bound to a detached `HEAD`); refuses an existing tag unless `force` — `git tag -f` without the spawn |
 | `repo.listTree(ref, path?)` | Direct entries `{ name, type, mode, hash }` of the tree at `<ref>:<path>`, or `null` — `git ls-tree` without the spawn |
-| `repo.merge({ theirs, ours?, prefer?, commit? })` | Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow `prefer` (`fail` · `ours` · `theirs`) or are reported in the result, never thrown. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run` |
+| `repo.merge({ theirs, ours?, prefer?, commit?, fastForward?, message?, trailers?, author?, committer? })` | Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow `prefer` (`fail` · `ours` · `theirs`) or are reported in the result, never thrown. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run`. `fastForward: false` writes a merge commit `[ours, theirs]` even when it could fast-forward; `trailers` (as `transact` takes them) go on the merge commit. Runs the [reference check](references.md) on the tree it would land: a dangling reference throws `reference_unresolved` and nothing moves; a dry run returns the issues in `result.issues` |
 | `repo.refresh()` | Rebind every live Sheet to the default branch's current tree — for out-of-band ref movement (a successful `transact` and `repo.sync()` auto-refresh) |
 | `repo.branch` | The default branch's short name, or `null` when bound to a detached `HEAD` |
 | `repo.submodule` | Submodule mode: the submodule's path (`'data'`), or `null` |
@@ -161,6 +161,17 @@ All write methods route through a transaction — permissive mode auto-opens one
 | `sheet.getAttachmentStream(recordOrPath, name)` | `Promise<Readable \| null>` — stream an attachment's bytes without materializing the record |
 | `sheet.setAttachment(record, name, content)` | Add or replace — `content` may be raw bytes (`Buffer`/`Uint8Array`), a UTF-8 `string`, or a `BlobHandle` |
 | `sheet.setAttachments(record, map)` | Bulk variant; values accept the same types, mixed freely |
+
+A sheet may limit what is attached to its records with an attachment policy in its config. Every `setAttachment(s)` is checked against it, in every binding and both CLIs, and refused whole before anything is staged:
+
+```toml
+[gitsheet.attachments]
+maxSize = 5_242_880                               # bytes
+types = ['image/jpeg', 'image/png', 'image/webp'] # by the name's extension, checked against the file's first bytes
+maxCount = 6                                      # a write may not add a name past this
+```
+
+Refusals are `ValidationError` with code `attachment_type_refused` (415), `attachment_too_large` (413) or `attachment_count_exceeded` (422) and one issue (`source: 'attachment'`). Without the table there are no limits; a malformed table is `config_invalid` when the sheet opens. Attachments already in the tree stay. `SheetConfig.attachments` carries the parsed policy.
 | `sheet.deleteAttachment(record, name)` | Remove a single attachment; throws `NotFoundError` if missing |
 | `sheet.deleteAttachments(record)` | Remove all attachments; idempotent no-op when no attachment dir |
 | `sheet.attachments(record)` | `AsyncGenerator<AttachmentEntry>` yielding `{name, mimeType, blob}` with `.read()` / `.stream()` |
@@ -258,7 +269,7 @@ total = { sum = 'amountCents' }
 | `tx.writeFile(path, content)` | Stage a raw file (repo-root-relative; `string` as UTF-8 or `Buffer`/`Uint8Array`) in the same commit as record changes — sheet configs, contracts, fixtures. Returns a `BlobHandle`. Not validated or normalized |
 | `tx.deleteFile(path)` | Remove a raw file; returns whether it existed (a miss leaves the tx unmutated) |
 
-`repo.transact` options: `parent` (ref or hash; default HEAD; **`null` for an orphan root commit** — empty start, no parents, always commits, `branch` created and must not exist), `branch` (ref to advance; **created if absent**), `author`, `committer`, `message`, `trailers`, and three that shape the commit itself:
+`repo.transact` options: `parent` (ref or hash; default HEAD; **`null` for an orphan root commit** — empty start, no parents, always commits, `branch` created and must not exist), `branch` (ref to advance; **created if absent**), `author`, `committer`, `message`, `trailers` (a record, or an ordered array of `{ key, value }` that may repeat a key, written in order: `[{ key: 'Subject-Id', value: 'a' }, { key: 'Subject-Id', value: 'b' }]`), and three that shape the commit itself:
 
 - `alsoParents: string[]` — extra parents after the first (each must be a commit; `parent_not_found` otherwise). A later parent here records lineage, "this truth was built on top of the world of that truth"; gitsheets attaches no behaviour to it, and `sync` / `merge` are not for a branch that carries them.
 - `replace: string` — commit in place of the branch tip, which must be this commit (`tip_mismatch`, carrying `expected` / `actual`). Refused when a remote-tracking ref already has the tip (`tip_published`) or this repository's push daemon is running (`replace_daemon_running`). Starts from the tip's tree and keeps its parents unless `alsoParents` is given.
@@ -339,7 +350,7 @@ Subclasses:
 | Class | Common codes |
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
-| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit, when a [reference](references.md) names nothing or a removed target is still referenced |
+| `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit or on `repo.merge`, when a [reference](references.md) names nothing or a removed target is still referenced; `attachment_type_refused` / `attachment_too_large` / `attachment_count_exceeded` when a sheet's attachment policy refuses an attachment |
 | `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held` |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
 | `RefError` | `ref_not_found`, `not_an_ancestor` |

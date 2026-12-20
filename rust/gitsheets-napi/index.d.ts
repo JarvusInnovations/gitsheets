@@ -573,6 +573,10 @@ export interface JsMergeOptions {
   /** Default true; false writes the tree and moves nothing. */
   commit?: boolean
   message?: string
+  /** Trailers for the merge commit, in order (a key may repeat). */
+  trailers?: Array<JsTrailer>
+  /** Default true; false writes a merge commit instead of fast-forwarding. */
+  fastForward?: boolean
   author?: JsAuthor
   committer?: JsAuthor
   timeSeconds: number
@@ -594,6 +598,8 @@ export interface JsMergeResult {
   commit?: string
   mergedRecords: Array<string>
   conflicts: Array<JsMergeConflict>
+  /** Dry run: the reference pass's issues on the tree that would land. */
+  issues: Array<JsValidationIssue>
 }
 /**
  * Sheet-aware merge of `theirs` into `ours` — record files changed on both
