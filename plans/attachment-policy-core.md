@@ -128,22 +128,22 @@ introspection.
 
 ## Validation
 
-- [ ] A sheet with the table refuses an oversized, mistyped (extension), or
+- [x] A sheet with the table refuses an oversized, mistyped (extension), or
       mis-signed attachment, and a surplus one, with
       `attachment_too_large` / `attachment_type_refused` /
       `attachment_count_exceeded`, from Node, Python, `git sheet upsert
       --attachment` and `gitsheets-axi attachment set`, and nothing is
       staged or committed.
-- [ ] A call that only replaces existing names on a record already over
+- [x] A call that only replaces existing names on a record already over
       `maxCount` succeeds; one that adds a name is refused.
-- [ ] Attachments that break a newly declared policy stay readable; the sheet
+- [x] Attachments that break a newly declared policy stay readable; the sheet
       still reads and takes record writes.
-- [ ] A malformed table (missing key, unknown key, wrong type, non-positive,
+- [x] A malformed table (missing key, unknown key, wrong type, non-positive,
       empty `types`, unknown type) is `config_invalid` naming the key at
       sheet open.
-- [ ] A sheet without the table behaves exactly as today (the existing
+- [x] A sheet without the table behaves exactly as today (the existing
       attachment suites pass unchanged).
-- [ ] The policy read in a transaction is the transaction tree's config (a
+- [x] The policy read in a transaction is the transaction tree's config (a
       table staged with `tx.writeFile` before the sheet is first used binds
       that transaction).
 
@@ -157,4 +157,41 @@ introspection.
 
 ## Notes
 
+- The author agreed on 2026-12-20 ("yes to all five", recommendation 4:
+  attachment limits bind in the core when a sheet declares them, size and
+  type). That was the `awaits:` entry on #397.
+- The core carries its own three-row type table; the TypeScript
+  `MIME_BY_EXT` stays iterator sugar.
+- Count rule differs from the API spec's literal text on #397 ("after the
+  write ... at most maxCount"): the library refuses only a call that adds a
+  name, so a record over a newly tightened limit can still have an
+  attachment replaced. #397 should adopt the library's rule or state why the
+  API is stricter.
+- Found while testing: `gitsheets-axi attachment set --file` (and stdin)
+  re-encoded binary bytes as UTF-8, corrupting every image. Fixed on this
+  branch (`fix(axi)`), as the policy's signature check made it fail.
+- **Release order.** The Rust core changed on this branch (merge, config,
+  errors, sheet), so: merge the PR → tag `core-napi-v0.15.0` on `develop` (do
+  not bump the napi manifests first) → wait for the 7 packages on npm → PR the
+  manifest sync (`rust/gitsheets-napi` version and `optionalDependencies`,
+  `npm/*/package.json`, `packages/gitsheets`' `@gitsheets/core-napi` range to
+  `^0.15.0`, lockfile) → merge → the `Release: v2.19.0` PR for `gitsheets` and
+  `gitsheets-axi`. Python: bump `rust/gitsheets-py/Cargo.toml` to `0.12.0` on
+  `develop`, then tag `py-v0.12.0` from a commit where `rust-core.yml` is
+  green. Version numbers are the expected next ones, not yet decided.
+- **Checks run** on the branch (Node 22.23.4, Rust 1.99.1, local release
+  addon): `cargo build --workspace --all-targets`, `cargo test -p
+  gitsheets-core` (441 passed), `cargo clippy --workspace --all-targets -D
+  warnings` (clean), napi `npm test` (167 passed), Python wheel + `pytest
+  tests/` in a scratch uv venv (154 passed, cross-binding parity included),
+  workspace `npm run build`, `npm run type-check`, `npm test` (gitsheets 768,
+  gitsheets-axi 202 passed), `specops next`, `git diff --check`. CI itself has
+  not run: nothing is pushed.
+- **Closeout pending.** `status` stays `in-progress` until a PR number exists;
+  the closeout commit then sets `done` and `pr:`.
+
 ## Follow-ups
+
+- Tracked as: `tx.writeFile` can place a file inside an attachment directory
+  without the policy, and a rename that merges attachment directories is not
+  counted; both are stated in specs/behaviors/attachments.md as unchecked.

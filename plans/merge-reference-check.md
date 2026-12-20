@@ -112,19 +112,19 @@ for. The alternative, a new `conflict` kind, would mix reference issues into
 
 ## Validation
 
-- [ ] A merge of a side that deletes a target with a side that adds a referrer
+- [x] A merge of a side that deletes a target with a side that adds a referrer
       is refused with `reference_unresolved` (issues name the referrer, field
       and value), and neither the branch nor any object reachable from a ref
       changes.
-- [ ] The same merge with `commit: false` returns `outcome: 'dry-run'` and the
+- [x] The same merge with `commit: false` returns `outcome: 'dry-run'` and the
       issues in `issues`; a clean dry run has `issues: []`.
-- [ ] A dangling reference already present on `ours`, in a record the merge
+- [x] A dangling reference already present on `ours`, in a record the merge
       does not change, does not refuse the merge.
-- [ ] A fast-forward (and a refused fast-forward) to a `theirs` whose tree
+- [x] A fast-forward (and a refused fast-forward) to a `theirs` whose tree
       dangles relative to `ours` is refused, and the branch does not move.
-- [ ] A repository with no reference declarations merges exactly as before
+- [x] A repository with no reference declarations merges exactly as before
       (every existing merge test unchanged).
-- [ ] Node and Python raise the same code with the same issues; `git sheet
+- [x] Node and Python raise the same code with the same issues; `git sheet
       merge` exits 22 for a refusal and for a dry run with issues.
 
 ## Risks / unknowns
@@ -139,4 +139,38 @@ for. The alternative, a new `conflict` kind, would mix reference issues into
 
 ## Notes
 
+- The author agreed on 2026-12-20 ("yes to all five", recommendation 3:
+  `repo.merge` checks references before it merges). That was the `awaits:`
+  entry on #397. The merge half of the deferred entry is promoted; the entry
+  is now "Reference checks on sync".
+- `reference::run_pass` is tree-based, so the merge calls it directly
+  (`reference_check` in `merge.rs`) with `ours`' tree as the old side. No
+  change to the pass itself.
+- A raw dangling commit for tests has to be made with git plumbing: a
+  transaction's own pass refuses it, which is the point.
+- **Release order.** The Rust core changed on this branch (merge, config,
+  errors, sheet), so: merge the PR → tag `core-napi-v0.15.0` on `develop` (do
+  not bump the napi manifests first) → wait for the 7 packages on npm → PR the
+  manifest sync (`rust/gitsheets-napi` version and `optionalDependencies`,
+  `npm/*/package.json`, `packages/gitsheets`' `@gitsheets/core-napi` range to
+  `^0.15.0`, lockfile) → merge → the `Release: v2.19.0` PR for `gitsheets` and
+  `gitsheets-axi`. Python: bump `rust/gitsheets-py/Cargo.toml` to `0.12.0` on
+  `develop`, then tag `py-v0.12.0` from a commit where `rust-core.yml` is
+  green. Version numbers are the expected next ones, not yet decided.
+- **Checks run** on the branch (Node 22.23.4, Rust 1.99.1, local release
+  addon): `cargo build --workspace --all-targets`, `cargo test -p
+  gitsheets-core` (441 passed), `cargo clippy --workspace --all-targets -D
+  warnings` (clean), napi `npm test` (167 passed), Python wheel + `pytest
+  tests/` in a scratch uv venv (154 passed, cross-binding parity included),
+  workspace `npm run build`, `npm run type-check`, `npm test` (gitsheets 768,
+  gitsheets-axi 202 passed), `specops next`, `git diff --check`. CI itself has
+  not run: nothing is pushed.
+- **Closeout pending.** `status` stays `in-progress` until a PR number exists;
+  the closeout commit then sets `done` and `pr:`.
+
 ## Follow-ups
+
+- Tracked as: schema validation of field-merged records on merge is still
+  the caller's (`checkRecords` on the dry run's tree); the HTTP API's accept
+  keeps that half of its check. A core option for it would be a new
+  decision.

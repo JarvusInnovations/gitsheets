@@ -114,27 +114,27 @@ neither), `merged_records` empty, `base` = `ours`.
 
 ## Validation
 
-- [ ] With `fastForward: false`, merging a descendant writes a two-parent
+- [x] With `fastForward: false`, merging a descendant writes a two-parent
       merge commit `[ours, theirs]` whose tree is `theirs`' tree, moves `ours`
       to it by compare-and-swap, and returns `outcome: 'merged'`.
-- [ ] With `fastForward: false` and `commit: false`, the outcome is `dry-run`
+- [x] With `fastForward: false` and `commit: false`, the outcome is `dry-run`
       with `theirs`' tree and nothing moves; on an up-to-date merge it is
       `up-to-date`.
-- [ ] `trailers` on a merge are validated as on a transaction
+- [x] `trailers` on a merge are validated as on a transaction
       (`trailer_invalid`, nothing written), written in order with repeats, and
       read back by `readCommit`.
-- [ ] Without `trailers`, a merge commit's message bytes are exactly what they
+- [x] Without `trailers`, a merge commit's message bytes are exactly what they
       were (default message and a caller's message without a trailing
       newline).
-- [ ] With no `author`, Node's merge commit author is git config's
+- [x] With no `author`, Node's merge commit author is git config's
       `user.name` / `user.email`, as `repo.transact`'s; `committer` defaults to
       `author`.
-- [ ] Default options leave every existing merge test unchanged (fast-forward
+- [x] Default options leave every existing merge test unchanged (fast-forward
       still fast-forwards).
-- [ ] `git sheet merge <b> --no-ff --trailer 'Action: x'` writes the merge
+- [x] `git sheet merge <b> --no-ff --trailer 'Action: x'` writes the merge
       commit with the trailer; `--also-parent` / `--replace` / `--allow-empty`
       exit 2.
-- [ ] Node and Python write byte-identical merge commits for the same inputs.
+- [x] Node and Python write byte-identical merge commits for the same inputs.
 
 ## Risks / unknowns
 
@@ -148,4 +148,38 @@ neither), `merged_records` empty, `base` = `ours`.
 
 ## Notes
 
+- The author agreed on 2026-12-20 ("yes to all five", recommendation 1:
+  accepting a submission is a real merge commit carrying the submission's
+  trailers). That was the `awaits:` entry on #397.
+- One `write_merge_commit` in `merge.rs` serves the record-level merge and
+  the refused fast-forward. A merge commit for a refused fast-forward
+  reports `base` = `ours` and no merged records.
+- Node's merge now resolves a missing author with `resolveAuthor` (as
+  `transact`), so the one-time "no commit author" warning can print on a
+  merge too. Python keeps the core's resolution (gix's view of git config).
+- `git sheet merge` refuses `--also-parent` / `--replace` in `runMerge`
+  (a `CliUsageError`, exit 2), not in the yargs `.check`, because the human
+  CLI's command-level checks exit 1.
+- **Release order.** The Rust core changed on this branch (merge, config,
+  errors, sheet), so: merge the PR → tag `core-napi-v0.15.0` on `develop` (do
+  not bump the napi manifests first) → wait for the 7 packages on npm → PR the
+  manifest sync (`rust/gitsheets-napi` version and `optionalDependencies`,
+  `npm/*/package.json`, `packages/gitsheets`' `@gitsheets/core-napi` range to
+  `^0.15.0`, lockfile) → merge → the `Release: v2.19.0` PR for `gitsheets` and
+  `gitsheets-axi`. Python: bump `rust/gitsheets-py/Cargo.toml` to `0.12.0` on
+  `develop`, then tag `py-v0.12.0` from a commit where `rust-core.yml` is
+  green. Version numbers are the expected next ones, not yet decided.
+- **Checks run** on the branch (Node 22.23.4, Rust 1.99.1, local release
+  addon): `cargo build --workspace --all-targets`, `cargo test -p
+  gitsheets-core` (441 passed), `cargo clippy --workspace --all-targets -D
+  warnings` (clean), napi `npm test` (167 passed), Python wheel + `pytest
+  tests/` in a scratch uv venv (154 passed, cross-binding parity included),
+  workspace `npm run build`, `npm run type-check`, `npm test` (gitsheets 768,
+  gitsheets-axi 202 passed), `specops next`, `git diff --check`. CI itself has
+  not run: nothing is pushed.
+- **Closeout pending.** `status` stays `in-progress` until a PR number exists;
+  the closeout commit then sets `done` and `pr:`.
+
 ## Follow-ups
+
+- None.

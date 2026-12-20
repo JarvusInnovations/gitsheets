@@ -109,21 +109,21 @@ lock); the core re-checks.
 
 ## Validation
 
-- [ ] A transaction with an array of trailers writes them in order, repeats
+- [x] A transaction with an array of trailers writes them in order, repeats
       included, and `readCommit` returns the same array.
-- [ ] `git interpret-trailers --parse` on the written message lists the same
+- [x] `git interpret-trailers --parse` on the written message lists the same
       pairs in the same order.
 - [ ] The record form writes what it wrote before, byte for byte (an existing
       single-value trailer test passes unchanged, and a commit hash pinned
       before the change is reproduced).
-- [ ] A malformed key or value in either form, a non-object array entry, and a
+- [x] A malformed key or value in either form, a non-object array entry, and a
       non-record non-array `trailers` are each `trailer_invalid`, before any
       tree work.
-- [ ] `git sheet … --trailer 'A: 1' --trailer 'A: 2'` writes both lines in
+- [x] `git sheet … --trailer 'A: 1' --trailer 'A: 2'` writes both lines in
       order; so does `gitsheets-axi`, which no longer refuses the repeat.
-- [ ] Node and Python write byte-identical commits for the same ordered pairs,
+- [x] Node and Python write byte-identical commits for the same ordered pairs,
       repeats included.
-- [ ] The whole existing suites pass (core, napi, Python, workspace).
+- [x] The whole existing suites pass (core, napi, Python, workspace).
 
 ## Risks / unknowns
 
@@ -135,4 +135,41 @@ lock); the core re-checks.
 
 ## Notes
 
+- The author agreed on 2026-12-20 ("yes to all five", recommendation 2:
+  let `transact` take repeated keys). That was the `awaits:` entry on #397;
+  it is resolved and gone.
+- No core or binding code changed: the core, napi (`JsTrailer[]`) and Python
+  (`list[tuple]`) always carried ordered pairs. Only the TypeScript option
+  type, its validation (`normalizeTrailers`, exported for `repo.merge`) and
+  the two CLIs restricted keys to one value.
+- The record-form criterion is left open: the record form's exact commit
+  bytes are asserted and every existing single-value trailer test passes
+  unchanged, but no commit hash was pinned from `develop` and reproduced.
+- `Trailer` and `Trailers` are exported types (specs/api/conventions.md).
+- gitsheets-axi's record commands append the `--trailer` pairs after any
+  trailers the command passes itself; none passes any today.
+- **Release order.** The Rust core changed on this branch (merge, config,
+  errors, sheet), so: merge the PR → tag `core-napi-v0.15.0` on `develop` (do
+  not bump the napi manifests first) → wait for the 7 packages on npm → PR the
+  manifest sync (`rust/gitsheets-napi` version and `optionalDependencies`,
+  `npm/*/package.json`, `packages/gitsheets`' `@gitsheets/core-napi` range to
+  `^0.15.0`, lockfile) → merge → the `Release: v2.19.0` PR for `gitsheets` and
+  `gitsheets-axi`. Python: bump `rust/gitsheets-py/Cargo.toml` to `0.12.0` on
+  `develop`, then tag `py-v0.12.0` from a commit where `rust-core.yml` is
+  green. Version numbers are the expected next ones, not yet decided.
+- **Checks run** on the branch (Node 22.23.4, Rust 1.99.1, local release
+  addon): `cargo build --workspace --all-targets`, `cargo test -p
+  gitsheets-core` (441 passed), `cargo clippy --workspace --all-targets -D
+  warnings` (clean), napi `npm test` (167 passed), Python wheel + `pytest
+  tests/` in a scratch uv venv (154 passed, cross-binding parity included),
+  workspace `npm run build`, `npm run type-check`, `npm test` (gitsheets 768,
+  gitsheets-axi 202 passed), `specops next`, `git diff --check`. CI itself has
+  not run: nothing is pushed.
+- **Closeout pending.** `status` stays `in-progress` until a PR number exists;
+  the closeout commit then sets `done` and `pr:`.
+
 ## Follow-ups
+
+- Tracked as: the human CLI's command-level yargs `.check` failures exit 1,
+  not the 2 specs/api/cli.md promises (seen on `merge` without `<theirs>`);
+  pre-existing, not changed here, worth an issue.
