@@ -649,6 +649,15 @@ describe('POST /v0/submissions and the review routes', () => {
     expect(listed.submissions.map((s: { id: string }) => s.id).sort()).toEqual([one.id, two.id].sort());
     expect(json(await get('/v0/submissions?perPage=1&page=2')).submissions).toHaveLength(1);
     expectProblem(await get('/v0/submissions?perPage=0'), 400, 'request_invalid');
+    // Newest first; within a second, by id: the same order on every request and across pages.
+    const cmp = (a: { created: string; id: string }, b: { created: string; id: string }) =>
+      a.created === b.created ? (a.id < b.id ? -1 : 1) : a.created < b.created ? 1 : -1;
+    expect(listed.submissions).toEqual([...listed.submissions].sort(cmp));
+    const paged = [
+      ...json(await get('/v0/submissions?perPage=1&page=1')).submissions,
+      ...json(await get('/v0/submissions?perPage=1&page=2')).submissions,
+    ];
+    expect(paged).toEqual(listed.submissions);
 
     const detail = json(await get(`/v0/submissions/${one.id}`));
     expect(detail).toMatchObject({ ...one, check: { target: fx.seed, ok: true, conflicts: [], issues: [] } });
@@ -763,7 +772,11 @@ describe('POST /v0/submissions and the review routes', () => {
       payload: JSON.stringify({ message: 'Welcome the tip' }),
     });
     expect(res.statusCode, res.body).toBe(200);
-    expect((await fx.repo.readCommit(json(res).commit))!.subject).toBe('Welcome the tip');
+    const merged = (await fx.repo.readCommit(json(res).commit))!;
+    // The reviewer's message replaces the default whole; the trailer and the second parent name the submission.
+    expect(merged.subject).toBe('Welcome the tip');
+    expect(merged.trailers).toContainEqual({ key: 'Submission-Id', value: one.id });
+    expect(merged.parents[1]).toBe(one.commit);
   });
 
   it('two submissions changing the same field: the second accept is 409 merge_conflict naming the field (check 11)', async () => {
