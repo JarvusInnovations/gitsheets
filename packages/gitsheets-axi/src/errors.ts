@@ -25,6 +25,17 @@ import {
 export function translateError(error: unknown): AxiError {
   if (error instanceof AxiError) return error;
 
+  if (
+    error instanceof ValidationError &&
+    (error.code === 'attachment_type_refused' || error.code === 'attachment_too_large' || error.code === 'attachment_count_exceeded')
+  ) {
+    // A sheet's attachment policy (specs/behaviors/attachments.md): the
+    // message names the attachment and the limit; nothing was committed.
+    return new AxiError(error.message, error.code.toUpperCase(), [
+      "The sheet's [gitsheet.attachments] policy refused it: check maxSize, types and maxCount in `.gitsheets/<sheet>.toml`",
+    ]);
+  }
+
   if (error instanceof ValidationError) {
     const issues = formatValidationIssues(error.issues);
     return new AxiError(
