@@ -217,7 +217,7 @@ describe('attachment set: bytes and the attachment policy', () => {
   it('a policy refusal is its own code and commits nothing', async () => {
     const fixture = await seedRepo();
     await (await openRepo({ gitDir: fixture.gitDir })).transact({ message: 'adopt a policy' }, async (tx) => {
-      tx.writeFile('.gitsheets/users.toml', `${USERS_TOML}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\n`);
+      tx.writeFile('.gitsheets/users.toml', `${USERS_TOML}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\nmetadata = 'keep'\n`);
     });
     const png = join(fixture.path, 'a.png');
     await writeFile(png, PNG);
@@ -238,5 +238,54 @@ describe('attachment set: bytes and the attachment policy', () => {
     const count = await runCli(['attachment', 'set', 'users', 'jane', 'c.png', '--file', png], fixture.path);
     expect(count.stdout).toContain('code: ATTACHMENT_COUNT_EXCEEDED');
     expect(await commitCount(fixture)).toBe(before + 1);
+  });
+});
+
+describe('attachment set under a policy that strips metadata', () => {
+  // Shared with the gitsheets package's sheet-attachment-metadata.test.ts.
+  const JPEG_WITH_METADATA = Buffer.from(
+    'ffd8fffe000e73656372657420706c616365ffe1003b45786966000049492a000800000002000e0102000d000000260000001201030001000000060000000000000073656372657420706c61636500ffd973656372657420706c616365',
+    'hex',
+  );
+  const JPEG_STRIPPED = Buffer.from(
+    'ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9',
+    'hex',
+  );
+
+  it('reports the stored hash and bytes, says it stripped, and a repeat is a no-op', async () => {
+    const fixture = await seedRepo();
+    await (await openRepo({ gitDir: fixture.gitDir })).transact({ message: 'adopt a policy' }, async (tx) => {
+      tx.writeFile('.gitsheets/users.toml', `${USERS_TOML}\n[gitsheet.attachments]\nmaxSize = 4096\ntypes = ['image/jpeg']\nmaxCount = 2\n`);
+    });
+    const photo = join(fixture.path, 'photo.jpg');
+    await writeFile(photo, JPEG_WITH_METADATA);
+    const before = await commitCount(fixture);
+
+    const first = await runCli(['attachment', 'set', 'users', 'jane', 'a.jpg', '--file', photo], fixture.path);
+    expect(first.exitCode, first.stdout).toBe(0);
+    const stored = (await fixture.git('rev-parse', 'HEAD:users/jane/a.jpg')).stdout.trim();
+    expect(first.stdout).toContain(`hash: ${stored}`);
+    expect(first.stdout).toContain(`bytes: ${JPEG_STRIPPED.length}`);
+    expect(first.stdout).toContain('metadata: stripped');
+    expect(first.stdout).toContain(`given_bytes: ${JPEG_WITH_METADATA.length}`);
+
+    const again = await runCli(['attachment', 'set', 'users', 'jane', 'a.jpg', '--file', photo], fixture.path);
+    expect(again.stdout).toContain('result: no-op');
+    expect(await commitCount(fixture)).toBe(before + 1);
+
+    const truncated = join(fixture.path, 'bad.jpg');
+    await writeFile(truncated, JPEG_WITH_METADATA.subarray(0, 10));
+    const bad = await runCli(['attachment', 'set', 'users', 'jane', 'b.jpg', '--file', truncated], fixture.path);
+    expect(bad.stdout).toContain('code: ATTACHMENT_MALFORMED');
+    expect(bad.exitCode).not.toBe(0);
+    expect(await commitCount(fixture)).toBe(before + 1);
+  });
+
+  it('bytes stored as given carry no metadata field', async () => {
+    const fixture = await seedRepo();
+    const { stdout } = await runCli(['attachment', 'set', 'users', 'jane', 'a.jpg', '--data', 'plain'], fixture.path);
+    expect(stdout).toContain('bytes: 5');
+    expect(stdout).not.toContain('metadata:');
+    expect(stdout).not.toContain('given_bytes');
   });
 });
