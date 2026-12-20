@@ -188,8 +188,8 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   `README.md` and the bin. Every README snippet type-checks against the built
   package.
 - **Left open, not invented:** rate limiting and abuse screening of
-  `submit` (the host application's, as the README says; inline filters are
-  deferred), and whether `serve` should take a non-local `authorize`. The
+  `submit` (the host application's, through `authorize` and, since the first
+  consumer's findings, `beforeSubmit`; inline filters are deferred), and whether `serve` should take a non-local `authorize`. The
   50-megapixel bound, the 100-file limit, `changes`-first, and accept/reject
   body limits are choices for the author to confirm.
 - **Library observations for the author:** `repo.transact` with a commit
@@ -198,8 +198,122 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   template renders a field holding `..` or `.` to a record path of that
   segment (`p/...toml`), and attachments set on such a record would land
   outside the sheet's root; the API refuses both, the library does not.
+- **The first consumer's findings** (CodeForPhilly/phlask-ng#4, a map
+  app's suggest-and-review on this package; 2026-12-20, after the rebase
+  onto v2.19.0). Each was read against the code first; spec commits lead.
+  1. *Required-field issues carry `path: []`.* Confirmed, and it is the
+     library's shape: the core (`rust/gitsheets-core/src/validation.rs`,
+     `CompiledSchema::validate`) maps every `jsonschema` error to
+     `{ path: <instance path>, message, schemaPath, code: <keyword> }`, and
+     for `required` the instance path is the object that lacks the
+     property; the property is only in `message`. No structured member
+     carries it, and deriving it in the API would mean resolving
+     `schemaPath` through the bundled schema's `$ref`s and `allOf` and
+     pairing several `required` issues by order, which is guessing. Not
+     fixed here; the spec (§ Validation issues) now documents the shape
+     honestly, and the library issue to file is below.
+  2. *The 422 example did not match.* Confirmed (an upsert's issues had no
+     `record`, `detail` was "record failed JSON Schema validation", nothing
+     named the change). Fixed in the API layer: the local backend marks a
+     `ValidationError` raised while applying change *i* with `change: i`,
+     the routes add the change's `sheet` and `record`, map a commit-time
+     reference issue to the change that wrote its referring record, and
+     build the detail from the first issue. Path elements are strings
+     (JSON Pointer segments), now specified.
+  3. *Untyped issues.* Confirmed. `ValidationIssue`, `MergeConflict` and
+     `ProblemDocument` are exported (`Problem` kept as an alias); the
+     client's error and `SubmissionDetail.check` use them; the OpenAPI
+     document describes them.
+  4. *No content seam.* Confirmed: `authorize` runs in `onRequest`.
+     Chose a `beforeSubmit` hook (option (a)): after the envelope check,
+     before the idempotent lookup, policy and any write; a copy of the
+     envelope and the files described, never their bytes; a throw is `403`
+     `submission_refused` or the thrown 4xx. For a multipart body the
+     sheet listing has already been read to cap the files; the spec says
+     so rather than "before any backend call".
+  5. *`localAuthorize` not exported; no remote address.* The export was
+     missing (confirmed). The peer address was always reachable
+     (`request.socket.remoteAddress`, and `request.ip` without
+     `trustProxy`), which is what the consumer read; it is now specified
+     and tested in the plugin on a socket, `createNodeHandler` under
+     `node:http` and Express, and the Vite dev and preview servers. The
+     checks are exported over plain facts. **Changed behavior:** the local
+     authorize now also requires a loopback peer. Without it, another
+     machine could send `Host: localhost` to a dev server listening on the
+     network (`vite --host`, `serve --allow-remote`) and pass as the local
+     person; the Host check only ever stopped DNS rebinding. Cost: `serve`
+     in a container reached through a published port sees the bridge
+     address, not loopback, and now refuses; such a setup needs a mounting
+     application with its own `authorize`. For the author to confirm.
+  6. *Reject reason discarded.* Confirmed, and as specified. No storage
+     invented: the spec, `Backend.reject`, the client and the README now
+     say the local backend does not store it. Durable storage is a
+     follow-up.
+  7. *`*` does not match a pre-release.* Confirmed in a sharper form: the
+     publish workflow pinned `^<major.minor.patch>`, and no caret range
+     admits another version's pre-release (`semver.satisfies('2.19.0-rc.1',
+     '^2.19.0')` is false). A dry run of the workflow's stamping steps for
+     `2.20.0-rc.1` followed by `npm ci` failed with `notarget gitsheets@^2.20.0`;
+     with the exact pin it installed and linked the workspace `gitsheets`.
+     Fixed in `.github/workflows/publish-npm.yml` (its own `ci(release)`
+     commit) and `specs/behaviors/distribution.md`. (The published
+     `gitsheets-api@2.18.0-rc.1` was not made by this workflow: it carries
+     `gitsheets: ^2.17.0`.)
+  8. *GeoJSON geometry union.* Correct as is; the README has an "Upgrading
+     from 2.18.0-rc.1" section saying so (rc.1 typed it `Point` only), with
+     the other changes since rc.1.
+  9. *Per-call headers.* Done: every client method takes `CallOptions`
+     (`signal`, `headers`).
+  10. *A custom accept message replaces the default subject.* Kept, and
+      specified: the reviewer's message is theirs, as a write's is; the
+      `Submission-Id` trailer and the merge's second parent identify the
+      submission. Pinned by a test.
+  11. *`SubmissionDetail` not generic.* Done: `SubmissionDetail<R>`,
+      `submission<R>()`.
+  12. *Ties in the submissions list.* Not confirmed in the code: the local
+      backend has broken ties by id (ascending) since the write routes
+      landed. The spec did not say so; it does now, and a test pins the
+      order and paging.
+
+  Checks after these changes (2026-12-20, Node 22.23.4, the published
+  `@gitsheets/core-napi` 0.15.0, no local addon build): the workspace's
+  `npm run build`, `npm run type-check` and `npm test` pass (776 library,
+  192 api, 202 axi, 167 napi node tests); the package's 192 tests pass under
+  Bun 1.5.0 (`bun --bun x vitest run`); `bun dist/bin/gitsheets-api.js
+  serve` over a synthetic repository made a direct write, a `422` naming
+  `changes[0]`, a submission and its accept (a two-parent merge), and exited
+  0 on `SIGTERM`; `npm pack --dry-run -w gitsheets-api` lists `dist`,
+  `LICENSE`, `README.md` and the bin; every README snippet type-checks
+  against the built package.
 - **Closeout** waits for the PR to be marked ready, with
   [`gitsheets-api-read`](gitsheets-api-read.md), in one closeout per plan at
   the branch tip.
 
 ## Follow-ups
+
+- **Library: name the property in `required` issues** (finding 1). Issue
+  text to file against gitsheets:
+
+  > **Validation issues for `required`, `additionalProperties` and
+  > `dependencies` name the property only in prose.** For a record missing
+  > a required field, `ValidationError.issues` holds `{ path: [],
+  > code: 'required', schemaPath: '#/required', message: '"state" is a
+  > required property' }`: `path` is the object that lacks the property,
+  > and the property itself is only in `message`. A form that places each
+  > issue beside its field has to parse English, and `message` is the one
+  > field the specs say may differ between validators. ajv reported it as
+  > `params.missingProperty`. Proposal: in `rust/gitsheets-core`
+  > (`validation.rs`, `CompiledSchema::validate`), read the property from
+  > the `jsonschema` error's kind (`Required { property }`,
+  > `AdditionalProperties { unexpected }`, and the `dependencies` kinds;
+  > names to check against the crate's 0.46 API)
+  > and set a new optional member, `property?: string`, on
+  > `ValidationIssue` (one issue per property, as now), keeping `path` the
+  > object's location so existing consumers do not move; spec it in
+  > `specs/api/errors.md § ValidationIssue`, mirror it in the Node and
+  > Python bindings, and add parity tests. gitsheets-api then passes it
+  > through unchanged.
+- **Durable reject reasons** (finding 6): where a local backend could keep
+  a reviewer's reason (a note on the submission's head before the branch is
+  deleted, a `gitsheets/rejected/...` ref, or nothing), for the author to
+  decide; the GitHub backend has the closed pull request.

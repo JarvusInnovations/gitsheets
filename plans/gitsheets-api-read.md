@@ -228,6 +228,10 @@ GitHub backend and everything else in `specs/deferred.md`.
   Node 20. This check is history: after the rebase onto v2.19.0 the floor
   is Node 22 (#406) and `engines.node` is `>=22`. The writer keeps its one
   path without `JSON.rawJSON` on every runtime.
+- **Client changes from the first consumer's findings** (typed problem
+  documents and issues, per-call `headers` and `signal`,
+  `SubmissionDetail<R>`) are recorded with the rest of those findings in
+  [`gitsheets-api-write`](gitsheets-api-write.md) Notes.
 - **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
   `npm test` pass for the whole workspace (after the rebase onto v2.18.0: 738
   library, 198 axi, 131 api and 164 napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
