@@ -105,6 +105,8 @@ export type {
 export { Transaction } from './transaction.js';
 export type {
   Author,
+  Trailer,
+  Trailers,
   TransactionOptions,
   TransactionResult,
   TransactionHandler,

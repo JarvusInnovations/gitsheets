@@ -36,7 +36,6 @@ import {
   Mutex,
   Transaction,
   resolveAuthor,
-  toTrailerArray,
   transactionContext,
   type Author,
   type TransactionHandler,
@@ -658,7 +657,7 @@ export class Repository {
     try {
       const coreOpts: import('@gitsheets/core-napi').JsTransactionOptions = {
         message: normalized.message,
-        trailers: toTrailerArray(normalized.trailers),
+        trailers: normalized.trailers,
         author,
         committer,
         timeSeconds: Math.floor(Date.now() / 1000),

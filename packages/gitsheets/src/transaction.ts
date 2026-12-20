@@ -45,8 +45,13 @@ export interface TransactionOptions {
   readonly committer?: Author;
   /** Commit subject + body. First line is the subject. */
   readonly message: string;
-  /** Git-style trailers appended per `git interpret-trailers`. */
-  readonly trailers?: Readonly<Record<string, string>>;
+  /**
+   * Git-style trailers appended per `git interpret-trailers`, in order: a
+   * record (one value per key, in its key order) or an array of
+   * `{ key, value }` pairs, which may repeat a key. See
+   * specs/behaviors/transactions.md "Repeated keys and order".
+   */
+  readonly trailers?: Trailers;
   /**
    * Additional parents after the first: each must resolve to a commit.
    * gitsheets attaches no behaviour to them. In replace mode, replaces the
@@ -63,6 +68,18 @@ export interface TransactionOptions {
   /** Commit even when nothing changed (specs/behaviors/transactions.md "Empty commits"). */
   readonly allowEmpty?: boolean;
 }
+
+/** One commit trailer, `Key: value` — the shape `repo.readCommit` returns. */
+export interface Trailer {
+  readonly key: string;
+  readonly value: string;
+}
+
+/**
+ * Commit trailers: a record (one value per key) or an ordered array of
+ * pairs (a key may repeat). Both are written in their own order.
+ */
+export type Trailers = Readonly<Record<string, string>> | ReadonlyArray<Trailer>;
 
 export interface TransactionResult<T> {
   readonly value: T;
@@ -81,22 +98,55 @@ export const transactionContext = new AsyncLocalStorage<Transaction>();
 
 const HTTP_HEADER_KEY_RE = /^[A-Z][a-z0-9]*(-[A-Z][a-z0-9]*)*$|^[A-Z][a-z]+$/;
 const TRAILER_VALUE_RE = /[\r\n]/;
-function validateTrailers(trailers: Readonly<Record<string, string>> | undefined): void {
-  if (!trailers) return;
-  for (const [key, value] of Object.entries(trailers)) {
-    if (!HTTP_HEADER_KEY_RE.test(key)) {
+
+/**
+ * Validate `trailers` (either shape) and return them as the ordered
+ * `{ key, value }` array the core writes: a record in its key order, an array
+ * as given, repeats kept. `trailer_invalid` for a malformed key, value, array
+ * entry, or a value that is neither shape (specs/behaviors/transactions.md
+ * "Repeated keys and order").
+ */
+export function normalizeTrailers(trailers: Trailers | undefined): Array<{ key: string; value: string }> {
+  if (trailers === undefined || trailers === null) return [];
+  let pairs: Array<{ key: unknown; value: unknown }>;
+  if (Array.isArray(trailers)) {
+    pairs = (trailers as ReadonlyArray<unknown>).map((entry, i) => {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new TransactionError(
+          'trailer_invalid',
+          `trailers[${i}] must be an object { key, value }, got ${JSON.stringify(entry)}`,
+        );
+      }
+      const { key, value } = entry as { key?: unknown; value?: unknown };
+      if (typeof key !== 'string') {
+        throw new TransactionError('trailer_invalid', `trailers[${i}].key must be a string, got ${JSON.stringify(key)}`);
+      }
+      return { key, value };
+    });
+  } else if (typeof trailers === 'object') {
+    pairs = Object.entries(trailers).map(([key, value]) => ({ key, value: value as unknown }));
+  } else {
+    throw new TransactionError(
+      'trailer_invalid',
+      `trailers must be a record of key → value or an array of { key, value }, got ${JSON.stringify(trailers)}`,
+    );
+  }
+  return pairs.map(({ key, value }) => {
+    const k = key as string;
+    if (!HTTP_HEADER_KEY_RE.test(k)) {
       throw new TransactionError(
         'trailer_invalid',
-        `trailer key ${JSON.stringify(key)} does not match HTTP-header style (e.g., "Subject-Id", "Action")`,
+        `trailer key ${JSON.stringify(k)} does not match HTTP-header style (e.g., "Subject-Id", "Action")`,
       );
     }
     if (typeof value !== 'string' || TRAILER_VALUE_RE.test(value)) {
       throw new TransactionError(
         'trailer_invalid',
-        `trailer ${JSON.stringify(key)} has invalid value (must be string with no newlines): ${JSON.stringify(value)}`,
+        `trailer ${JSON.stringify(k)} has invalid value (must be string with no newlines): ${JSON.stringify(value)}`,
       );
     }
-  }
+    return { key: k, value };
+  });
 }
 
 /**
@@ -282,12 +332,12 @@ export class Transaction {
     author: Author | undefined;
     committer: Author | undefined;
     message: string;
-    trailers: Readonly<Record<string, string>>;
+    trailers: Array<{ key: string; value: string }>;
     alsoParents: string[] | undefined;
     replace: string | undefined;
     allowEmpty: boolean;
   } {
-    validateTrailers(opts.trailers);
+    const trailers = normalizeTrailers(opts.trailers);
     return {
       parent: opts.parent ?? undefined,
       orphan: opts.parent === null,
@@ -295,7 +345,7 @@ export class Transaction {
       author: opts.author,
       committer: opts.committer ?? opts.author,
       message: opts.message,
-      trailers: opts.trailers ?? {},
+      trailers,
       alsoParents: opts.alsoParents ? [...opts.alsoParents] : undefined,
       replace: opts.replace,
       allowEmpty: opts.allowEmpty === true,
@@ -303,12 +353,6 @@ export class Transaction {
   }
 }
 
-/** Convert a JS trailer map to the core's ordered `{ key, value }` array form. */
-export function toTrailerArray(
-  trailers: Readonly<Record<string, string>>,
-): Array<{ key: string; value: string }> {
-  return Object.entries(trailers).map(([key, value]) => ({ key, value }));
-}
 
 // --- Author resolution from git config ---
 
