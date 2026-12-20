@@ -274,6 +274,14 @@ impl Sheet {
         &self.config
     }
 
+    /// The sheet's effective geometry declaration — the one its
+    /// `[gitsheet.schema]` and implemented contracts carry, which composition
+    /// has already checked agree (`specs/behaviors/geometry.md` "Effective
+    /// geometry"). `None` when none declares one.
+    pub fn geometry(&self) -> Option<&crate::geometry::Declaration> {
+        self.schema.as_ref().and_then(|s| s.geometry())
+    }
+
     /// The effective data base where this sheet's records live.
     pub fn base(&self) -> &str {
         &self.base

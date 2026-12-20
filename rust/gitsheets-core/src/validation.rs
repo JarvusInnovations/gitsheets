@@ -44,6 +44,7 @@ use jsonschema::{Draft, Validator};
 use serde_json::Value as Json;
 
 use crate::error::{Error, IssueSource, Result, ValidationIssue};
+use crate::geometry::{self, Declaration};
 use crate::schema_refs::{self, SchemaFiles};
 use crate::record::{self, Context, TreeCache};
 use crate::value::Value;
@@ -59,6 +60,11 @@ pub struct CompiledSchema {
     /// so a sheet with no `implements` is byte/behavior-identical to before
     /// contracts existed.
     contract_names: Vec<String>,
+    /// The geometry declarations this schema asserts
+    /// (`specs/behaviors/geometry.md`), each with the schema-path prefix of
+    /// the document it came from: `""` for a bare schema, `/allOf/<i>` for a
+    /// branch of a contract composition.
+    geometry: Vec<(String, Declaration)>,
 }
 
 impl CompiledSchema {
@@ -82,9 +88,12 @@ impl CompiledSchema {
         let json = value_to_json(schema);
         reject_unknown_keywords(&json)?;
         schema_refs::require_no_file_refs(&json)?;
+        let files = SchemaFiles::default();
+        let geometry = bare_geometry(&json, &files)?;
         Ok(CompiledSchema {
-            validator: build_validator(&json, &SchemaFiles::default())?,
+            validator: build_validator(&json, &files)?,
             contract_names: Vec::new(),
+            geometry,
         })
     }
 
@@ -98,9 +107,11 @@ impl CompiledSchema {
         if files.is_empty() {
             schema_refs::require_no_file_refs(&json)?;
         }
+        let geometry = bare_geometry(&json, files)?;
         Ok(CompiledSchema {
             validator: build_validator(&json, files)?,
             contract_names: Vec::new(),
+            geometry,
         })
     }
 
@@ -135,16 +146,26 @@ impl CompiledSchema {
     /// before being wrapped, so this skips re-running [`reject_unknown_keywords`]
     /// on the whole tree. `contract_names` is the ordered list of declared
     /// contract names, aligned with the first N `allOf` branches (the final
-    /// branch is always the local schema).
+    /// branch is always the local schema). `geometry` carries each branch's
+    /// already-checked declaration with its `/allOf/<i>` prefix.
     pub(crate) fn compile_composed(
         json: Json,
         contract_names: Vec<String>,
         files: &SchemaFiles,
+        geometry: Vec<(String, Declaration)>,
     ) -> Result<Self> {
         Ok(CompiledSchema {
             validator: build_validator(&json, files)?,
             contract_names,
+            geometry,
         })
+    }
+
+    /// The geometry declaration this schema asserts, if any — every declaring
+    /// document of a composition carries the same one
+    /// (`specs/behaviors/geometry.md` rule 4).
+    pub fn geometry(&self) -> Option<&Declaration> {
+        self.geometry.first().map(|(_, d)| d)
     }
 
     /// Validate one record, returning every issue (empty ⇒ valid). The caller
@@ -169,6 +190,24 @@ impl CompiledSchema {
                 record: None,
                 reference: None,
             });
+        }
+        // The geometry assertion, in the same pass and the same issue shape
+        // (`specs/behaviors/geometry.md` "The issue").
+        for (prefix, declaration) in &self.geometry {
+            let schema_path = format!("{prefix}/{GEOMETRY_KEYWORD}");
+            let contract = self.contract_for_schema_path(&schema_path);
+            for (path, message) in geometry::record_problems(declaration, record) {
+                issues.push(ValidationIssue {
+                    path,
+                    message,
+                    source: IssueSource::JsonSchema,
+                    schema_path: Some(format!("#{schema_path}")),
+                    code: Some(GEOMETRY_KEYWORD.to_string()),
+                    contract: contract.clone(),
+                    record: None,
+                    reference: None,
+                });
+            }
         }
         issues
     }
@@ -202,6 +241,20 @@ impl CompiledSchema {
                 issues,
             })
         }
+    }
+}
+
+/// The root geometry declaration of a bare (uncomposed) schema, checked
+/// against the document's top-level `properties` (read through a root `$ref`
+/// chain). A malformed declaration is [`Error::ConfigInvalid`].
+fn bare_geometry(json: &Json, files: &SchemaFiles) -> Result<Vec<(String, Declaration)>> {
+    let root = schema_refs::root_document(json, files);
+    match geometry::declaration_of(json, root) {
+        Ok(Some(d)) => Ok(vec![(String::new(), d)]),
+        Ok(None) => Ok(Vec::new()),
+        Err(why) => Err(Error::ConfigInvalid {
+            message: format!("schema: {why}"),
+        }),
     }
 }
 
@@ -304,6 +357,14 @@ enum Descent {
     /// array of property-name strings (the latter carries no subschema).
     Dependencies,
 }
+
+/// The one keyword gitsheets defines beyond Draft-07: a record's geometry
+/// declaration (`specs/behaviors/geometry.md`). Known only at the root of a
+/// schema document (`[gitsheet.schema]` as written, a contract document, a
+/// standalone schema) — see [`reject_unknown_keywords`]. Deliberately absent
+/// from [`keyword_descent`]: anywhere else it is an unknown keyword, and the
+/// walk never descends into its value.
+pub const GEOMETRY_KEYWORD: &str = "x-gitsheets-geometry";
 
 /// The known Draft-07 keyword vocabulary (plus the annotation/`$`-core keywords
 /// `ajv` accepts), mapped to how each descends. A key absent from this table in a
@@ -410,7 +471,26 @@ pub(crate) fn walk_schema(
 /// `strict: true`'s unknown-keyword guard. Recurses only through genuine
 /// subschema positions, so `properties` names, `enum`/`const` values, `required`
 /// entries, and `default`s are never misread as keywords.
+///
+/// [`GEOMETRY_KEYWORD`] is accepted at the document's root only (its own
+/// shape is checked by [`crate::geometry`]); nested, it is unknown like any
+/// other. A schema *file* uses [`reject_unknown_keywords_in_file`], where even
+/// the root rejects it.
 pub(crate) fn reject_unknown_keywords(schema: &Json) -> Result<()> {
+    match schema {
+        Json::Object(map) if map.contains_key(GEOMETRY_KEYWORD) => {
+            let mut rest = map.clone();
+            rest.remove(GEOMETRY_KEYWORD);
+            reject_unknown_keywords_in_file(&Json::Object(rest))
+        }
+        _ => reject_unknown_keywords_in_file(schema),
+    }
+}
+
+/// [`reject_unknown_keywords`] with no root exception: the strict walk for a
+/// schema file reached by `$ref`, where a geometry declaration is not
+/// accepted (`specs/behaviors/geometry.md` rule 1).
+pub(crate) fn reject_unknown_keywords_in_file(schema: &Json) -> Result<()> {
     walk_schema(schema, &mut |key, _value| {
         if keyword_descent(key).is_none() {
             Err(Error::ConfigInvalid {

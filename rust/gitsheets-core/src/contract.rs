@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::canonical;
 use crate::error::{Error, Result, ValidationIssue};
+use crate::geometry::{self, Declaration};
 use crate::path_template::is_windows_invalid;
 use crate::record;
 use crate::schema_refs::{self, SchemaFiles};
@@ -180,7 +181,19 @@ pub fn load_contract(
         message: format!("contract {name:?}: {}", e.message()),
         contract: name.to_string(),
     })?;
+    contract_geometry(name, &json)?;
     Ok(json)
+}
+
+/// A contract document's root geometry declaration, checked against the
+/// document (`specs/behaviors/geometry.md` rules 2 and 3); a broken rule is
+/// [`Error::ContractInvalid`]. Contracts are self-contained, so the document
+/// is its own root.
+fn contract_geometry(name: &str, json: &Json) -> Result<Option<Declaration>> {
+    geometry::declaration_of(json, Some(json)).map_err(|why| Error::ContractInvalid {
+        message: format!("contract {name:?}: {why}"),
+        contract: name.to_string(),
+    })
 }
 
 /// Enforce `specs/behaviors/contracts.md` "Contract document requirements"
@@ -312,6 +325,7 @@ pub fn check_contract_document(name: &str, json: &Json) -> Result<()> {
         message: format!("contract {name:?}: {}", e.message()),
         contract: name.to_string(),
     })?;
+    contract_geometry(name, json)?;
     Ok(())
 }
 
@@ -354,6 +368,16 @@ pub(crate) fn compile_effective_schema(
         }
         None => SchemaFiles::default(),
     };
+    // The local schema's geometry declaration (specs/behaviors/geometry.md
+    // rules 2 and 3), its fields read through a root `$ref` chain.
+    let local_source = format!("{config_path} [gitsheet.schema]");
+    let local_geometry = match &local_json {
+        Some(json) => geometry::declaration_of(json, schema_refs::root_document(json, &files))
+            .map_err(|why| Error::ConfigInvalid {
+                message: format!("{local_source}: {why}"),
+            })?,
+        None => None,
+    };
     if implements.is_empty() {
         return match (local_schema, &local_json) {
             (Some(s), Some(json)) => Ok(Some(EffectiveSchema {
@@ -366,10 +390,33 @@ pub(crate) fn compile_effective_schema(
 
     let mut required: Vec<String> = Vec::new();
     let mut all_of = Vec::with_capacity(implements.len() + 1);
-    for name in implements {
+    // Each declaring branch with its source name, for rule 4 and for the
+    // per-branch assertion (`/allOf/<i>` attributes an issue to its contract).
+    let mut declared: Vec<(String, String, Declaration)> = Vec::new();
+    for (i, name) in implements.iter().enumerate() {
         let doc = load_contract(ctx, tree, open_root, name)?;
+        if let Some(d) = contract_geometry(name, &doc)? {
+            declared.push((format!("/allOf/{i}"), format!("contract {name:?}"), d));
+        }
         required.extend(top_level_required(&doc));
         all_of.push(doc);
+    }
+    if let Some(d) = local_geometry {
+        declared.push((format!("/allOf/{}", implements.len()), local_source, d));
+    }
+    // Rule 4: every declaring document agrees.
+    if let Some((_, first_source, first)) = declared.first() {
+        if let Some((_, other_source, other)) = declared.iter().find(|(_, _, d)| d != first) {
+            return Err(Error::ConfigInvalid {
+                message: format!(
+                    "{} differs between {first_source} ({}) and {other_source} ({}); a sheet's \
+                     documents must declare the same geometry",
+                    validation::GEOMETRY_KEYWORD,
+                    first.describe(),
+                    other.describe()
+                ),
+            });
+        }
     }
     let local_json = match local_json {
         Some(json) => json,
@@ -382,8 +429,13 @@ pub(crate) fn compile_effective_schema(
 
     let mut composed = serde_json::Map::new();
     composed.insert("allOf".to_string(), Json::Array(all_of));
-    let compiled =
-        CompiledSchema::compile_composed(Json::Object(composed), implements.to_vec(), &files)?;
+    let geometry = declared.into_iter().map(|(prefix, _, d)| (prefix, d)).collect();
+    let compiled = CompiledSchema::compile_composed(
+        Json::Object(composed),
+        implements.to_vec(),
+        &files,
+        geometry,
+    )?;
     required.sort();
     required.dedup();
     Ok(Some(EffectiveSchema { compiled, required }))
