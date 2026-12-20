@@ -81,6 +81,9 @@ function checkOptions(opts: GitsheetsApiOptions): void {
   if (opts.authorize !== undefined && typeof opts.authorize !== 'function') {
     throw new TypeError('gitsheetsApi: `authorize` must be a function.');
   }
+  if (opts.beforeSubmit !== undefined && typeof opts.beforeSubmit !== 'function') {
+    throw new TypeError('gitsheetsApi: `beforeSubmit` must be a function.');
+  }
   if (opts.maxBodyBytes !== undefined && !(Number.isSafeInteger(opts.maxBodyBytes) && opts.maxBodyBytes > 0)) {
     throw new TypeError('gitsheetsApi: `maxBodyBytes` must be a positive integer.');
   }
@@ -194,7 +197,7 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   await app.register(multipart, { limits: multipartLimits(maxBodyBytes), throwFileSizeLimit: false });
 
   await readRoutes(app, { backend: opts.backend, version: VERSION });
-  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes });
+  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes, beforeSubmit: opts.beforeSubmit });
   await openapiRoute(app);
 };
 

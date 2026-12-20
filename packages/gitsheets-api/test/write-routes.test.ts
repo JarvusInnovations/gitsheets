@@ -460,6 +460,82 @@ describe('attachments through a write', () => {
   });
 });
 
+describe('beforeSubmit: the host\'s content checks', () => {
+  it('sees the actor, a copy of the checked envelope and the files described; a throw refuses before any backend call', async () => {
+    const real = localBackend({ gitDir: fx.gitDir });
+    const calls: string[] = [];
+    const backend = new Proxy(real, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? (...args: unknown[]) => (calls.push(String(prop)), v.apply(target, args)) : v;
+      },
+    });
+    const seen: unknown[] = [];
+    const a = Fastify();
+    await a.register(gitsheetsApi, {
+      backend,
+      authorize: async () => ({ kind: 'anonymous' }),
+      beforeSubmit: async (request, draft) => {
+        seen.push({ draft, url: request.url });
+        const text = JSON.stringify(draft.body.changes);
+        if (text.includes('casino')) throw new Error('This looks like spam.');
+        if (text.includes('flood')) throw Object.assign(new Error('Slow down.'), { status: 429 });
+        if (text.includes('weird')) throw Object.assign(new Error('odd'), { status: 302 });
+        (draft.body.changes[0] as { record: Record<string, unknown> }).record['name'] = 'changed by the hook';
+      },
+    });
+    await a.ready();
+    const send = (name: string, headers: Record<string, string> = {}) =>
+      post('/v0/submissions', { message: 'm', changes: [{ op: 'upsert', sheet: 'places', record: { slug: 's9', kind: 'water', name } }] }, headers, a);
+
+    calls.length = 0;
+    const spam = expectProblem(await send('Best casino'), 403, 'submission_refused');
+    expect(spam.detail).toBe('This looks like spam.');
+    expect(calls).toEqual([]);
+    expectProblem(await send('flood'), 429, 'submission_refused');
+    expectProblem(await send('weird'), 403, 'submission_refused');
+    expect((await fx.refs()).filter((r) => r.includes('submissions'))).toEqual([]);
+
+    const ok = await send('Spring', { 'idempotency-key': 'k1' });
+    expect(ok.statusCode, ok.body).toBe(201);
+    // The hook's change to its copy is not written.
+    const sub = json(ok).submission;
+    const detail = json(await get(`/v0/submissions/${sub.id}`, a));
+    expect(detail.changes[0].after.name).toBe('Spring');
+    expect(seen.at(-1)).toEqual({
+      url: '/v0/submissions',
+      draft: {
+        actor: { kind: 'anonymous' },
+        body: { message: 'm', changes: [{ op: 'upsert', sheet: 'places', record: { slug: 's9', kind: 'water', name: 'changed by the hook' } }] },
+        files: [],
+        idempotencyKey: 'k1',
+      },
+    });
+    await a.close();
+  });
+
+  it('describes each file part, and runs only on submissions', async () => {
+    const seen: Array<{ files: unknown }> = [];
+    const a = await makeApp({ beforeSubmit: async (_r: unknown, d: { files: unknown }) => void seen.push({ files: d.files }) } as never);
+    const bytes = await png();
+    const mp = multipart(
+      { changes: [{ op: 'upsert', sheet: 'places', record: { slug: 'p7', kind: 'water', name: 'P' }, attachments: { 'a.png': 'f0' } }] },
+      [{ part: 'f0', bytes, type: 'image/png' }],
+    );
+    expect((await postMultipart('/v0/submissions', mp, {}, a)).statusCode).toBe(201);
+    expect(seen).toEqual([{ files: [{ part: 'f0', contentType: 'image/png', size: bytes.length }] }]);
+    expect((await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'east' } }] }, {}, a)).statusCode).toBe(201);
+    expect(seen).toHaveLength(1);
+    await a.close();
+  });
+
+  it('must be a function', async () => {
+    const a = Fastify();
+    await expect(a.register(gitsheetsApi, { backend: localBackend({ gitDir: fx.gitDir }), beforeSubmit: 'no' as never }).ready()).rejects.toThrow(/beforeSubmit/);
+    await a.close();
+  });
+});
+
 describe('POST /v0/submissions and the review routes', () => {
   const photoPlace = async () =>
     multipart(

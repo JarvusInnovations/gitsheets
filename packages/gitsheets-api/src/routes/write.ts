@@ -25,7 +25,7 @@ import {
   writeResponses,
   writeResult,
 } from '../schemas/write.js';
-import type { Actor, Backend, Change, ChangeFacts, SheetListing } from '../types.js';
+import type { Actor, Backend, BeforeSubmit, Change, ChangeFacts, SheetListing, SubmissionDraft } from '../types.js';
 import type { WriteBody } from '../wire.js';
 import { readWriteBody, writeKind, type FilePart } from '../write/body.js';
 import { acceptCommit, queueOf, writeCommit, type Identity } from '../write/commit.js';
@@ -37,6 +37,23 @@ export interface WriteDeps {
   backend: Backend;
   identity: Identity;
   maxBodyBytes: number;
+  beforeSubmit?: BeforeSubmit | undefined;
+}
+
+/** Run the host's `beforeSubmit`; any throw refuses the submission (§ beforeSubmit). */
+async function runBeforeSubmit(
+  hook: BeforeSubmit,
+  request: FastifyRequest,
+  draft: SubmissionDraft,
+): Promise<void> {
+  try {
+    await hook(request, draft);
+  } catch (err) {
+    const status = (err as { status?: unknown } | null)?.status;
+    const detail = err instanceof Error && err.message ? err.message : 'Refused by beforeSubmit.';
+    const ok = typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 499;
+    throw new ApiError('submission_refused', detail, ok ? { status } : {});
+  }
 }
 
 const ID_RE = /^[0-9a-f]{20}$/;
@@ -92,7 +109,7 @@ interface Prepared {
 }
 
 export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promise<void> {
-  const { backend, identity, maxBodyBytes } = deps;
+  const { backend, identity, maxBodyBytes, beforeSubmit } = deps;
   const queue = queueOf(backend);
 
   /** Per file part, how much to keep: the maxSize of its sheet's policy at the current tip, else nothing. */
@@ -273,6 +290,10 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const key = request.headers['idempotency-key'];
       const id = submissionId(actor, key);
       const { body, files } = await readBody(request, reply);
+      if (beforeSubmit !== undefined) {
+        const described = [...files].map(([part, f]) => ({ part, contentType: f.contentType, size: f.size }));
+        await runBeforeSubmit(beforeSubmit, request, { actor, body: structuredClone(body), files: described, idempotencyKey: key ?? null });
+      }
       const encoded = new Map<string, Uint8Array>();
       const { submission, created } = await queue.run(async () => {
         if (key !== undefined) {

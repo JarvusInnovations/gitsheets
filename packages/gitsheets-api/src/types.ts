@@ -12,6 +12,7 @@ import type {
   SheetListing,
   Submission,
   SubmissionDetail,
+  WriteBody,
 } from './wire.js';
 
 export type * from './wire.js';
@@ -19,11 +20,35 @@ export type * from './wire.js';
 /** Resolve a request to an actor, or throw to refuse it (`status: 401` for no credentials). */
 export type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 
+/**
+ * What `beforeSubmit` sees of a submission (specs/api/http.md § beforeSubmit):
+ * the actor, the checked envelope, and each file as sent, without its bytes.
+ */
+export interface SubmissionDraft {
+  /** What `authorize` returned. */
+  actor: Actor;
+  /** A copy of the checked envelope: `message` and `changes`, records included. */
+  body: WriteBody;
+  /** Each file part as sent: its name, its `Content-Type` and its size in bytes. */
+  files: Array<{ part: string; contentType: string; size: number }>;
+  /** The `Idempotency-Key` header, or `null`. */
+  idempotencyKey: string | null;
+}
+
+/**
+ * The host's checks on a submission's content, after its envelope is checked
+ * and before any backend call. Throw to refuse: `403` `submission_refused`,
+ * or the thrown value's `status` when it is an integer from 400 to 499.
+ */
+export type BeforeSubmit = (request: FastifyRequest, submission: SubmissionDraft) => void | Promise<void>;
+
 export interface GitsheetsApiOptions {
   /** The backend that reaches git. Required. */
   backend: Backend;
-  /** Default: the local authorize (loopback only, one trusted person). */
+  /** Default: the local authorize (a request from this machine, one trusted person). */
   authorize?: Authorize;
+  /** The host's content checks on `POST /v0/submissions`; default none. */
+  beforeSubmit?: BeforeSubmit;
   identity?: {
     /** Host of pseudonymous author addresses; default 'noreply.invalid'. */
     noreplyHost?: string;
