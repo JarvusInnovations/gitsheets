@@ -33,6 +33,8 @@ The 0.x releases are honestly scoped as a **transactional writer with parity-pro
 
 **References** ([behaviors/references.md](../behaviors/references.md)) — the reference pass lives in the core transaction, so a Python `transact` commit enforces references byte-identically to Node: an unresolved reference raises `ValidationError` with code `reference_unresolved` when the context manager commits, and each issue dict carries `source: 'reference'`, `record`, `sheet`, `target` and `value`. The whole-sheet check is `check_records(git_dir, tree_ref, sheet, open_root='.', prefix='')`, returning the issue dicts of Node's `sheet.checkRecords()`; it writes nothing and raises only for a bad definition.
 
+**Geometry** ([behaviors/geometry.md](../behaviors/geometry.md)) — the `x-gitsheets-geometry` keyword is compiled and asserted in the core, so a Python write, `validate_batch` and `check_records` accept the declaration and report geometry issues byte-identically to Node. The GeoJSON encoder and an accessor for the effective declaration are Node-only for now ([deferred.md](../deferred.md#geojson-in-the-python-binding)).
+
 **Ref, blob and merge primitives** — the rest of the exported batch surface, each a module-level function over a `git_dir`:
 
 - `sync_branch(git_dir, branch, remote_ref, time_seconds, offset_minutes=0, on_conflict='fail', conflict_branch_prefix=None, committer=None)` — the object-database half of `repo.sync()` ([behaviors/push-sync.md](../behaviors/push-sync.md)): classifies `branch` against an already-fetched `remote_ref` and moves it; returns `{outcome, old_commit, new_commit, ahead, behind, conflict_commit, conflict_branch}`. It does not fetch or push.

@@ -13,6 +13,7 @@ A failure at either layer throws `ValidationError`. Validation runs synchronousl
 
 - [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet.schema]` block, `implements` key
 - [behaviors/contracts.md](contracts.md) — contract composition at the JSON Schema layer
+- [behaviors/geometry.md](geometry.md) — the `x-gitsheets-geometry` keyword, asserted at the JSON Schema layer
 - [api/sheet.md](../api/sheet.md) — `upsert`, `patch`
 - [api/repository.md](../api/repository.md) — `openSheet(name, { validator? })`
 - [api/store.md](../api/store.md) — `openStore(repo, { validators? })`
@@ -94,6 +95,7 @@ Every place a binding compiles a sheet's schema resolves file refs the same way,
 - JSON Schema validation runs in the **Rust core** through the pure-Rust [`jsonschema`](https://docs.rs/jsonschema) crate (the bytes-authority: the `[gitsheet.schema]` block is persisted with the data, so every binding must enforce it identically). The schema is compiled once per sheet and reused. Draft 7 is pinned (matching the former `ajv` default meta-schema). A schema the crate can't build surfaces as a `ConfigError` (`config_invalid`).
 - Standard formats are asserted (`email`, `date-time`, `uri`, `uuid`, etc.), matching the former `ajv-formats` behavior.
 - **`strict: true` mode is enabled** — unknown JSON Schema keywords produce a `ConfigError` (`config_invalid`) at sheet-open time rather than silently being ignored. The `jsonschema` crate is lenient by itself, so the core walks the schema at compile and rejects any keyword outside the known Draft-07 vocabulary, restoring the former `ajv` `strict: true` guard. Record-level validation of valid schemas is at parity with the former `ajv` pass (validity + instance path + failing-keyword `code`).
+- **One gitsheets keyword.** The known vocabulary is Draft-07 plus exactly one keyword gitsheets defines: `x-gitsheets-geometry`, accepted at the root of `[gitsheet.schema]` and of a contract document and nowhere else ([behaviors/geometry.md](geometry.md)). The core checks the declaration at compile and asserts it on every record in the same pass as the Draft-07 keywords; its issues carry `code: 'x-gitsheets-geometry'`. Every binding compiles schemas in the core, so the keyword is known, and enforced, identically everywhere.
 - `$data` references (the non-default ajv extension that lets a schema reference another field's runtime value) are **disabled** in v1.0. A `[gitsheet.schema]` block containing `$data` will fail to compile with `ConfigError` (`config_invalid`) — the `jsonschema` crate rejects a `{ "$data": … }` object wherever a concrete keyword value (a number, string, etc.) is required. This is a deliberate hardening choice; if a consumer surfaces a real need, it can be re-enabled in a follow-up.
 
 ## Standard Schema layer
@@ -131,7 +133,7 @@ gitsheets' exported `StandardSchemaV1<Input, Output>` type (and every result/iss
 ## Order
 
 1. Record arrives at `Sheet.upsert(record)` (or `Sheet.patch(query, partial)` after the merge step).
-2. JSON Schema validation — the effective schema (declared contracts composed via `allOf` with `[gitsheet.schema]`; see [behaviors/contracts.md](contracts.md)). On failure: `ValidationError` with all JSON Schema issues. No transform.
+2. JSON Schema validation — the effective schema (declared contracts composed via `allOf` with `[gitsheet.schema]`; see [behaviors/contracts.md](contracts.md)), including any geometry declaration's assertion ([behaviors/geometry.md](geometry.md#validation)). On failure: `ValidationError` with all JSON Schema issues. No transform.
 3. Standard Schema validation (if configured). On failure: `ValidationError` with all Standard Schema issues. Record may be transformed.
 4. Canonical normalization (see [behaviors/normalization.md](normalization.md)).
 5. Path render + write.

@@ -128,6 +128,7 @@ git sheet query users --filter email=jane@x.org
 git sheet query users --filter status=active --filter project_id=p1
 git sheet query posts --filter 'publishedAt>=2026-01-01' --filter 'publishedAt<2026-04-01'
 git sheet query users --format=csv --headers
+git sheet query places --format=geojson > places.geojson
 ```
 
 Flags:
@@ -135,7 +136,7 @@ Flags:
 - `--filter field=value` (repeatable) — equality filter. The comparison forms `field>=value`, `field<=value`, `field>value`, `field<value` build a range entry on the field (several clauses on one field combine into one range); values are passed as strings, so comparisons follow the string-bound rules of [api/sheet.md](sheet.md#sheetqueryfilter-opts) — an ISO 8601 value compares chronologically against datetime fields, and a range on a date-bucket path field prunes the walk. Operators are matched longest-first (`>=` before `>`), and a clause with no operator is an error.
 - `--fields <name>...` — output column subset / reorder
 - `--limit <n>`
-- `--format <json|csv|tsv|toml>` (default: `json`)
+- `--format <json|csv|tsv|toml|geojson>` (default: `json`). `geojson` writes one RFC 7946 `FeatureCollection` ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)), streamed, ending in a newline: one `Feature` per record, `geometry` from the sheet's `x-gitsheets-geometry` declaration. `--fields` projects each feature's `properties`; `--limit` caps the features. A sheet that declares no geometry is `ConfigError` (`geometry_undeclared`, exit 64) before any output. When some records hold geometry that is present but invalid, they are written with `"geometry": null` and one line on stderr counts them: `` gitsheets: <n> record(s) with invalid geometry written with null geometry; run `git sheet check <sheet>` ``.
 - `--headers` (CSV/TSV only; default: true)
 - `--no-body` — for content-typed (markdown/mdx) sheets, suppress the body field in the output. No effect on TOML sheets. See [behaviors/content-types.md](../behaviors/content-types.md#lazy-body-loading).
 

@@ -60,6 +60,7 @@ try {
 | --- | --- | ---: | --- |
 | `ConfigError` | `config_missing` | 500 | `.gitsheets/<name>.toml` not found |
 | `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
+| `ConfigError` | `geometry_undeclared` | 400 | GeoJSON was asked of a sheet whose effective schema declares no geometry ([behaviors/geometry.md](../behaviors/geometry.md#geojson)); raised before any record is read |
 | `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema or Standard Schema validation |
 | `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
 | `TransactionError` | `transaction_in_progress` | 409 | Concurrent `repo.transact` attempt |
@@ -102,7 +103,7 @@ interface ValidationIssue {
   message: string;         // human-readable
   source: 'json-schema' | 'standard-schema' | 'reference';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern', 'x-gitsheets-geometry'); 'reference' for a reference issue
   contract?: string;       // contract name, when the failing schema branch is a declared contract (behaviors/contracts.md)
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet

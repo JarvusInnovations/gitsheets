@@ -69,6 +69,26 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 - **What:** References resolved within one `prefix` (one tenant's slice of the target), instead of the target's whole root.
 - **Why deferred:** The pass works from committed configs, which carry no prefix; a per-tenant rule needs the referrer's prefix to be recoverable from its path. Speculative.
 
+### GeoJSON import — [#398](https://github.com/JarvusInnovations/gitsheets/issues/398)
+
+- **What:** Read an RFC 7946 `FeatureCollection` as records, the reverse of the [GeoJSON encoder](behaviors/geometry.md#geojson): each feature's `properties` become the record, its `geometry` written back to the declared fields.
+- **Why deferred:** The encoder came first because a map reads; nothing writes GeoJSON into a sheet yet. Import needs its own answers (what `id` means on the way in, a point that is not a `Point`, features with no geometry) and the [object form](behaviors/geometry.md#object-form) makes a lossless round trip possible when it is wanted.
+
+### Reading by area: bounding-box filters and spatial indexes — [#398](https://github.com/JarvusInnovations/gitsheets/issues/398)
+
+- **What:** A query filter that keeps records whose geometry falls in a bounding box, and later a spatial index beside the existing indexes, so a map does not read a whole sheet to draw one neighborhood.
+- **Why deferred:** The first consumer reads about a thousand places whole in well under a second. A box filter is cheap host-side once wanted; an index is the [persisted indexes](#persisted-indexes) question again.
+
+### Geometry collections and other geometry forms
+
+- **What:** `GeometryCollection` in the [object form](behaviors/geometry.md#object-form); a point from nested fields (`location.lat`); an altitude field in the point form; restricting the object form to some geometry types.
+- **Why deferred:** No consumer has them. The declaration's reserved keys leave room for each without changing what today's keys mean.
+
+### GeoJSON in the Python binding
+
+- **What:** The GeoJSON encoder and the effective-geometry accessor in the Python binding ([api/python-binding.md](api/python-binding.md)).
+- **Why deferred:** The keyword and its validation are in the core, so Python already enforces geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
+
 ### Persisted indexes
 
 - **What:** Allow secondary indices (currently in-memory only) to materialize to disk under a `.gitsheets/.indexes/` tree, so consumers don't pay rebuild cost across restarts.

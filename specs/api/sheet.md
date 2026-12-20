@@ -105,6 +105,24 @@ Returns `Promise<ValidationIssue[]>` — every problem with the records the shee
 
 It never throws for a bad record: a record that fails to parse is an issue at path `[]` with `code: 'parse'`. It throws for a bad definition (`ConfigError`, `ContractError`) as opening the sheet would. The consumer validator (Standard Schema) does not run: the check covers what the repository itself declares. This is the adoption path for references on existing data ([behaviors/references.md § Whole-sheet check](../behaviors/references.md#whole-sheet-check)); it backs `check <sheet>` in both CLIs and `check_records` in Python.
 
+### `sheet.geometry()`
+
+Returns `Promise<GeometryDeclaration | null>`: the sheet's effective geometry declaration, `{ latitude, longitude }` (point form) or `{ field }` (object form), as declared by `x-gitsheets-geometry` in its `[gitsheet.schema]` or an implemented contract; `null` when none declares one ([behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)). Read from the same snapshot as the config; throws what opening the sheet throws (a malformed or conflicting declaration is `ConfigError` / `ContractError` there).
+
+### `sheet.queryGeoJSON(filter?, opts?)`
+
+Async iterator yielding the text of one RFC 7946 `FeatureCollection`, in chunks, for the records `query(filter, opts)` yields: one `Feature` per record, `id` its path, `geometry` from the effective declaration (or `null`), `properties` the record ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)). Joining the chunks gives one JSON document; writing them as they come streams it.
+
+```typescript
+for await (const chunk of sheet.queryGeoJSON({ status: 'open' })) res.write(chunk);
+```
+
+- Takes `query`'s `filter` and `opts` (`signal`, `withBody`, `stale`), plus `opts.fields?: string[]` (project `properties` to these fields, in this order) and `opts.limit?: number` (stop after this many features).
+- A sheet with no effective geometry throws `ConfigError` (`geometry_undeclared`) on the first iteration, before any record is read.
+- Never throws for a record's data: geometry that is present but invalid is encoded as `null` (`opts.onInvalidGeometry?: (record) => void` is called for each such record).
+
+The encoder is also exported for records in hand: `toGeoJSONFeature(record, declaration, opts?)` (one `Feature`; `id` from the record's path annotation), `geometryOf(record, declaration)` (the `geometry` member alone, or `null`), and `encodeGeoJSON(records, declaration, opts?)` (the chunk iterator over any iterable or async iterable of records). For a schema document in hand (a consumer's contract, say), `readGeometryDeclaration(schema, source)` reads its root declaration and `effectiveGeometry(documents)` combines several under [rule 4](../behaviors/geometry.md#compile-time-rules). The keyword's name is exported as `GEOMETRY_KEYWORD`.
+
 ## Writing
 
 All write methods stage to the current transaction's tree (or, in permissive mode, auto-open and commit a single-mutation transaction). See [behaviors/transactions.md](../behaviors/transactions.md).

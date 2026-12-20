@@ -25,6 +25,7 @@ the repo that didn't.
 - [api/repository.md](../api/repository.md) — `openSheet(name, { contract })` consumer verification
 - [api/cli.md](../api/cli.md) — the `contracts` command group
 - [api/errors.md](../api/errors.md) — `ContractError`
+- [behaviors/geometry.md](geometry.md) — a contract may declare its records' geometry
 
 ## Concepts
 
@@ -85,6 +86,9 @@ the rule:
 
 1. **Draft-07, strictly compiled** — the same dialect and compiler as
    `[gitsheet.schema]`. Unknown keywords fail compilation. `$data` is disabled.
+   The one gitsheets keyword, `x-gitsheets-geometry`, is known at the
+   document's root and checked against the document there
+   ([geometry.md](geometry.md#compile-time-rules)).
 2. **Self-contained** — no external `$ref` (no other document, no URL).
    Internal `$ref` into own `definitions` is allowed. Closure vendoring is
    deferred (see [deferred.md](../deferred.md)).
@@ -256,6 +260,16 @@ only). Exact API shape in [api/repository.md](../api/repository.md).
   live in the document — published versions are immutable, and annotating one
   would fork its identity. It is a registry-layer concern, deferred.
 
+## Geometry is part of a contract
+
+A contract may declare where its records' geometry is, with
+`x-gitsheets-geometry` at its root ([geometry.md](geometry.md)). Unlike a
+reference, geometry is a fact about one record, checkable with nothing else in
+hand, so it rides the contract like any other keyword: it is in the canonical
+bytes (rung 1 covers it), rung 2 asserts it, and a sheet implementing two
+contracts, or a contract and a local schema, that declare different geometry
+fails to open ([geometry.md § Compile-time rules](geometry.md#compile-time-rules)).
+
 ## References are not part of a contract
 
 A sheet's [references](references.md) are a store-level rule about this repository's other sheets, not record shape, so a contract neither carries nor asserts them, and consumer verification ignores them. A sheet that implements a contract may declare references; the two compose without touching each other. Assertions about sheet-level structure are deferred ([deferred.md](../deferred.md#contract-assertions-beyond-record-shape)).
@@ -267,6 +281,7 @@ A sheet's [references](references.md) are a store-level rule about this reposito
 | `implements` names a contract with no vendored document | `ContractError('contract_missing')` | sheet-open |
 | Vendored/adopted document violates document requirements (compile failure, `$id`/path mismatch, non-canonical bytes, external `$ref`, null-bearing keyword, closed) | `ContractError('contract_invalid')` | sheet-open / adopt |
 | Record fails a contract branch on write | `ValidationError('validation_failed')` (issue names the contract) | write |
+| A sheet's contracts (or a contract and its local schema) declare different geometry | `ConfigError('config_invalid')` naming both documents | sheet-open |
 | Consumer verification fails both rungs | `ContractError('contract_unsatisfied')` (carries conformance report) | `openSheet` with `contract` / `contracts test` |
 | Vendored document no sheet declares | not an error — `contracts prune` lists/removes | CLI |
 
