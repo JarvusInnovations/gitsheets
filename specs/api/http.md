@@ -176,7 +176,7 @@ type SheetGeometry =               // behaviors/geometry.md § Effective geometr
 interface SheetError {             // a sheet that fails to open, or whose policy does (GET /v0/sheets)
   name: string;
   root?: string; path?: string; format?: string; implements?: string[];  // as far as the raw config gives them
-  schema?: object | null;          // present when only a policy table failed
+  schema?: object | null;          // present when only [gitsheet.submissions] failed
   geometry?: SheetGeometry | null; // likewise
   error: { code: string; message: string };
 }
@@ -301,7 +301,7 @@ The OpenAPI 3 document for the routes under this prefix, generated from the rout
 
 #### `GET /v0/sheets?ref=`
 
-`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts, [geometry](#the-backend) (`null` when nothing is marked) and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema`, `geometry` and `policy`, with whatever `root`, `path`, `format` and `implements` its raw config gives, so one broken config does not hide the rest. A sheet whose config opens but whose policy tables are malformed is listed with its schema and geometry and with `error` in place of `policy` ([Sheet policy config](#sheet-policy-config)).
+`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts, [geometry](#the-backend) (`null` when nothing is marked) and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema`, `geometry` and `policy`, with whatever `root`, `path`, `format` and `implements` its raw config gives, so one broken config does not hide the rest. A sheet whose config opens but whose `[gitsheet.submissions]` is malformed is listed with its schema and geometry and with `error` in place of `policy`; a malformed `[gitsheet.attachments]` is a config that fails to open ([Sheet policy config](#sheet-policy-config)).
 
 #### `GET /v0/sheets/{sheet}/records?…`
 
@@ -326,7 +326,7 @@ The records of `{sheet}` at the commit. An unknown sheet is `404` `sheet_not_fou
 
 The filters, `sort` and paging above select and order the records, and each is encoded with the library's `toGeoJSONFeature` under the sheet's effective geometry, framed as the library's encoder frames a collection. So the body is byte for byte what `git sheet query --format=geojson` writes for the same records in the same order, final newline included. Integers beyond 2^53 are written exactly, as in the other formats; the library's own encoder cannot write them today.
 
-`geojson` on a sheet that marks no geometry is `400` `geometry_undeclared`, the library's error, before any record is read. `geojson` on a sheet whose config fails to open is `500` `config_invalid`. A malformed policy table does not affect it. An unknown `format` is `400` `request_invalid`.
+`geojson` on a sheet that marks no geometry is `400` `geometry_undeclared`, the library's error, before any record is read. `geojson` on a sheet whose config fails to open (a malformed `[gitsheet.attachments]` included) is `500` `config_invalid`. A malformed `[gitsheet.submissions]` does not affect it. An unknown `format` is `400` `request_invalid`.
 
 #### `GET /v0/sheets/{sheet}/records/{path}?ref=`
 
@@ -422,7 +422,7 @@ Every write is one commit, and the commit is the audit log ([concepts.md § Comm
 | `Subject-Id` | The change's record path | each change, in request order |
 | `Submission-Id` | The submission's id | a submission's commit, and its accept |
 
-A write with several changes repeats `Subject-Type` / `Subject-Id` once per change. The request-context trailers of [behaviors/transactions.md § Semantic vs. request trailers](../behaviors/transactions.md#semantic-vs-request-trailers) (`User-Agent`, `User-Ip`, `Host`, …) are **never** written, nor is any part of the request body beyond `message` and the records themselves.
+A write with several changes repeats `Subject-Type` / `Subject-Id` once per change. The trailers go to `repo.transact` and `repo.merge` in the ordered array form, which keeps repeated keys and their order through to `readCommit` ([behaviors/transactions.md § Repeated keys and order](../behaviors/transactions.md#repeated-keys-and-order)). The request-context trailers of [behaviors/transactions.md § Semantic vs. request trailers](../behaviors/transactions.md#semantic-vs-request-trailers) (`User-Agent`, `User-Ip`, `Host`, …) are **never** written, nor is any part of the request body beyond `message` and the records themselves.
 
 #### Concurrency
 
@@ -482,13 +482,13 @@ The submission plus what review needs: `404` `submission_not_found` when no bran
 
 Merges an open submission into the target, as one slot of the write queue. Optional body: `{ "message": "…" }`. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
 
-1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves.
-2. **Check.** On the merged tree, `checkRecords` for every sheet the submission changes ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)). An issue the target's tip does not already have (compared by record, sheet, field path and value) refuses the accept with `422`: `reference_unresolved` when any new issue has `source: 'reference'`, otherwise `validation_failed`, with the new issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). The check exists because a record-level merge validates neither schemas nor references: `repo.merge` does not run the reference pass ([behaviors/references.md § Where the pass does not run](../behaviors/references.md#where-the-pass-does-not-run)), and a field merge of two valid records can produce an invalid one.
-3. **Commit.** The merge is committed as a **merge commit** with parents `[target tip, submission head]`, also when the target has not moved since the submission's base, with the [commit metadata](#commit-metadata) of an accept: the accepting actor as author, `Action: submission.accept`, the actor trailers and `Submission-Id`. Message default: `Accept submission <id>: <submission subject>`.
+1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
+2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
+3. **Commit.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', fastForward: false, message, trailers, author, committer })`: a **merge commit** with parents `[target tip, submission head]`, also when the target has not moved since the submission's base ([behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits)), with the [commit metadata](#commit-metadata) of an accept: the accepting actor as author, `Action: submission.accept`, the actor trailers and `Submission-Id`, the trailers in the ordered array form. Message default: `Accept submission <id>: <submission subject>`. The merge runs the reference pass again on what it lands, so a reference left dangling by a writer outside the API between the check and the merge is refused by the library (`422` `reference_unresolved`), and nothing moves.
 
 `200` with `{ "id", "status": "accepted", "commit": "<merge commit>", "target" }`. The submission's branch stays; its head is now reachable from the target, so it no longer lists as open.
 
-The check and the merge run in one queue slot against the same tip; a writer outside the API that moves the target inside that slot is outside this guarantee, as in [Concurrency](#concurrency).
+The check and the merge run in one queue slot against the same tip. A writer outside the API that moves the target inside that slot is outside the schema half of the check, as in [Concurrency](#concurrency); the reference half holds, because the merge runs the pass itself.
 
 #### `POST /v0/submissions/{id}/reject`
 
@@ -498,16 +498,21 @@ Deletes an open submission's branch, as one slot of the write queue. Optional bo
 
 **Storage.** An attachment is written with `setAttachment` beside its record, in the same transaction and commit, so the on-disk layout is exactly [behaviors/attachments.md § Storage layout](../behaviors/attachments.md#storage-layout): `<sheetRoot>/<recordPath>/<name>`. A record does not name its attachments; they belong to it by location. A name is a simple filename with no `/` ([behaviors/attachments.md § Naming](../behaviors/attachments.md#naming)) and no leading `.`; anything else is `400` `request_invalid`.
 
-**Policy, before any git write.** For every change that carries attachments, against the sheet's `[gitsheet.attachments]` table at the target's tip:
+**Policy, before any commit.** The sheet's `[gitsheet.attachments]` table is the library's [attachment policy](../behaviors/attachments.md#attachment-policy): the library checks every attachment write against it, for every writer, and the API does not check again what the library checks. For every change that carries attachments, against the sheet's config at the target's tip:
 
-| Check | Refused with |
-| --- | --- |
-| The sheet has a `[gitsheet.attachments]` table | `415` `attachment_type_refused` |
-| The part's `Content-Type` is in `types`, the name's extension is one the [type table](#gitsheetattachments) gives that type, and the file's first bytes match the type's signature | `415` `attachment_type_refused` |
-| The file is at most `maxSize` bytes, as sent and again after re-encoding | `413` `attachment_too_large` |
-| The record's attachments after the write (those it already has, plus new names) number at most `maxCount` | `422` `attachment_count_exceeded` |
+| Check | By | Refused with |
+| --- | --- | --- |
+| The sheet has a `[gitsheet.attachments]` table (without one the library sets no limits, but the API accepts no files) | the API, before reading the file | `415` `attachment_type_refused` |
+| The part's `Content-Type` is the type the name's extension gives in the [type table](#gitsheetattachments) (extensions compared case-insensitively) | the API, before decoding | `415` `attachment_type_refused` |
+| The file as sent is at most `maxSize` bytes | the API, while reading the part | `413` `attachment_too_large` |
+| The file decodes as that type ([Re-encoding](#attachments-through-the-api), below) | the API | `415` `attachment_type_refused` |
+| The type is in `types`, and the re-encoded bytes begin with its signature | the library, at `setAttachments` | `415` `attachment_type_refused` |
+| The re-encoded file is at most `maxSize` bytes | the library, at `setAttachments` | `413` `attachment_too_large` |
+| A write that adds a name the record does not have leaves it with at most `maxCount` attachments; a write that only replaces names never fails this | the library, at `setAttachments` | `422` `attachment_count_exceeded` |
 
-**Re-encoding.** Every accepted image is decoded and encoded again in its own type, with the orientation it declares applied and every metadata block dropped (EXIF, XMP, IPTC, comments), so location data never reaches the repository. A file that does not decode is `415` `attachment_type_refused`. The re-encoded bytes are what is written and what `maxSize` is checked against again.
+All three codes are the library's ([api/errors.md](errors.md#code-table)), with its statuses and its `issues` shape (`source: 'attachment'`), whichever side refused. The library's checks run inside the write's transaction, before it commits, so a refusal there also leaves no commit and no branch.
+
+**Re-encoding.** Every accepted image is decoded and encoded again in its own type, with the orientation it declares applied and every metadata block dropped (EXIF, XMP, IPTC, comments), so location data never reaches the repository. A file that does not decode is `415` `attachment_type_refused`. The re-encoded bytes are what is written, and what the library checks.
 
 **Serving.** `GET …/attachments/{name}` reads the blob at the resolved commit and answers with:
 
@@ -519,9 +524,11 @@ Deletes an open submission's branch, as one slot of the write queue. Optional bo
 
 ### Sheet policy config
 
-Policy lives per sheet, in the sheet's own config file, as tables under `[gitsheet]`. The library reads none of them: the core's config parser reads `path`, `root`, `fields`, `schema`, `format`, `implements` and `rollup`, rejects the removed `injectedFields`, and ignores every other key of `[gitsheet]` (`parse_config` in `rust/gitsheets-core/src/config.rs`; the Node binding's own config read in `packages/gitsheets/src/sheet.ts` does the same). So these tables do not change how the library, either CLI or the Python binding read a sheet. The API reads the raw config TOML at the commit it serves.
+Policy lives per sheet, in the sheet's own config file, as tables under `[gitsheet]`. Of the two, the library reads one: `[gitsheet.attachments]` is its [attachment policy](../behaviors/attachments.md#attachment-policy), parsed and checked when the sheet is opened and enforced on every attachment write, and the API takes it as the library parsed it (`SheetConfig.attachments`). `[gitsheet.submissions]` is the API's alone: the library ignores every key of `[gitsheet]` it does not read ([concepts.md § Sheet](../concepts.md#sheet)), so that table does not change how the library, either CLI or the Python binding read a sheet. The API reads it from the raw config TOML at the commit it serves.
 
-A malformed policy table (a wrong type, an unknown key, a missing required key) makes the sheet unwritable through the API: every write to it is `500` `config_invalid`, whose message names the key (in the server log, and in `detail` with `exposeErrors`). Reads are unaffected, and `GET /v0/sheets` reports the error, key named, on that sheet.
+A malformed `[gitsheet.submissions]` (a wrong type, an unknown key, a missing required key) makes the sheet unwritable through the API: every write to it is `500` `config_invalid`, whose message names the key (in the server log, and in `detail` with `exposeErrors`). Reads are unaffected, and `GET /v0/sheets` reports the error, key named, on that sheet, in place of its `policy`.
+
+A malformed `[gitsheet.attachments]` is a malformed sheet config: the library refuses to open the sheet. The API treats it as any config that fails to open: `GET /v0/sheets` lists the sheet with `error` (the library's `config_invalid`, key named) in place of its `schema`, `geometry` and `policy`, and reads of its records and every write to it are `500` `config_invalid`.
 
 The target branch is not part of the policy: it is the repository's default-branch binding ([behaviors/default-branch.md](../behaviors/default-branch.md)). A repository-wide file such as `.gitsheets/api.toml` is not used, because every `.gitsheets/<name>.toml` is a sheet named `<name>`.
 
@@ -554,11 +561,13 @@ maxCount = 6
 | --- | --- | --- | --- |
 | `maxSize` | positive integer (bytes) | required | Largest file accepted, before and after re-encoding |
 | `types` | non-empty array of MIME types from the table below | required | The types accepted |
-| `maxCount` | positive integer | required | Most attachments one record may hold after a write through the API |
+| `maxCount` | positive integer | required | Most attachments a write that adds one may leave a record with |
 
-**Absent: the API accepts no attachments on this sheet.** The library and both CLIs are not bound by this table: they write attachments of any size and type, as [behaviors/attachments.md § Size limits](../behaviors/attachments.md#size-limits) says.
+These are the keys and rules of the library's [attachment policy](../behaviors/attachments.md#attachment-policy), which binds every writer (the library, both CLIs and the Python binding), not only the API.
 
-The types `/v0` accepts, all re-encoded:
+**Absent: the API accepts no attachments on this sheet.** Without the table the library and both CLIs write attachments of any size and type ([behaviors/attachments.md § Size limits](../behaviors/attachments.md#size-limits)); the API, which takes files from anyone its `authorize` admits, does not.
+
+The types `/v0` accepts, all re-encoded (the library's [type table](../behaviors/attachments.md#attachment-types)):
 
 | Type | Extensions | First bytes |
 | --- | --- | --- |
@@ -566,11 +575,11 @@ The types `/v0` accepts, all re-encoded:
 | `image/png` | `.png` | `89 50 4E 47 0D 0A 1A 0A` |
 | `image/webp` | `.webp` | `52 49 46 46` (`RIFF`), any four bytes, `57 45 42 50` (`WEBP`) |
 
-A type outside this table in `types` is a malformed table (`config_invalid`).
+A name's type is the one its extension gives, compared case-insensitively (`PHOTO.JPG` is `image/jpeg`). A type outside this table in `types` is a malformed table: the library's `config_invalid`.
 
 #### Geometry is not policy
 
-Which fields hold a record's geometry is part of the record's shape, so it is marked in the sheet's schema or contract ([behaviors/geometry.md](../behaviors/geometry.md)), not in a policy table. The API has no geometry table of its own. A `[gitsheet.geometry]` table, which an earlier draft of this spec defined, is ignored like any other key under `[gitsheet]` the API does not read: it is never an error, and it never affects `SheetInfo.geometry` or `format=geojson`.
+Which fields hold a record's geometry is part of the record's shape, so it is marked in the sheet's schema or contract ([behaviors/geometry.md](../behaviors/geometry.md)), not in a policy table. The API has no geometry table of its own. A `[gitsheet.geometry]` table, which an earlier draft of this spec defined, is ignored like any other key under `[gitsheet]` that neither the library nor the API reads: it is never an error, and it never affects `SheetInfo.geometry` or `format=geojson`.
 
 ## Errors
 
@@ -598,6 +607,9 @@ Every failure is a problem document (RFC 9457), `Content-Type: application/probl
 | `path_render_failed`, `path_invalid_chars` | 422 | a record's path cannot be rendered |
 | `config_invalid` | 500 | a sheet config, or one of its policy tables, is malformed |
 | `geometry_undeclared` | 400 | `format=geojson` on a sheet that marks no geometry |
+| `attachment_type_refused` | 415 | no attachment policy, a type not allowed, a mismatch of type, extension and content, or a file that does not decode |
+| `attachment_too_large` | 413 | a file over `maxSize`, as sent or after re-encoding |
+| `attachment_count_exceeded` | 422 | a write that adds an attachment would leave a record with more than `maxCount` |
 
 Any other `GitsheetsError` surfaces with its own code and status. One exception: an unknown sheet name in a URL or a change is `404` `sheet_not_found`, not the library's `500` `config_missing`, because the caller named it.
 
@@ -617,11 +629,8 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | `method_not_allowed` | 405 | The route exists with another method |
 | `merge_conflict` | 409 | Accept: the merge has conflicts; carries `conflicts` |
 | `submission_not_open` | 409 | Accept or reject of an accepted submission |
-| `attachment_too_large` | 413 | A file over `maxSize` |
 | `request_too_large` | 413 | A body over `maxBodyBytes` |
-| `attachment_type_refused` | 415 | No attachment policy, a type not allowed, a mismatch of type, extension and content, or a file that does not decode |
 | `media_type_unsupported` | 415 | A write body that is neither `multipart/form-data` nor `application/json` |
-| `attachment_count_exceeded` | 422 | A record would hold more than `maxCount` attachments |
 | `internal_error` | 500 | Anything unexpected; `detail` is generic, as for every `5xx`, and even with `exposeErrors` never carries a stack or an unexpected error's message |
 
 `type` is `urn:gitsheets:problem:<code>`.
