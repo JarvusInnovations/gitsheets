@@ -58,15 +58,45 @@ describe('commit-shape flags', () => {
     expect(ae.stdout).toContain('VALIDATION_ERROR');
   });
 
-  it('a malformed, badly keyed, or repeated trailer is TRAILER_INVALID and commits nothing', async () => {
+  it('a malformed or badly keyed trailer is TRAILER_INVALID and commits nothing', async () => {
     const h = await logRepo();
     const tip = await git(h, 'rev-parse', 'log');
-    for (const t of [['NoSeparator'], ['bad key: v'], ['A: 1', '--trailer', 'A: 2']]) {
+    for (const t of [['NoSeparator'], ['bad key: v']]) {
       const r = await runCli(['commit', '--allow-empty', '--message', 'x', '--trailer', ...t, '--branch', 'log'], h.path);
       expect(r.stdout, t.join(' ')).toContain('TRAILER_INVALID');
       expect(r.exitCode).not.toBe(0);
     }
     expect(await git(h, 'rev-parse', 'log')).toBe(tip);
+  });
+
+  it('a repeated trailer key writes every value, in command-line order', async () => {
+    const h = await logRepo();
+    const r = await runCli(
+      [
+        'commit', '--allow-empty', '--message', 'two changes',
+        '--trailer', 'Subject-Type: people', '--trailer', 'Subject-Id: jane',
+        '--trailer', 'Subject-Type: events', '--trailer=Subject-Id=2026/meetup',
+        '--branch', 'log',
+      ],
+      h.path,
+    );
+    expect(r.exitCode, r.stdout).toBe(0);
+    expect(await git(h, 'log', '-1', '--format=%B', 'log')).toBe(
+      'two changes\n\nSubject-Type: people\nSubject-Id: jane\nSubject-Type: events\nSubject-Id: 2026/meetup',
+    );
+    const head = await runCli(['head', '--branch', 'log'], h.path);
+    expect(head.stdout).toContain('trailers[4]{key,value}:');
+  });
+
+  it('a record command adds the flags after its own trailers, repeats kept', async () => {
+    const h = await logRepo();
+    const r = await runCli(
+      ['upsert', 'users', '--data', '{"slug":"amy","email":"a@x.org"}', '--trailer', 'Tag: a', '--trailer', 'Tag: b', '--branch', 'log'],
+      h.path,
+    );
+    expect(r.exitCode, r.stdout).toBe(0);
+    const msg = await git(h, 'log', '-1', '--format=%B', 'log');
+    expect(msg.endsWith('Tag: a\nTag: b')).toBe(true);
   });
 
   it('an unknown --also-parent is PARENT_NOT_FOUND', async () => {

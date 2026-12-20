@@ -1385,15 +1385,13 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     .option('trailer', {
       type: 'string',
       array: true,
-      describe: "Commit trailers, 'Key: value' or Key=Value (repeatable)",
-      coerce: (raw: string[] | string): Record<string, string> => {
+      describe: "Commit trailers, 'Key: value' or Key=Value (repeatable; written in order, a key may repeat)",
+      coerce: (raw: string[] | string): Array<{ key: string; value: string }> => {
         const items = Array.isArray(raw) ? raw : [raw];
-        const out: Record<string, string> = {};
-        for (const item of items) {
+        return items.map((item) => {
           const [key, value] = parseTrailerFlag(item);
-          out[key] = value;
-        }
-        return out;
+          return { key, value };
+        });
       },
     })
     .option('also-parent', {
