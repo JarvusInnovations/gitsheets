@@ -110,8 +110,8 @@ document in [consumer verification](contracts.md#consumer-verification)).
    named fields are keys of the document's top-level `properties` (for
    `[gitsheet.schema]`, read through a root `$ref` chain, as the
    [template check](path-templates.md#template-fields-must-be-schema-required)
-   reads `required`). A point field's `type` is `'number'` or `'integer'`; the
-   object field's `type` is `'object'`. A declaration is therefore meaningful
+   reads `required`). A point field's `type` is `'number'` or `'integer'` (or
+   an array of only those); the object field's `type` is `'object'`. A declaration is therefore meaningful
    alone: a contract that declares geometry defines the fields it names.
 4. **Declarations agree.** When more than one document of a sheet's effective
    schema declares geometry (its local schema and any implemented contract),
@@ -176,8 +176,12 @@ A record holding the declared field must hold a GeoJSON geometry object there
   either), and nothing is checked about the antimeridian.
 
 A violation is one issue at `path: [<field>]` whose message names the first
-problem found (`route: LineString needs at least 2 positions`,
-`route: position 3 latitude must be between -90 and 90`).
+problem found, prefixed by the field (`route: LineString needs at least 2
+positions`, `route: position 3 latitude must be between -90 and 90`,
+`route: Polygon ring must end where it starts`,
+`route: must have exactly the members type and coordinates`). Positions are
+numbered from 1 across the whole geometry. A field holding something other
+than a table is left to the schema's own `type` keyword, as in the point form.
 
 ### The issue
 

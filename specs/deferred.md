@@ -86,8 +86,8 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 ### GeoJSON in the Python binding
 
-- **What:** The GeoJSON encoder and the effective-geometry accessor in the Python binding ([api/python-binding.md](api/python-binding.md)).
-- **Why deferred:** The keyword and its validation are in the core, so Python already enforces geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
+- **What:** The GeoJSON encoder in the Python binding ([api/python-binding.md](api/python-binding.md)).
+- **Why deferred:** The keyword, its validation and the effective-declaration accessor (`sheet_geometry`) are in the core, so Python already enforces and reads geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
 
 ### Persisted indexes
 

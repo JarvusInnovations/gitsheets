@@ -107,7 +107,7 @@ It never throws for a bad record: a record that fails to parse is an issue at pa
 
 ### `sheet.geometry()`
 
-Returns `Promise<GeometryDeclaration | null>`: the sheet's effective geometry declaration, `{ latitude, longitude }` (point form) or `{ field }` (object form), as declared by `x-gitsheets-geometry` in its `[gitsheet.schema]` or an implemented contract; `null` when none declares one ([behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)). Read from the same snapshot as the config; throws what opening the sheet throws (a malformed or conflicting declaration is `ConfigError` / `ContractError` there).
+Returns `Promise<GeometryDeclaration | null>`: the sheet's effective geometry declaration, `{ latitude, longitude }` (point form) or `{ field }` (object form), as declared by `x-gitsheets-geometry` in its `[gitsheet.schema]` or an implemented contract and resolved by the core at open (the same answer Python's `sheet_geometry` gives); `null` when none declares one ([behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)). Read from the same snapshot as the config; throws what opening the sheet throws (a malformed or conflicting declaration is `ConfigError` / `ContractError` there).
 
 ### `sheet.queryGeoJSON(filter?, opts?)`
 
