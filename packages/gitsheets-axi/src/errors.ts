@@ -53,6 +53,12 @@ export function translateError(error: unknown): AxiError {
     );
   }
 
+  if (error instanceof ConfigError && error.code === 'geometry_undeclared') {
+    return new AxiError(error.message, 'GEOMETRY_UNDECLARED', [
+      'Mark the geometry on a top-level property of the sheet\'s [gitsheet.schema] or a contract: x-ogc-role = \'primary-geometry\' on a GeoJSON field, or x-gitsheets-role = \'latitude\' / \'longitude\' on two number fields',
+    ]);
+  }
+
   if (error instanceof ConfigError) {
     return new AxiError(error.message, 'CONFIG_INVALID', [
       'Inspect `.gitsheets/<sheet>.toml` — the sheet config is malformed or missing.',

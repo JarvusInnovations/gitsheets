@@ -25,6 +25,7 @@ the repo that didn't.
 - [api/repository.md](../api/repository.md) — `openSheet(name, { contract })` consumer verification
 - [api/cli.md](../api/cli.md) — the `contracts` command group
 - [api/errors.md](../api/errors.md) — `ContractError`
+- [behaviors/geometry.md](geometry.md) — a contract may mark its records' geometry
 
 ## Concepts
 
@@ -85,6 +86,9 @@ the rule:
 
 1. **Draft-07, strictly compiled** — the same dialect and compiler as
    `[gitsheet.schema]`. Unknown keywords fail compilation. `$data` is disabled.
+   Keywords beginning with `x-` are annotations, accepted anywhere and never
+   evaluated ([validation.md](validation.md#validation-engine)). Geometry marks
+   among them must be usable ([geometry.md](geometry.md#config-errors)).
 2. **Self-contained** — no external `$ref` (no other document, no URL).
    Internal `$ref` into own `definitions` is allowed. Closure vendoring is
    deferred (see [deferred.md](../deferred.md)).
@@ -256,6 +260,25 @@ only). Exact API shape in [api/repository.md](../api/repository.md).
   live in the document — published versions are immutable, and annotating one
   would fork its identity. It is a registry-layer concern, deferred.
 
+## Geometry and other annotations
+
+A contract may carry `x-` annotations, and may mark where its records'
+geometry is with them ([geometry.md](geometry.md)). Unlike a reference, a
+geometry mark is a fact about one record, so it rides the contract like any
+other part of the document:
+
+- **Annotations are part of identity.** They are in the canonical bytes, so two
+  documents that differ only in an annotation (a geometry role, an `x-unit`)
+  are **different contracts**: different hashes, and rung 1 does not match.
+  That is the content-identity rule applied without exception. Rung 2 still
+  passes whenever the records conform, because annotations change no
+  validation result; the consumer then holds a structural, not a declared,
+  guarantee — and the producer's marks may say something different from the
+  consumer's, which only rung 1 rules out.
+- A sheet implementing two contracts, or a contract and a local schema, that
+  mark different geometry fails to open
+  ([geometry.md § Config errors](geometry.md#config-errors)).
+
 ## References are not part of a contract
 
 A sheet's [references](references.md) are a store-level rule about this repository's other sheets, not record shape, so a contract neither carries nor asserts them, and consumer verification ignores them. A sheet that implements a contract may declare references; the two compose without touching each other. Assertions about sheet-level structure are deferred ([deferred.md](../deferred.md#contract-assertions-beyond-record-shape)).
@@ -267,6 +290,7 @@ A sheet's [references](references.md) are a store-level rule about this reposito
 | `implements` names a contract with no vendored document | `ContractError('contract_missing')` | sheet-open |
 | Vendored/adopted document violates document requirements (compile failure, `$id`/path mismatch, non-canonical bytes, external `$ref`, null-bearing keyword, closed) | `ContractError('contract_invalid')` | sheet-open / adopt |
 | Record fails a contract branch on write | `ValidationError('validation_failed')` (issue names the contract) | write |
+| A sheet's contracts (or a contract and its local schema) mark different geometry | `ConfigError('config_invalid')` naming both documents | sheet-open |
 | Consumer verification fails both rungs | `ContractError('contract_unsatisfied')` (carries conformance report) | `openSheet` with `contract` / `contracts test` |
 | Vendored document no sheet declares | not an error — `contracts prune` lists/removes | CLI |
 

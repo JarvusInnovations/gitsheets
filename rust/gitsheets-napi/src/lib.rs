@@ -2644,6 +2644,18 @@ impl CoreTransaction {
         }
     }
 
+    /// An opened sheet's effective geometry declaration, from this
+    /// transaction's tree (`specs/behaviors/geometry.md` "Effective
+    /// geometry"); null when none is declared.
+    #[napi]
+    pub fn geometry(&self, name: String) -> Result<Option<JsValue>> {
+        let sheet = self
+            .sheets
+            .get(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        Ok(sheet.geometry().map(|d| JsValue(d.to_value())))
+    }
+
     /// The parent commit hash captured at open (null on a fresh repo).
     #[napi]
     pub fn parent_commit_hash(&self) -> Option<String> {
@@ -2852,6 +2864,28 @@ pub fn rollup_status(
     let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
     let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
     survey_entries(&env, &mut sheet, &ctx, &mut tree, &name)
+}
+
+/// The sheet's effective geometry declaration at `treeRef` —
+/// `{ latitude, longitude }`, `{ field }`, or null when its schema and
+/// contracts declare none (`specs/behaviors/geometry.md` "Effective
+/// geometry"). Opening the sheet runs the full open-time checks, so a
+/// malformed or conflicting declaration throws here as it does at open.
+#[napi]
+pub fn sheet_geometry(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+) -> Result<Option<JsValue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    Ok(sheet.geometry().map(|d| JsValue(d.to_value())))
 }
 
 /// The whole-sheet check (schema + references) at `treeRef` — `git sheet

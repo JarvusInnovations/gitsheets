@@ -48,7 +48,29 @@ export type {
   AttachmentBlobHandle,
   AttachmentContent,
   AttachmentEntry,
+  GeoJSONQueryOptions,
 } from './sheet.js';
+
+export {
+  GITSHEETS_ROLE_KEYWORD,
+  OGC_ROLE_KEYWORD,
+  PRIMARY_GEOMETRY,
+  encodeGeoJSON,
+  geometryOf,
+  noGeometryMessage,
+  readGeometryDeclaration,
+  toGeoJSONFeature,
+} from './geometry.js';
+export type {
+  EncodeGeoJSONOptions,
+  GeoJSONFeature,
+  GeoJSONFeatureOptions,
+  GeoJSONGeometry,
+  GeoJSONPosition,
+  FieldGeometryDeclaration,
+  GeometryDeclaration,
+  PairGeometryDeclaration,
+} from './geometry.js';
 
 export {
   getFormat,

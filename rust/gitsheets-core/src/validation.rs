@@ -306,7 +306,8 @@ enum Descent {
 }
 
 /// The known Draft-07 keyword vocabulary (plus the annotation/`$`-core keywords
-/// `ajv` accepts), mapped to how each descends. A key absent from this table in a
+/// `ajv` accepts, and every `x-`-prefixed extension annotation), mapped to how
+/// each descends. A key absent from this table in a
 /// schema position is an *unknown keyword* → rejected, matching ajv `strict:true`.
 fn keyword_descent(keyword: &str) -> Option<Descent> {
     Some(match keyword {
@@ -331,6 +332,15 @@ fn keyword_descent(keyword: &str) -> Option<Descent> {
         | "dependentSchemas" => Descent::SchemaMap,
         "items" => Descent::Items,
         "dependencies" => Descent::Dependencies,
+        // Extension annotations: any keyword beginning with `x-` is an
+        // annotation (the JSON Schema core draft's "Implicit annotation
+        // keywords" rule) — accepted anywhere a keyword may appear, never
+        // evaluated (the `jsonschema` crate ignores keywords it does not
+        // know), and never descended into: its value is data, not a schema.
+        // gitsheets reads two of them as tooling marks (`x-ogc-role`,
+        // `x-gitsheets-role` — see [`crate::geometry`]); they still have no
+        // effect on validation.
+        k if k.starts_with("x-") => Descent::None,
         _ => return None,
     })
 }

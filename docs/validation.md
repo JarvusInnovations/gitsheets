@@ -90,7 +90,7 @@ path = '${{ slug }}'
 
 ## Validation engine
 
-- **`ajv`** in `strict: true` mode. Unknown JSON Schema keywords produce a `ConfigError(config_invalid)` at sheet-open time rather than silently being ignored.
+- **`ajv`** in `strict: true` mode. Unknown JSON Schema keywords produce a `ConfigError(config_invalid)` at sheet-open time rather than silently being ignored. Keywords beginning with `x-` are annotations: accepted anywhere, never evaluated. gitsheets reads two of them to find a record's geometry ([Geometry and GeoJSON](geometry.md)).
 - All formats from `ajv-formats` are available: `email`, `date-time`, `uri`, `uuid`, `ipv4`, `ipv6`, etc.
 - **`$data` references are disabled** in v1.0. A `[gitsheet.schema]` block containing `$data` fails to compile with `ConfigError(config_invalid)`.
 

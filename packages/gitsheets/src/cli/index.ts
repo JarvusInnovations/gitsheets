@@ -459,6 +459,7 @@ export function parseCliFilters(raw: string[] | string): RecordLike {
 async function runQuery(argv: QueryArgs): Promise<void> {
   const { sheet } = await loadRepoAndSheet(argv);
   const filter = (argv.filter as RecordLike | undefined) ?? {};
+  if (argv.format === 'geojson') return runQueryGeoJSON(argv, sheet, filter);
   const format: OutputFormat = validateOutputFormat(argv.format) ?? 'json';
   const headers = argv.headers ?? true;
   const fields = argv.fields;
@@ -498,6 +499,34 @@ async function runQuery(argv: QueryArgs): Promise<void> {
       process.stdout.write('[[records]]\n');
       process.stdout.write(stringifyRecord_text(r, 'toml', fields));
     }
+  }
+}
+
+/**
+ * `query --format=geojson`: one RFC 7946 FeatureCollection from the library's
+ * encoder, streamed, then a newline. A sheet with no geometry declaration
+ * throws `ConfigError` (`geometry_undeclared`) before any output; records
+ * whose geometry is present but invalid are written with null geometry and
+ * counted on stderr.
+ *
+ * @see specs/api/cli.md § `git sheet query`, specs/behaviors/geometry.md § GeoJSON
+ */
+async function runQueryGeoJSON(argv: QueryArgs, sheet: Sheet, filter: RecordLike): Promise<void> {
+  let invalid = 0;
+  const chunks = sheet.queryGeoJSON(filter, {
+    withBody: argv.body ?? true,
+    ...(argv.fields !== undefined ? { fields: argv.fields } : {}),
+    ...(argv.limit !== undefined ? { limit: argv.limit } : {}),
+    onInvalidGeometry: () => {
+      invalid++;
+    },
+  });
+  for await (const chunk of chunks) process.stdout.write(chunk);
+  process.stdout.write('\n');
+  if (invalid > 0) {
+    process.stderr.write(
+      `gitsheets: ${invalid} record(s) with invalid geometry written with null geometry; run \`git sheet check ${argv.sheet}\`\n`,
+    );
   }
 }
 
@@ -1448,7 +1477,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     )
     .command<QueryArgs>(
       'query <sheet>',
-      'Read records (output: JSON by default; --format=csv|tsv|toml supported)',
+      'Read records (output: JSON by default; --format=csv|tsv|toml|geojson supported)',
       (y) =>
         y
           .positional('sheet', { type: 'string', demandOption: true })
@@ -1463,8 +1492,9 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
           .option('limit', { type: 'number' })
           .option('format', {
             type: 'string',
-            choices: ['json', 'toml', 'csv', 'tsv'] as const,
-            describe: 'Output format (default: json)',
+            choices: ['json', 'toml', 'csv', 'tsv', 'geojson'] as const,
+            describe:
+              'Output format (default: json). geojson: one RFC 7946 FeatureCollection, geometry from the sheet\'s x-ogc-role / x-gitsheets-role marks',
           })
           .option('headers', {
             type: 'boolean',

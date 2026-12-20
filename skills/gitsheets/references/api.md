@@ -147,6 +147,8 @@ const all = await sheet.queryAll();
 | `sheet.pathForRecord(record)` | `Promise<string>` | Render the path template; doesn't write |
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
 | `sheet.checkRecords()` | `Promise<ValidationIssue[]>` | Schema failures and dangling references among the sheet's records; writes nothing |
+| `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` | The geometry marked by `x-ogc-role` / `x-gitsheets-role`: `{ form: 'field', … }` or `{ form: 'pair', … }` |
+| `sheet.queryGeoJSON(filter?, opts?)` | `AsyncGenerator<string>` | Matching records as one GeoJSON FeatureCollection, in chunks (`geometry_undeclared` if none declared). Encoder also exported: `encodeGeoJSON`, `toGeoJSONFeature`, `geometryOf` |
 
 **Filters.** A filter is a plain object; every entry must hold (AND). Per field, the value is one of:
 

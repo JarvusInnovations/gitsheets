@@ -33,7 +33,7 @@ Every difference is in service of agents talking to the CLI through shell execut
 | Errors | stderr, non-zero exit | **stdout** (agents read it), non-zero exit |
 | `$ <bin>` with no args | usage / help | **live content** (sheets + counts + suggested actions) |
 | Duplicate / no-op mutation | throws `NotFoundError` / similar | **idempotent**, exit 0 with `result: "no-op"` |
-| Default output | JSON / pretty per `--format` | **TOON** (~40% fewer tokens); no `--format` flag — `query` has `--json-out` / `--ndjson-out` / `--csv-out` side-channel exports |
+| Default output | JSON / pretty per `--format` | **TOON** (~40% fewer tokens); no `--format` flag — `query` has `--json-out` / `--ndjson-out` / `--csv-out` / `--geojson-out` side-channel exports |
 | Default schema | every field a human might want | **minimal**, `--fields` opts in to more |
 | `--help` | full manual per command | concise reference + 2-3 examples |
 | Session-hook install | doesn't touch agent config | **opt-in** SessionStart hooks via `setup hooks` |
@@ -55,7 +55,9 @@ The `records[2]{slug,email,name,path}:` header declares the schema; each subsequ
 stdout is always TOON; there is no `--format` flag. A pipeline that wants
 JSON, NDJSON, or CSV uses `query`'s side-channel exports (`--json-out[=path]`,
 `--ndjson-out[=path]`, `--csv-out[=path]`), which write the verbatim records
-while stdout keeps the TOON summary.
+while stdout keeps the TOON summary. `--geojson-out[=path]` writes a GeoJSON
+`FeatureCollection` for a sheet that declares its geometry
+([Geometry and GeoJSON](geometry.md)).
 
 ## Idempotency
 
