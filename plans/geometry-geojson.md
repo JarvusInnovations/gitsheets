@@ -282,16 +282,16 @@ unit tests of the encoder and the declaration reader.
 
 TypeScript side:
 
-- [ ] `readGeometryDeclaration` / `effectiveGeometry`: both forms, absent, malformed shapes (`ConfigError` `config_invalid`), conflicting documents (`config_invalid` naming both), equal documents (one declaration)
-- [ ] `geometryOf`: point in range, absent (`null`), one of the pair (`null`), out of range, non-finite, non-number (`null`); object form for each geometry type, unclosed ring, short line, bad position, extra member (`null`)
-- [ ] `toGeoJSONFeature`: member order, `id` from the record path, point fields kept, object field dropped, `--fields`-style projection
-- [ ] `encodeGeoJSON`: parses as one JSON document; empty collection; RFC 7946 structure asserted by hand for every feature; streams (yields before the input ends)
-- [ ] `sheet.queryGeoJSON` on a sheet with no declaration throws `ConfigError` `geometry_undeclared` before reading
-- [ ] `sheet.geometry()` is `null` for a sheet without the keyword (contract-implementing sheet included)
-- [ ] CLI `query --format=geojson`: collection on a synthetic sheet (declaration stubbed), `--limit`, `--fields`, invalid-geometry stderr line, exit 64 with no declaration
-- [ ] axi `query --geojson-out`: file contents, reported counts, `GEOMETRY_UNDECLARED`
-- [ ] Every existing test passes unchanged (workspace `npm test`); type-check and build clean
-- [ ] Docs and the bundled skill references updated
+- [x] `readGeometryDeclaration` / `effectiveGeometry`: both forms, absent, malformed shapes (`ConfigError` `config_invalid`), conflicting documents (`config_invalid` naming both), equal documents (one declaration)
+- [x] `geometryOf`: point in range, absent (`null`), one of the pair (`null`), out of range, non-finite, non-number (`null`); object form for each geometry type, unclosed ring, short line, bad position, extra member (`null`)
+- [x] `toGeoJSONFeature`: member order, `id` from the record path, point fields kept, object field dropped, `--fields`-style projection
+- [x] `encodeGeoJSON`: parses as one JSON document; empty collection; RFC 7946 structure asserted by hand for every feature; streams (yields before the input ends)
+- [x] `sheet.queryGeoJSON` on a sheet with no declaration throws `ConfigError` `geometry_undeclared` before reading
+- [x] `sheet.geometry()` is `null` for a sheet without the keyword (contract-implementing sheet included)
+- [x] CLI `query --format=geojson`: collection on a synthetic sheet (declaration stubbed), `--limit`, `--fields`, invalid-geometry stderr line, exit 64 with no declaration
+- [x] axi `query --geojson-out`: file contents, reported counts, `GEOMETRY_UNDECLARED`
+- [x] Every existing test passes unchanged (workspace `npm test`); type-check and build clean
+- [x] Docs and the bundled skill references updated
 
 Core (not on this branch yet):
 
@@ -319,5 +319,28 @@ Core (not on this branch yet):
   where that output does.
 
 ## Notes
+
+Checked so far (the TypeScript side, against the published core 0.13.0):
+
+- The workspace suite passes: `gitsheets` 738 tests (674 before), `gitsheets-axi`
+  198 (195 before), the napi suite's 160 unchanged.
+- Encoder output, synthetic (every geometry type) and real, passes
+  `@placemarkio/check-geojson` with no issues; it was run once from a scratch
+  directory, not added as a dependency. The unit tests assert RFC 7946
+  structure by hand.
+- Real data: a scratch clone of a 1,029-record places sheet (numeric
+  `latitude` / `longitude`, required and range-bounded by its contract)
+  encoded through `encodeGeoJSON` with the point declaration supplied: 1,029
+  features, 1,029 unique ids, 1,029 non-null `Point` geometries, 0 invalid,
+  838,123 bytes, about 110 ms to encode (the plain JSON query of the same sheet
+  takes about 0.4 s end to end in the CLI). `check` on the sheet passes.
+- The same sheet carries a provisional `[gitsheet.geometry]` table (from
+  `gitsheets-api`); the current core tolerates unknown `[gitsheet.*]` tables, so
+  it opens and checks clean with it present.
+- Adding `x-gitsheets-geometry` to that sheet's contract (written in canonical
+  form: it renders as an `[x-gitsheets-geometry]` table, sorted last) makes
+  `check` and `contracts verify` fail with `contract_invalid` "unknown JSON
+  Schema keyword 'x-gitsheets-geometry'", which is the core work this plan
+  still needs.
 
 ## Follow-ups
