@@ -155,7 +155,7 @@ An issue's `path` holds strings only (`["tags", "0"]`). A missing required field
 | `POST /v0/records` | A direct write: one commit on the bound branch. `201`, or `200` with `commit: null` when nothing changed |
 | `POST /v0/submissions` | A proposed write: one commit on a new branch `gitsheets/submissions/<branch>/<id>`; the bound branch does not move. `201`; `200` for a retry with the same `Idempotency-Key` |
 | `GET /v0/submissions?page=&perPage=` | The open submissions, newest first |
-| `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`) |
+| `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`), all from the branch's tree, so commits someone added to the branch show too (`commits`, `authors`); paths that are no record (`outside`) make an accept refuse |
 | `POST /v0/submissions/{id}/accept` | Merge it: a two-parent merge commit on the bound branch. Optional body `{ "message": "…" }` |
 | `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }`, which the local backend does not store: keep your own record of rejects if you need one |
 

@@ -108,7 +108,7 @@ const attachmentSide = {
 
 export const submissionDetailBody = {
   type: 'object',
-  required: [...submissionRequired, 'changes', 'check'],
+  required: [...submissionRequired, 'changes', 'outside', 'commits', 'authors', 'check'],
   properties: {
     ...submissionProperties,
     changes: {
@@ -138,6 +138,9 @@ export const submissionDetailBody = {
         },
       },
     },
+    outside: { type: 'array', items: { type: 'string' }, description: 'Paths changed that are no record or attachment of a sheet; an accept refuses while any.' },
+    commits: { type: 'integer', description: 'Commits on the branch from its base to its head.' },
+    authors: { type: 'array', items: { type: 'string' }, description: "Those commits' author names, each once, oldest first." },
     check: {
       anyOf: [
         { type: 'null' },

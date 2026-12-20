@@ -21,6 +21,7 @@ export type ApiErrorCode =
   | 'method_not_allowed'
   | 'merge_conflict'
   | 'submission_not_open'
+  | 'submission_outside_sheets'
   | 'request_too_large'
   | 'media_type_unsupported'
   | 'internal_error';
@@ -36,6 +37,7 @@ const API_STATUS: Record<ApiErrorCode, number> = {
   method_not_allowed: 405,
   merge_conflict: 409,
   submission_not_open: 409,
+  submission_outside_sheets: 409,
   request_too_large: 413,
   media_type_unsupported: 415,
   internal_error: 500,
@@ -52,6 +54,7 @@ const TITLES: Record<string, string> = {
   method_not_allowed: 'Method not allowed',
   merge_conflict: 'Merge conflict',
   submission_not_open: 'Submission not open',
+  submission_outside_sheets: 'Submission changes more than records',
   attachment_too_large: 'Attachment too large',
   request_too_large: 'Request too large',
   attachment_type_refused: 'Attachment type refused',

@@ -146,6 +146,12 @@ export interface SubmissionDetail<R = Record<string, unknown>> extends Submissio
       after: { hash: string; size: number } | null;
     }>;
   }>;
+  /** Paths the submission changes that are no record or attachment of a sheet. */
+  outside: string[];
+  /** How many commits the branch carries from its base to its head. */
+  commits: number;
+  /** Those commits' author names, each once, oldest first. */
+  authors: string[];
   check: {
     target: string;
     ok: boolean;

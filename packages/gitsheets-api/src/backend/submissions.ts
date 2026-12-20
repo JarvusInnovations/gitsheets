@@ -7,6 +7,7 @@
 // command line. See specs/api/http.md § The backend, § Submissions.
 
 import { execFile } from 'node:child_process';
+import { posix } from 'node:path';
 
 import {
   mergePatch,
@@ -68,15 +69,43 @@ function assertRenderedPath(sheet: string, path: string): void {
   }
 }
 
-/** What a submission branch holds, read back from git. */
-interface Found extends Submission {
-  /** The (sheet, record path) pairs of the submission commit's Subject-Type / Subject-Id trailers. */
-  subjects: Array<{ sheet: string; path: string }>;
+/**
+ * What the tree difference between a submission's base and head touches
+ * (specs/api/http.md § GET /v0/submissions/{id}): per sheet, the record
+ * paths whose file changed and those whose attachment directory changed,
+ * and every other path.
+ */
+export interface TreeChanges {
+  records: Map<string, Set<string>>;
+  attachments: Map<string, Set<string>>;
+  outside: string[];
 }
 
-function strip(found: Found): Submission {
-  const { subjects: _subjects, ...sub } = found;
+/** What a submission branch holds, read back from git. */
+export interface Found extends Submission {
+  /** What the branch changes, from its tree. */
+  touched: TreeChanges;
+}
+
+export function strip(found: Found): Submission {
+  const { touched: _touched, ...sub } = found;
   return sub;
+}
+
+/** A sheet root as a tree path prefix: '' for the repository's root. */
+function normalRoot(root: string): string {
+  const r = root.replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '');
+  return r === '.' ? '' : r;
+}
+
+function extensionOf(format: string): string {
+  return format === 'toml' ? '.toml' : format === 'mdx' ? '.mdx' : '.md';
+}
+
+function addTo(map: Map<string, Set<string>>, sheet: string, path: string): void {
+  let set = map.get(sheet);
+  if (set === undefined) map.set(sheet, (set = new Set()));
+  set.add(path);
 }
 
 function actorFrom(trailers: ReadonlyArray<{ key: string; value: string }>): Actor {
@@ -182,36 +211,102 @@ export function submissionStore(
     return build(r, ref, id, branch, head);
   };
 
+  /**
+   * Map the tree difference between `base` and `head` onto the sheets open
+   * at either commit: a record file, a file in a record's attachment
+   * directory, or anything else (`outside`). The longest root wins.
+   */
+  const treeChanges = async (r: Repository, base: string, head: string): Promise<TreeChanges> => {
+    const out: TreeChanges = { records: new Map(), attachments: new Map(), outside: [] };
+    const raw = await git(r.gitDir, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', assertObjectId(base), assertObjectId(head)]);
+    const paths = raw.split('\u0000').filter((p) => p !== '');
+    if (paths.length === 0) return out;
+    const headSheets = await sheetsAt(head);
+    const baseSheets = await sheetsAt(base);
+    const roots: Array<{ name: string; root: string; ext: string; head: Sheet | undefined; base: Sheet | undefined }> = [];
+    for (const name of new Set([...Object.keys(headSheets), ...Object.keys(baseSheets)])) {
+      const h = Object.prototype.hasOwnProperty.call(headSheets, name) ? headSheets[name] : undefined;
+      const b = Object.prototype.hasOwnProperty.call(baseSheets, name) ? baseSheets[name] : undefined;
+      try {
+        const config = await (h ?? b)!.readConfig();
+        roots.push({ name, root: normalRoot(config.root), ext: extensionOf(config.format.type), head: h, base: b });
+      } catch {
+        // A sheet whose config does not open claims no paths: they are outside.
+      }
+    }
+    roots.sort((a, b) => b.root.length - a.root.length);
+    const exists = async (sheet: { head: Sheet | undefined; base: Sheet | undefined }, path: string): Promise<boolean> => {
+      if (!isRecordPath(path)) return false;
+      for (const s of [sheet.head, sheet.base]) {
+        if (s === undefined) continue;
+        try {
+          if ((await s.get(path)) !== undefined) return true;
+        } catch {
+          // A path the sheet cannot read is no record of it.
+        }
+      }
+      return false;
+    };
+    for (const p of paths) {
+      if (p.startsWith('.gitsheets/')) {
+        out.outside.push(p);
+        continue;
+      }
+      const sheet = roots.find((x) => x.root === '' || p.startsWith(`${x.root}/`));
+      if (sheet === undefined) {
+        out.outside.push(p);
+        continue;
+      }
+      const rel = sheet.root === '' ? p : p.slice(sheet.root.length + 1);
+      if (rel.endsWith(sheet.ext) && (await exists(sheet, rel.slice(0, -sheet.ext.length)))) {
+        addTo(out.records, sheet.name, rel.slice(0, -sheet.ext.length));
+        continue;
+      }
+      const dir = posix.dirname(rel);
+      if (dir !== '.' && (await exists(sheet, dir))) {
+        addTo(out.attachments, sheet.name, dir);
+        continue;
+      }
+      out.outside.push(p);
+    }
+    out.outside.sort(compareCodePoints);
+    return out;
+  };
+
   const build = async (r: Repository, targetRef: string, id: string, branch: string, head: string): Promise<Found | null> => {
     const headCommit = await r.readCommit(assertObjectId(head));
     const tip = (await r.readCommit())?.hash ?? null;
-    if (headCommit === null || tip === null || headCommit.parents.length === 0) return null;
-    let base: string;
-    try {
-      base = (await git(r.gitDir, ['merge-base', assertObjectId(tip), assertObjectId(headCommit.parents[0]!)])).trim();
-    } catch {
-      return null; // unrelated histories
-    }
-    const after = (await git(r.gitDir, ['rev-list', '--reverse', '--first-parent', `${assertObjectId(base)}..${head}`]))
+    if (headCommit === null || tip === null) return null;
+    // The submission commit: the oldest commit on the head's first-parent
+    // chain that the API wrote for this id. Commits added on top, and merges
+    // of the target into the branch, do not hide it.
+    const candidates = (await git(r.gitDir, ['log', '--first-parent', '--format=%H', '--fixed-strings', `--grep=Submission-Id: ${id}`, head]))
       .split('\n')
-      .filter((l) => l !== '');
-    const first = after[0];
-    if (first === undefined) return null;
-    const sub = first === head ? headCommit : await r.readCommit(first);
-    if (sub === null) return null;
-    const trailer = (key: string): string | undefined => sub.trailers.find((t) => t.key === key)?.value;
-    if (trailer('Action') !== 'submission.create' || trailer('Submission-Id') !== id) return null;
-
-    const subjects: Array<{ sheet: string; path: string }> = [];
-    let sheet: string | undefined;
-    for (const t of sub.trailers) {
-      if (t.key === 'Subject-Type') sheet = t.value;
-      else if (t.key === 'Subject-Id' && sheet !== undefined) {
-        subjects.push({ sheet, path: t.value });
-        sheet = undefined;
+      .filter((l) => OBJECT_ID.test(l))
+      .reverse();
+    let sub: Awaited<ReturnType<Repository['readCommit']>> = null;
+    for (const c of candidates) {
+      const commit = c === head ? headCommit : await r.readCommit(c);
+      if (commit === null || commit.parents.length === 0) continue;
+      const trailer = (key: string): string | undefined => commit.trailers.find((t) => t.key === key)?.value;
+      if (trailer('Action') === 'submission.create' && trailer('Submission-Id') === id) {
+        sub = commit;
+        break;
       }
     }
+    if (sub === null) return null;
     const accepted = await r.isAncestor(head, tip);
+    let base: string;
+    if (accepted) {
+      base = sub.parents[0]!;
+    } else {
+      try {
+        base = (await git(r.gitDir, ['merge-base', assertObjectId(tip), head])).trim();
+      } catch {
+        return null; // unrelated histories
+      }
+    }
+    const touched = await treeChanges(r, assertObjectId(base), head);
     return {
       id,
       ref: branch,
@@ -222,8 +317,8 @@ export function submissionStore(
       created: isoUtc(headCommit.author.date),
       subject: sub.subject,
       actor: actorFrom(sub.trailers),
-      sheets: [...new Set(subjects.map((s) => s.sheet))].sort(compareCodePoints),
-      subjects,
+      sheets: [...new Set([...touched.records.keys(), ...touched.attachments.keys()])].sort(compareCodePoints),
+      touched,
     };
   };
 
@@ -386,6 +481,7 @@ export function submissionStore(
     async submission(id) {
       const found = await find(id);
       if (found === null) return null;
+      const { r } = await target();
       const headSheets = await sheetsAt(found.commit);
       const baseSheets = await sheetsAt(found.base);
       const changes: SubmissionDetail['changes'] = [];
@@ -407,31 +503,53 @@ export function submissionStore(
             });
           }
         }
-        // Records the commit names whose file did not change: attachments only.
-        for (const s of found.subjects) {
-          if (s.sheet !== name || seen.has(s.path)) continue;
-          seen.add(s.path);
-          const attachments = await attachmentChanges(base, head, s.path, s.path);
+        // Record files the head's sheet cannot diff: the sheet is gone at the head.
+        for (const path of head === undefined ? found.touched.records.get(name) ?? [] : []) {
+          if (seen.has(path)) continue;
+          seen.add(path);
+          const before = base === undefined ? null : plain(await base.get(path));
+          const after = head === undefined ? null : plain(await head.get(path));
+          if (before === null && after === null) continue;
+          const status = before === null ? 'added' : after === null ? 'deleted' : 'modified';
+          listed.push({ sheet: name, path, status, before, after, attachments: await attachmentChanges(base, head, path, path) });
+        }
+        // Records whose file did not change: attachments only.
+        for (const path of found.touched.attachments.get(name) ?? []) {
+          if (seen.has(path)) continue;
+          seen.add(path);
+          const attachments = await attachmentChanges(base, head, path, path);
           if (attachments.length === 0) continue;
-          const before = base === undefined ? null : plain(await base.get(s.path));
-          const after = head === undefined ? null : plain(await head.get(s.path));
-          listed.push({ sheet: name, path: s.path, status: before === null ? 'added' : 'modified', before, after, attachments });
+          const before = base === undefined ? null : plain(await base.get(path));
+          const after = head === undefined ? null : plain(await head.get(path));
+          listed.push({ sheet: name, path, status: before === null ? 'added' : after === null ? 'deleted' : 'modified', before, after, attachments });
         }
         listed.sort((a, b) => compareCodePoints(a.path, b.path));
         changes.push(...listed);
       }
+      const authors: string[] = [];
+      const log = await git(r.gitDir, ['log', '--reverse', '--format=%an', `${assertObjectId(found.base)}..${assertObjectId(found.commit)}`]);
+      const lines = log.split('\n').filter((l) => l !== '');
+      for (const name of lines) if (!authors.includes(name)) authors.push(name);
       let detailCheck: SubmissionDetail['check'] = null;
       if (found.status === 'open') {
         const c = await check(found.commit, found.sheets);
-        detailCheck = { target: c.target, ok: c.conflicts.length === 0 && c.issues.length === 0, conflicts: c.conflicts, issues: c.issues };
+        const ok = c.conflicts.length === 0 && c.issues.length === 0 && found.touched.outside.length === 0;
+        detailCheck = { target: c.target, ok, conflicts: c.conflicts, issues: c.issues };
       }
-      return { ...strip(found), changes, check: detailCheck };
+      return { ...strip(found), changes, outside: found.touched.outside, commits: lines.length, authors, check: detailCheck };
     },
 
     async accept(id, commit) {
       const found = await find(id);
       if (found === null) throw new ApiError('submission_not_found', `No submission ${JSON.stringify(id)}.`);
       if (found.status !== 'open') throw new ApiError('submission_not_open', `The submission ${id} is ${found.status}.`);
+      const outside = found.touched.outside;
+      if (outside.length > 0) {
+        const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? ` (and ${outside.length - 10} more)` : '');
+        throw new ApiError('submission_outside_sheets', `The submission changes paths that are no record or attachment of a sheet: ${shown}. Merge it with git.`, {
+          extra: { paths: outside },
+        });
+      }
       const c = await check(found.commit, found.sheets);
       if (c.conflicts.length > 0) {
         const detail = c.conflicts.map((x) => (x.field === undefined ? `${x.path} (${x.kind})` : `${x.path}: ${x.field}`)).join('; ');
