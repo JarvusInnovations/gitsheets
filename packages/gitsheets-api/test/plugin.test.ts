@@ -38,6 +38,14 @@ function spied(gitDir: string): { backend: Backend; calls: () => number } {
     records: vi.fn((c: string, s: string, f?: never) => real.records(c, s, f)),
     record: vi.fn((c: string, s: string, p: string) => real.record(c, s, p)),
     attachment: vi.fn((c: string, s: string, p: string, n: string) => real.attachment(c, s, p, n)),
+    inspect: vi.fn((...args: Parameters<Backend['inspect']>) => real.inspect(...args)),
+    write: vi.fn((...args: Parameters<Backend['write']>) => real.write(...args)),
+    submit: vi.fn((...args: Parameters<Backend['submit']>) => real.submit(...args)),
+    submissions: vi.fn((...args: Parameters<Backend['submissions']>) => real.submissions(...args)),
+    lookup: vi.fn((id: string) => real.lookup(id)),
+    submission: vi.fn((id: string) => real.submission(id)),
+    accept: vi.fn((...args: Parameters<Backend['accept']>) => real.accept(...args)),
+    reject: vi.fn((...args: Parameters<Backend['reject']>) => real.reject(...args)),
   };
   const calls = (): number => Object.values(spies).reduce((n, s) => n + s.mock.calls.length, 0);
   return { backend: spies as unknown as Backend, calls };
@@ -204,7 +212,7 @@ describe('isolation in a host application', () => {
     expect(rb.commit).toBe(b.second);
     expect(JSON.parse((await get('/a/v0/openapi.json')).body).servers).toEqual([{ url: '/a' }]);
     expect(JSON.parse((await get('/b/v0/openapi.json')).body).servers).toEqual([{ url: '/b' }]);
-    expect(Object.keys(JSON.parse((await get('/b/v0/openapi.json')).body).paths)).toHaveLength(7);
+    expect(Object.keys(JSON.parse((await get('/b/v0/openapi.json')).body).paths)).toHaveLength(12);
     // Each scope's not-found handler answers under its own prefix only.
     expect(JSON.parse((await get('/a/v0/nope')).body).code).toBe('route_not_found');
     expect((await get('/c/v0/health')).body).toBe('host 404');

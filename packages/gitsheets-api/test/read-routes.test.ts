@@ -540,16 +540,10 @@ describe('routing', () => {
     expect(body.detail).toMatch(/DELETE/);
   });
 
-  it('the write and submission routes are not part of the read half: route_not_found', async () => {
-    for (const [method, url] of [
-      ['POST', '/v0/records'],
-      ['POST', '/v0/submissions'],
-      ['GET', '/v0/submissions'],
-      ['POST', '/v0/submissions/abc/accept'],
-    ] as const) {
-      const res = await app.inject({ method, url: `${PREFIX}${url}`, headers: { host: 'localhost' } });
-      expectProblem(res, 404, 'route_not_found');
-    }
+  it('an unknown method on a write route is 405 with Allow', async () => {
+    const res = await app.inject({ method: 'PUT', url: `${PREFIX}/v0/records`, headers: { host: 'localhost' } });
+    expectProblem(res, 405, 'method_not_allowed');
+    expect(res.headers['allow']).toBe('POST');
   });
 
   it('HEAD answers a GET route with headers and no body', async () => {
@@ -561,7 +555,7 @@ describe('routing', () => {
 });
 
 describe('GET /v0/openapi.json', () => {
-  it('lists every read route, relative to the prefix the servers entry names', async () => {
+  it('lists every route, relative to the prefix the servers entry names', async () => {
     const res = await get('/v0/openapi.json');
     expect(res.statusCode).toBe(200);
     const doc = json(res);
@@ -576,6 +570,11 @@ describe('GET /v0/openapi.json', () => {
         '/v0/sheets/{sheet}/records',
         '/v0/sheets/{sheet}/records/{path}',
         '/v0/sheets/{sheet}/records/{path}/attachments/{name}',
+        '/v0/records',
+        '/v0/submissions',
+        '/v0/submissions/{id}',
+        '/v0/submissions/{id}/accept',
+        '/v0/submissions/{id}/reject',
       ].sort(),
     );
     const list = doc.paths['/v0/sheets/{sheet}/records'].get;
