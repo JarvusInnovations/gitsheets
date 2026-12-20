@@ -522,7 +522,7 @@ On success the write lands as one commit on a new branch, **`gitsheets/submissio
 
 #### `GET /v0/submissions?page=&perPage=`
 
-`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. A branch under the submissions branch prefix whose submission commit does not carry `Action: submission.create` and its own id as `Submission-Id`, or whose name after the prefix is not an id, is not a submission and is skipped (and its id, if any, is `404`).
+`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. `created` is to the second, so submissions made in the same second are ordered by `id`, ascending (by code point): the order is the same on every request, and a page boundary never splits or repeats one. A branch under the submissions branch prefix whose submission commit does not carry `Action: submission.create` and its own id as `Submission-Id`, or whose name after the prefix is not an id, is not a submission and is skipped (and its id, if any, is `404`).
 
 #### `GET /v0/submissions/{id}`
 
