@@ -39,7 +39,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
 
-**Dependencies.** `fastify` is a **peer dependency**, `^5`: the host application's Fastify instance registers the plugin, so there must be exactly one Fastify in the host's tree. `gitsheets` is a dependency pinned to the same version at publish ([behaviors/distribution.md](../behaviors/distribution.md)). The plugin's own Fastify plugins (multipart parsing, the OpenAPI generator) are dependencies of the package, registered inside its scope.
+**Dependencies.** `fastify` is a **peer dependency**, `^5`: the host application's Fastify instance registers the plugin, so there must be exactly one Fastify in the host's tree. `gitsheets` is a dependency, `*` in the workspace; at publish the release workflow sets it to `^<version>` (the version being published, any pre-release suffix dropped), as it does for `gitsheets-axi`: that `gitsheets` release or any later one of the same major ([behaviors/distribution.md](../behaviors/distribution.md)). The plugin's own Fastify plugins (multipart parsing, the OpenAPI generator) are dependencies of the package, registered inside its scope.
 
 **Runtimes.** The library's: Node.js ≥ 20 and Bun ≥ 1, as [architecture.md § Stack](../architecture.md#stack) states for the whole project. Every adapter needs Node's `IncomingMessage` / `ServerResponse`. Bun supplies them through its `node:http` compatibility; no spec or CI job yet shows the native addon running under Bun ([`gitsheets-api-read`](../../plans/gitsheets-api-read.md) checks it).
 
