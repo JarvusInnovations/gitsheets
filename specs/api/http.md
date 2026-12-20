@@ -34,7 +34,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 | --- | --- |
 | `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `Submission`, `SubmissionDetail`, `Problem` |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
-| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
+| `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
@@ -59,6 +59,7 @@ await app.register(gitsheetsApi, {
     committer?: { name: string, email: string }, // default: gitsheets-api <gitsheets-api@<noreplyHost>>
   },
   maxBodyBytes?: number,         // largest write body accepted; default 33_554_432 (32 MiB)
+  exposeErrors?: boolean,        // a 5xx problem's detail carries the error's message; default false (Errors)
 });
 ```
 
@@ -210,7 +211,7 @@ gitsheets-api serve [--port <n>] [--host <addr>] [--prefix <path>] [--allow-remo
                     [--submodule <path> | --no-submodule] [--stage-pointer | --no-stage-pointer]
 ```
 
-A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It opens the repository before listening, and prints the URL it listens on, prefix included, and the target.
+A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, backend: localBackend(...) })` with the local authorize, then `listen`. It opens the repository before listening, and prints the URL it listens on, prefix included, and the target. Its log, on stderr, is Fastify's at level `error`: each 5xx's full error ([Errors](#errors)).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -506,7 +507,7 @@ Deletes an open submission's branch, as one slot of the write queue. Optional bo
 
 Policy lives per sheet, in the sheet's own config file, as tables under `[gitsheet]`. The library reads none of them: the core's config parser reads `path`, `root`, `fields`, `schema`, `format`, `implements` and `rollup`, rejects the removed `injectedFields`, and ignores every other key of `[gitsheet]` (`parse_config` in `rust/gitsheets-core/src/config.rs`; the Node binding's own config read in `packages/gitsheets/src/sheet.ts` does the same). So these tables do not change how the library, either CLI or the Python binding read a sheet. The API reads the raw config TOML at the commit it serves.
 
-A malformed policy table (a wrong type, an unknown key, a missing required key) makes the sheet unwritable through the API: every write to it is `500` `config_invalid` naming the key. Reads are unaffected, and `GET /v0/sheets` reports the error on that sheet.
+A malformed policy table (a wrong type, an unknown key, a missing required key) makes the sheet unwritable through the API: every write to it is `500` `config_invalid`, whose message names the key (in the server log, and in `detail` with `exposeErrors`). Reads are unaffected, and `GET /v0/sheets` reports the error, key named, on that sheet.
 
 The target branch is not part of the policy: it is the repository's default-branch binding ([behaviors/default-branch.md](../behaviors/default-branch.md)). A repository-wide file such as `.gitsheets/api.toml` is not used, because every `.gitsheets/<name>.toml` is a sheet named `<name>`.
 
@@ -586,6 +587,8 @@ Every failure is a problem document (RFC 9457), `Content-Type: application/probl
 
 Any other `GitsheetsError` surfaces with its own code and status. One exception: an unknown sheet name in a URL or a change is `404` `sheet_not_found`, not the library's `500` `config_missing`, because the caller named it.
 
+**What `detail` carries.** A `4xx` problem's `detail` is the error's own message: it is about the request, and the caller needs it to fix the request. A `5xx` problem's `detail` is the fixed sentence "The server could not complete the request. Its log has the details.", whatever the code, because a library message about the server's side can name a path on disk (a repository that will not open is `500` `config_missing` with its git dir in the message). `type`, `title`, `status` and `code` are unchanged, so `code` stays the switch. The full error is logged at level `error` on the request's logger (Fastify's), for every `5xx`. With the plugin's `exposeErrors: true`, a `5xx` `detail` is the error's message too; it is for development, and the Vite plugin turns it on in the dev server. `GET /v0/sheets` still reports each sheet's config error, message included, in its `200` body: those messages are about the repository's own files.
+
 **The API's own codes**, in the same snake_case style:
 
 | Code | Status | When |
@@ -605,7 +608,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | `attachment_type_refused` | 415 | No attachment policy, a type not allowed, a mismatch of type, extension and content, or a file that does not decode |
 | `media_type_unsupported` | 415 | A write body that is neither `multipart/form-data` nor `application/json` |
 | `attachment_count_exceeded` | 422 | A record would hold more than `maxCount` attachments |
-| `internal_error` | 500 | Anything unexpected; `detail` is generic and never carries a stack or a path on disk |
+| `internal_error` | 500 | Anything unexpected; `detail` is generic, as for every `5xx`, and even with `exposeErrors` never carries a stack or an unexpected error's message |
 
 `type` is `urn:gitsheets:problem:<code>`.
 
