@@ -555,6 +555,8 @@ point = { latitude = 'lat', longitude = 'lng' }
 | --- | --- | --- | --- |
 | `point` | table of `latitude` and `longitude`, each a top-level field name | required | The fields that hold a record's WGS 84 coordinates, in decimal degrees |
 
+**Provisional.** This table is expected to give way to geometry declared with the sheet's schema or contract ([#398](https://github.com/JarvusInnovations/gitsheets/issues/398)): which fields hold a record's coordinates is part of its shape, not a repository's policy.
+
 A record's geometry is `{ "type": "Point", "coordinates": [<longitude>, <latitude>] }` when both fields hold numbers with latitude in [-90, 90] and longitude in [-180, 180]; otherwise its feature has `"geometry": null`. **Absent: `format=geojson` is refused** for the sheet.
 
 ## Errors

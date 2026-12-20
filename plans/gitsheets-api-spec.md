@@ -9,7 +9,7 @@ specs:
   - specs/behaviors/attachments.md
 awaits:
   - "the author's answers to the open questions below — on this draft planning PR"
-issues: [356]
+issues: [356, 398]
 ---
 
 # Plan: specify gitsheets-api, the HTTP face
@@ -234,3 +234,15 @@ Flagged for review; each is easy to change before code exists.
   `specs/api/http.md § Mounting outside Fastify` says so.
 
 ## Follow-ups
+
+## Geometry belongs with the shape (#398)
+
+The author asked why a sheet declares its geometry outside the contract. The
+`[gitsheet.geometry]` config table in `specs/api/http.md` is the wrong home:
+which fields hold a record's coordinates is a fact about its shape, not a
+repository's policy. Contracts compile strictly, so a keyword gitsheets does not
+know cannot simply be added to one. Issue #398 proposes first-class geometry and
+GeoJSON support in steps. Its first step, geometry declared with the schema or
+contract, replaces `[gitsheet.geometry]`; that table should not ship as it
+stands. Until #398's first question is answered, the read half keeps the table
+so `format=geojson` works.

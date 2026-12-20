@@ -3,7 +3,7 @@ status: planned
 depends: [gitsheets-api-read, trailers-repeated-keys, merge-commit-shape]
 specs:
   - specs/api/http.md
-issues: [356]
+issues: [356, 398]
 ---
 
 # Plan: gitsheets-api, the write half

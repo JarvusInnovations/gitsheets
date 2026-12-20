@@ -5,7 +5,7 @@ specs:
   - specs/api/http.md
   - specs/architecture.md
   - specs/behaviors/distribution.md
-issues: [356]
+issues: [356, 398]
 ---
 
 # Plan: gitsheets-api, the read half
