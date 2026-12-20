@@ -1,8 +1,7 @@
-"""Geometry from Python (specs/behaviors/geometry.md): the keyword is compiled
-and asserted in the shared core, so a sheet or contract carrying it opens, a
-write with out-of-range coordinates raises the same `ValidationError` issues as
-Node, `validate_batch` and `check_records` report them, and `sheet_geometry`
-returns the effective declaration."""
+"""Geometry from Python (specs/behaviors/geometry.md): the marks are `x-`
+annotations read by the shared core, so a sheet or contract carrying them opens,
+`sheet_geometry` returns the effective declaration, an unusable mark raises
+`ConfigError`, and annotations never change a validation result."""
 
 from __future__ import annotations
 
@@ -25,14 +24,23 @@ _ENV = dict(
 
 PLACES = (
     "[gitsheet]\nroot = 'places'\npath = '${{ slug }}'\n\n"
-    "[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n"
-    "x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }\n\n"
-    "[gitsheet.schema.properties.lat]\ntype = 'number'\n\n"
-    "[gitsheet.schema.properties.lng]\ntype = 'number'\n"
+    "[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n"
+    "[gitsheet.schema.properties.lat]\ntype = 'number'\nminimum = -90\nmaximum = 90\n"
+    "x-gitsheets-role = 'latitude'\n\n"
+    "[gitsheet.schema.properties.lng]\ntype = 'number'\nminimum = -180\nmaximum = 180\n"
+    "x-gitsheets-role = 'longitude'\n"
+)
+
+ROUTES = (
+    "[gitsheet]\nroot = 'routes'\npath = '${{ slug }}'\n\n"
+    "[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n"
+    "[gitsheet.schema.properties.footprint]\nx-ogc-role = 'primary-geometry'\n"
+    "format = 'geometry-multipolygon'\n"
 )
 
 FILES = {
     ".gitsheets/places.toml": PLACES,
+    ".gitsheets/routes.toml": ROUTES,
     "places/a.toml": 'lat = 39.95\nlng = -75.16\nslug = "a"\n',
     "places/b.toml": 'lat = 95\nlng = 0\nslug = "b"\n',
 }
@@ -63,61 +71,53 @@ def _tx(git_dir):
     return gitsheets.transact(git_dir, "x", 1_700_000_000, author=("J", "j@x.org"), branch="refs/heads/main")
 
 
-def test_sheet_geometry_returns_the_declaration(repo):
+def test_sheet_geometry_returns_either_form(repo):
     git_dir = os.path.join(repo, ".git")
-    assert gitsheets.sheet_geometry(git_dir, "HEAD", "places") == {"latitude": "lat", "longitude": "lng"}
+    assert gitsheets.sheet_geometry(git_dir, "HEAD", "places") == {
+        "form": "pair",
+        "latitude": "lat",
+        "longitude": "lng",
+    }
+    assert gitsheets.sheet_geometry(git_dir, "HEAD", "routes") == {
+        "form": "field",
+        "field": "footprint",
+        "format": "geometry-multipolygon",
+    }
 
 
-def test_an_out_of_range_write_is_refused_with_the_geometry_issue(repo):
+def test_an_unusable_mark_raises_config_error(repo):
+    git_dir = os.path.join(repo, ".git")
+    with open(os.path.join(repo, ".gitsheets", "places.toml"), "w") as fh:
+        fh.write(PLACES.replace("x-gitsheets-role = 'longitude'\n", ""))
+    _git(["commit", "-q", "-am", "drop a role"], cwd=repo)
+    with pytest.raises(gitsheets.ConfigError) as e:
+        gitsheets.sheet_geometry(git_dir, "HEAD", "places")
+    assert e.value.code == "config_invalid"
+
+
+def test_ranges_come_from_minimum_and_maximum(repo):
     git_dir = os.path.join(repo, ".git")
     with pytest.raises(gitsheets.ValidationError) as e:
         with _tx(git_dir) as tx:
             tx.open_sheet("places", ".gitsheets/places.toml")
             tx.upsert("places", {"slug": "c", "lat": 0.0, "lng": 200.0})
-    assert e.value.code == "validation_failed"
-    assert e.value.issues == [
-        {
-            "path": ["lng"],
-            "message": "longitude must be between -180 and 180",
-            "source": "json-schema",
-            "schema_path": "#/x-gitsheets-geometry",
-            "code": "x-gitsheets-geometry",
-            "contract": None,
-            "record": None,
-        }
-    ]
-
-
-def test_a_placed_and_an_unplaced_write_pass(repo):
-    git_dir = os.path.join(repo, ".git")
-    with _tx(git_dir) as tx:
-        tx.open_sheet("places", ".gitsheets/places.toml")
-        tx.upsert("places", {"slug": "c", "lat": 1.5, "lng": 2.5})
-        tx.upsert("places", {"slug": "d"})
-    assert tx.result["commit_hash"]  # type: ignore[attr-defined]
-
-
-def test_check_records_reports_the_stored_out_of_range_record(repo):
-    git_dir = os.path.join(repo, ".git")
+    assert [(i["path"], i["code"]) for i in e.value.issues] == [(["lng"], "maximum")]
     issues = gitsheets.check_records(git_dir, "HEAD", "places")
-    assert [(i["record"], i["path"], i["code"], i["message"]) for i in issues] == [
-        ("b", ["lat"], "x-gitsheets-geometry", "latitude must be between -90 and 90")
-    ]
+    assert [(i["record"], i["path"], i["code"]) for i in issues] == [("b", ["lat"], "maximum")]
 
 
-def test_validate_batch_asserts_the_keyword():
-    schema = {
+def test_x_annotations_change_no_validation_result():
+    plain = {"type": "object", "properties": {"lat": {"type": "number", "maximum": 90}}}
+    annotated = {
         "type": "object",
-        "x-gitsheets-geometry": {"latitude": "lat", "longitude": "lng"},
-        "properties": {"lat": {"type": "number"}, "lng": {"type": "number"}},
+        "x-note": {"type": "bogus"},
+        "properties": {"lat": {"type": "number", "maximum": 90, "x-gitsheets-role": "latitude"}},
     }
-    ok, half = gitsheets.validate_batch(schema, [{"lat": 1, "lng": 2}, {"lat": 1}])
-    assert ok == []
-    assert [(i["path"], i["code"]) for i in half] == [(["lng"], "x-gitsheets-geometry")]
+    records = [{"lat": 1}, {"lat": 95}, {"lat": "x"}]
 
+    def codes(schema):
+        return [[i["code"] for i in issues] for issues in gitsheets.validate_batch(schema, records)]
 
-def test_a_nested_keyword_is_an_unknown_keyword():
-    schema = {"type": "object", "properties": {"p": {"type": "object", "x-gitsheets-geometry": {"field": "s"}}}}
-    with pytest.raises(gitsheets.ConfigError) as e:
-        gitsheets.validate_batch(schema, [{}])
-    assert e.value.code == "config_invalid"
+    assert codes(annotated) == codes(plain)
+    with pytest.raises(gitsheets.ConfigError):
+        gitsheets.validate_batch({"type": "object", "frobnicate": True}, [{}])
