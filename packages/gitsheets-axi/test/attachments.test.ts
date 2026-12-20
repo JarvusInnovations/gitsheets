@@ -240,4 +240,3 @@ describe('attachment set: bytes and the attachment policy', () => {
     expect(await commitCount(fixture)).toBe(before + 1);
   });
 });
-

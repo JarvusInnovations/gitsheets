@@ -197,4 +197,3 @@ describe('CLI upsert --attachment under an attachment policy', () => {
     expect(code).toBe(0);
   });
 });
-
