@@ -11,7 +11,7 @@
     "directory": "rust/gitsheets-napi"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "napi": {
     "name": "gitsheets-core",
