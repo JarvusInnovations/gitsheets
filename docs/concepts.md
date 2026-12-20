@@ -90,7 +90,7 @@ See [path templates](path-templates.md) for full syntax and the query pruning al
 
 A scope that bundles one or more sheet mutations into a single commit. Opens against a parent ref, runs a handler that performs mutations, commits on success (no commit on throw).
 
-A transaction carries an **author**, **committer**, **commit message**, and **trailers** (git-style key/value metadata).
+A transaction carries an **author**, **committer**, **commit message**, and **trailers** (git-style key/value metadata). Trailers are a record, one value per key, or an ordered array of `{ key, value }` pairs that may repeat a key, so one commit can name each record it changes; either is written in its own order and `repo.readCommit()` returns them the same way.
 
 ```typescript
 const result = await repo.transact(
@@ -298,9 +298,11 @@ await sheet.deleteAttachments(record);               // idempotent — removes t
 
 Attachments are first-class: included in tree commits, deleted with their record (cascade-on-record-delete), **moved with their record when an upsert renames it** (load the record, change its key field, upsert the same object — a `delete` followed by an `upsert` is not a rename and loses them), accessible per-record via `sheet.getAttachments(record)` (blob map) or the `sheet.attachments(record)` iterator (`{name, mimeType, blob}` with `.read()` / `.stream()`). The iterator's `mimeType` is inferred from the filename extension, defaulting to `application/octet-stream`. By key path without loading the record: `repo.readBlob(ref, 'users/jane/avatar.jpg')`.
 
+A sheet may set an **attachment policy** in its config, `[gitsheet.attachments]` with `maxSize`, `types` and `maxCount`. Every attachment write is then checked: the type by the name's extension and the file's first bytes, the size, and how many attachments a write leaves the record with. A refused write stages nothing. Without the table there are no limits.
+
 ## Merging branches of a data repo
 
-A plain `git merge` of record files merges lines, so each side's serialization survives and a merged repo can carry a mix no single gitsheets version would write. `repo.merge({ theirs })` (and `git sheet merge <branch>`) merges **records**: every record file changed on both sides since the merge base is field-merged from the parsed records and written in canonical form; delete/modify and field conflicts follow `prefer: 'ours' | 'theirs'` or are reported with nothing written. A git merge driver (`git sheet merge-driver`) gives a plain `git merge` the same record-level behavior. See [`specs/behaviors/merge.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/merge.md).
+A plain `git merge` of record files merges lines, so each side's serialization survives and a merged repo can carry a mix no single gitsheets version would write. `repo.merge({ theirs })` (and `git sheet merge <branch>`) merges **records**: every record file changed on both sides since the merge base is field-merged from the parsed records and written in canonical form; delete/modify and field conflicts follow `prefer: 'ours' | 'theirs'` or are reported with nothing written. A merge that would leave a [reference](references.md) dangling is refused, as a transaction would be. `fastForward: false` (`--no-ff`) always writes a merge commit, which can carry a message and `trailers` like a transaction's. A git merge driver (`git sheet merge-driver`) gives a plain `git merge` the same record-level behavior. See [`specs/behaviors/merge.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/merge.md).
 
 ## Commits as audit log
 

@@ -36,7 +36,7 @@
 | `--commit-to <ref>` | derived from `--ref` | — |
 | `--message <msg>` | auto-generated | — |
 | `--author-name <name>`, `--author-email <email>` | git config | — |
-| `--trailer <Key>=<value>` (repeatable) | none | — |
+| `--trailer <Key>=<value>` (repeatable; v2.19+ writes every flag in order, a key may repeat) | none | — |
 
 `--prefix` scopes records to a sub-tree under each sheet's configured root — useful for multi-tenant deployments. With `--prefix tenant-a`, a sheet with `root = 'users'` reads/writes records at `users/tenant-a/<path>.toml`. The sheet's config file is unaffected.
 
@@ -196,8 +196,10 @@ gitsheets check posts posts/hello.md
 ### merge (v2.8+)
 
 ```bash
-gitsheets merge <theirs> [--into <ours>] [--prefer ours|theirs] [--message m] [--dry-run]
+gitsheets merge <theirs> [--into <ours>] [--prefer ours|theirs] [--no-ff] [--message m] [--trailer 'K: v' ...] [--dry-run]
 ```
+
+(v2.19+) `--no-ff` always writes a merge commit, which carries `--message`, every `--trailer` (in order) and `--author-*`. A merge that would leave a reference dangling exits 22 with nothing written (`--dry-run` reports the same issues, exit 22).
 
 Sheet-aware merge: record files changed on both sides are field-merged and written canonically (no mixed serializations); non-record files merge as git would. Conflicts (field / delete-modify / blob) are listed on stderr and exit 1 with nothing written unless `--prefer` picks a side. `--dry-run` prints the merged tree hash and moves nothing. Prefer this over a plain `git merge` of a data repo — or run `gitsheets merge --install-driver` once per clone so `git merge` / `rebase` / `cherry-pick` do it: it sets the `merge.gitsheets.*` git-config keys and adds a `<root>/**/*<ext> merge=gitsheets` line per sheet to `.gitattributes` (idempotent; commit the file). Fresh clones need the config step again — put `--install-driver` in the project's setup script.
 
