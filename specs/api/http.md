@@ -477,11 +477,11 @@ On success the write lands as one commit on a new branch, **`gitsheets/submissio
   "actor": { "kind": "person", "slug": "jane" }, "sheets": ["resources"] }
 ```
 
-`commit` is the branch's head, `base` its merge base with the target, `created` the head's author date, `actor` read back from the head's trailers ([Commit metadata](#commit-metadata)), `sheets` the sheets the submission changes. `status` is `open` while the head is not reachable from the target, `accepted` once it is.
+`commit` is the branch's head, `base` the merge base of the target and the head's first parent (for an open submission, its merge base with the target; for an accepted one, the tip it was made from, since its head is now in the target), `created` the head's author date. The **submission commit** is the branch's first commit after `base`, the one the API wrote; `subject` is its subject, `actor` is read back from its trailers ([Commit metadata](#commit-metadata)), and `sheets` are its `Subject-Type` values, sorted. `status` is `open` while the head is not reachable from the target, `accepted` once it is.
 
 #### `GET /v0/submissions?page=&perPage=`
 
-`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. A branch under the submissions branch prefix that does not carry `Submission-Id` and `Action: submission.create` trailers on its first commit after the base is not a submission and is skipped.
+`{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. A branch under the submissions branch prefix whose submission commit does not carry `Action: submission.create` and its own id as `Submission-Id`, or whose name after the prefix is not an id, is not a submission and is skipped (and its id, if any, is `404`).
 
 #### `GET /v0/submissions/{id}`
 
