@@ -79,26 +79,9 @@ plans: [`trailers-repeated-keys`](trailers-repeated-keys.md),
 
 For the author. The spec states one answer for each so it is complete and
 testable; each is a default to confirm or change, not a decision taken.
+Questions 1, 3, 4, 10 and 11 are settled (below); the rest keep their
+numbers.
 
-1. **Error format.** The spec answers every failure with an RFC 9457 problem
-   document (`application/problem+json`, `type` `urn:gitsheets:problem:<code>`).
-   The design recommends it; it is not yet confirmed. The author's Fastify
-   conventions (`jarvus-fastify`, `references/api-design.md`) say to pick one
-   convention per API. They offer a `{ success, data, error }` envelope as one
-   option, and "structured domain-specific bodies" as equally valid: the
-   resource itself on success, and on error a body with a branchable `error`
-   discriminator and domain fields beside it. "If a spec defines error
-   contracts like these, follow the spec." The spec's choice fits that second
-   form, with two differences to confirm:
-   - The discriminator is `code` (with the RFC 9457 members `type`, `title`,
-     `status`, `detail`) rather than `error`.
-   - Successes return the resource unwrapped, with no envelope.
-
-   Smaller differences from the same file:
-   - Paging uses `page` / `perPage` (from `codeforphilly-ng`, default 100, at
-     most 1000), not the house `page` / `limit` (default 20, at most 100).
-   - `health` answers `{ status: "ok", … }`, not the house
-     `{ status: "healthy", timestamp, service, version, environment }`.
 2. **Who owns the data-repo bootstrap?** With the layout settled (below), is the
    bootstrap part of `gitsheets-api`, meaning its Vite plugin and `serve` read
    an upstream and a ref from the environment and initialize a bare clone under
@@ -112,15 +95,6 @@ testable; each is a default to confirm or change, not a decision taken.
    [principles.md § Behave like a first-party git extension](../specs/principles.md#behave-like-a-first-party-git-extension):
    a flag, a `GITSHEETS_<KEY>` environment variable that a `.env` file can set,
    and a `gitsheets.<key>` git config name. No names are chosen yet.
-3. **Reference check on merge.** `repo.merge` does not run the reference pass
-   ([behaviors/references.md § Where the pass does not run](../specs/behaviors/references.md#where-the-pass-does-not-run));
-   the API's accept checks itself. Should `repo.merge` gain it
-   ([`merge-reference-check`](merge-reference-check.md))? Until it does, an
-   out-of-process writer that moves the target between the accept's check and
-   its merge is outside the guarantee.
-4. **Attachment limits in core.** Should `[gitsheet.attachments]` bind every
-   writer (library and both CLIs), not only the API
-   ([`attachment-policy-core`](attachment-policy-core.md))?
 5. **The two domains.** Do gitsheets.app (UI and API) and gitsheets.io
    (contracts, [#271](https://github.com/JarvusInnovations/gitsheets/issues/271))
    split that way? The spec avoids depending on either (problem `type` is a URN;
@@ -137,20 +111,46 @@ testable; each is a default to confirm or change, not a decision taken.
    experimental; [api/conventions.md § Versioning](../specs/api/conventions.md#versioning)
    says a breaking change to speced surface needs a major. The spec keeps the
    existing rule. Should `/v0` be exempt until `/v1`?
-10. **The accept commit needs two library changes.** The spec makes accept a
-    two-parent merge commit with trailers (the design's acceptance check 6). Today
-    `repo.merge` fast-forwards when the target has not moved
-    ([behaviors/merge.md § Classification](../specs/behaviors/merge.md#classification))
-    and takes no trailers (`MergeOptions` in `packages/gitsheets/src/repository.ts`).
-    Proposed: [`merge-commit-shape`](merge-commit-shape.md). The alternative is to
-    let a fast-forward stand and record the accept some other way.
-11. **Repeated trailer keys.** The spec repeats `Subject-Type` / `Subject-Id`
-    per change; `repo.transact` takes one value per key (`trailers:
-    Record<string, string>`, [api/repository.md](../specs/api/repository.md#repotransactopts-handler)),
-    though `readCommit` already keeps repeats. Proposed:
-    [`trailers-repeated-keys`](trailers-repeated-keys.md).
 
 ### Settled
+
+- **Errors stay RFC 9457 problem documents with gitsheets codes** (formerly
+  open question 1), decided by the author on 2026-12-20 ("yes to all five").
+  Every failure is `application/problem+json` with `type`
+  `urn:gitsheets:problem:<code>` and `code` as the switch; successes return
+  the resource unwrapped. The spec already said so
+  ([api/http.md § Errors](../specs/api/http.md#errors)); nothing changed.
+  The smaller differences from the house conventions that question listed
+  (`page` / `perPage` paging, the `health` body) stay as the spec has them.
+- **The reference check on merge is the library's** (formerly open question
+  3), decided by the author on 2026-12-20. `repo.merge` runs the reference
+  pass before it moves a branch, and a dry run returns what it found in
+  `issues`: plan [`merge-reference-check`](merge-reference-check.md) (done,
+  #407), spec
+  [behaviors/references.md § On merge](../specs/behaviors/references.md#on-merge).
+  The accept uses the dry run's `issues`, and the committing merge refuses a
+  dangling reference itself, which closes the check-then-merge window for
+  references ([api/http.md § accept](../specs/api/http.md#post-v0submissionsidaccept)).
+- **Attachment limits are the library's: size, type and count** (formerly
+  open question 4), decided by the author on 2026-12-20. `[gitsheet.attachments]`
+  binds every writer: plan [`attachment-policy-core`](attachment-policy-core.md)
+  (done, #407), spec
+  [behaviors/attachments.md § Attachment policy](../specs/behaviors/attachments.md#attachment-policy).
+  The three codes are library codes with the same statuses; the API keeps
+  only what the library does not do (no table means no files through the
+  API, the part's `Content-Type`, the size as sent, decoding and re-encoding)
+  ([api/http.md § Attachments through the API](../specs/api/http.md#attachments-through-the-api)).
+- **Merge takes a message and trailers and makes a real merge commit**
+  (formerly open question 10), decided by the author on 2026-12-20.
+  `repo.merge({ fastForward: false, message, trailers, author, committer })`
+  writes parents `[ours, theirs]` even when `ours` has not moved: plan
+  [`merge-commit-shape`](merge-commit-shape.md) (done, #407), spec
+  [behaviors/merge.md § Merge commits](../specs/behaviors/merge.md#merge-commits).
+- **Repeated trailer keys** (formerly open question 11), decided by the
+  author on 2026-12-20. `trailers` takes an ordered array of `{ key, value }`
+  pairs that may repeat a key, for `repo.transact` and `repo.merge`: plan
+  [`trailers-repeated-keys`](trailers-repeated-keys.md) (done, #407), spec
+  [behaviors/transactions.md § Repeated keys and order](../specs/behaviors/transactions.md#repeated-keys-and-order).
 
 - **A Fastify plugin**, decided by the author on 2026-12-20, replacing the
   framework-neutral `(Request) => Promise<Response>` handler of the design.
@@ -189,10 +189,11 @@ Flagged for review; each is easy to change before code exists.
   re-encoded; every key of `[gitsheet.attachments]` is required.
 - A patch that would rename a record is refused; renames and attachment
   removal are not part of `/v0`.
-- Nine API codes beyond the design's list: `request_invalid`, `sheet_not_found`,
+- Eight API codes beyond the design's list: `request_invalid`, `sheet_not_found`,
   `route_not_found`, `method_not_allowed`, `request_too_large`,
-  `media_type_unsupported`, `attachment_count_exceeded`, `submission_not_open`,
-  `internal_error`.
+  `media_type_unsupported`, `submission_not_open`, `internal_error`. A ninth,
+  `attachment_count_exceeded`, is now the library's (with
+  `attachment_type_refused` and `attachment_too_large`), since #407.
 - `/records/{path}/attachments/{name}` wins over a record path whose
   next-to-last segment is `attachments`.
 - The plugin is **encapsulated**, not wrapped with `fastify-plugin`, so its
@@ -229,13 +230,25 @@ Flagged for review; each is easy to change before code exists.
 
 ### Facts checked against the code (not run)
 
-- The core ignores unknown keys under `[gitsheet]`: `parse_config` in
+- After #407 the core reads `[gitsheet.attachments]` and still ignores every
+  other unknown key under `[gitsheet]`: `parse_config` in
   `rust/gitsheets-core/src/config.rs` reads `path`, `root`, `fields`,
-  `schema`, `format`, `implements`, `rollup` and rejects only `injectedFields`;
-  the Node binding's `parseConfigEntry` in `packages/gitsheets/src/sheet.ts`
-  likewise. No spec states this; the HTTP spec now cites it. A test that the
-  policy tables leave a sheet's behaviour unchanged belongs in
-  [`gitsheets-api-read`](gitsheets-api-read.md).
+  `schema`, `format`, `implements`, `rollup` and `attachments` (parsed and
+  checked at open, `config_invalid` naming the key), and rejects only
+  `injectedFields`; the Node binding surfaces the policy as
+  `SheetConfig.attachments`. [concepts.md § Sheet](../specs/concepts.md#sheet)
+  states the rule. So `[gitsheet.submissions]` and a leftover
+  `[gitsheet.geometry]` still change nothing in the library, and a malformed
+  `[gitsheet.attachments]` now makes the sheet fail to open.
+- `repo.merge` (`packages/gitsheets/src/repository.ts`) takes `fastForward`,
+  `trailers` (either shape, checked before the lock), `author` and
+  `committer`, and returns `issues` from a dry run; `repo.transact` takes the
+  ordered trailer array (`normalizeTrailers` in
+  `packages/gitsheets/src/transaction.ts`).
+- The library's error table (`packages/gitsheets/src/errors.ts`) gives
+  `attachment_type_refused` 415, `attachment_too_large` 413 and
+  `attachment_count_exceeded` 422, as `ValidationError` with
+  `source: 'attachment'` issues.
 
 ## Notes
 
