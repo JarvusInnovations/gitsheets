@@ -801,3 +801,30 @@ describe('the OpenAPI document', () => {
   });
 });
 
+
+describe('a data repository per checkout (check 9)', () => {
+  it('bound to a bare clone under a gitignored directory, the checkout stays clean and another checkout sees none of its submissions', async () => {
+    // Two "checkouts" of an app, each with its own bare clone of the data under .data/.
+    const checkouts = [`${fx.dir}/app-a`, `${fx.dir}/app-b`];
+    const apps: FastifyInstance[] = [];
+    for (const dir of checkouts) {
+      await fx.git('init', '-q', '-b', 'main', dir);
+      await fx.git('-C', dir, 'commit', '-q', '--allow-empty', '-m', 'app');
+      await fx.git('-C', dir, 'config', 'core.hooksPath', '/dev/null');
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(`${dir}/.gitignore`, '.data/\n');
+      await fx.git('-C', dir, 'add', '.gitignore');
+      await fx.git('-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'ignore data');
+      await fx.git('clone', '-q', '--bare', fx.gitDir, `${dir}/.data/app-data.git`);
+      apps.push(await makeApp({ backend: localBackend({ gitDir: `${dir}/.data/app-data.git`, branch: 'main' }) }));
+    }
+    const res = await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] }, {}, apps[0]);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(json(await get('/v0/submissions', apps[0])).total).toBe(1);
+    expect(json(await get('/v0/submissions', apps[1])).total).toBe(0);
+    for (const dir of checkouts) expect(await fx.git('-C', dir, 'status', '--porcelain')).toBe('');
+    // The source repository is untouched too.
+    expect((await fx.refs()).filter((r) => r.includes('submissions'))).toEqual([]);
+    for (const a of apps) await a.close();
+  });
+});
