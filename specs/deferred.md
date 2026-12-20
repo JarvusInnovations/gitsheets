@@ -127,7 +127,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### gitsheets-api: GitHub backend and hosted service — [#356](https://github.com/JarvusInnovations/gitsheets/issues/356)
 
 - **What:** A second implementation of the API's backend interface over GitHub, where a submission is a pull request, and a hosted service that registers the same plugin as a proxy and cache over GitHub-hosted repositories ([api/http.md § Hosted mapping](api/http.md#hosted-mapping-informative)).
-- **Why deferred:** The local backend proves the routes and the interface first; the hosted mapping is recorded so the interface stays shaped for it.
+- **Why deferred:** The local backend proves the routes and the interface first; the hosted mapping is recorded so the interface stays shaped for it. The local backend's GitHub mirror ([api/http.md § Mirroring submissions to GitHub pull requests](api/http.md#mirroring-submissions-to-github-pull-requests)) is not this: it keeps the local repository as the source of truth and opens a pull request per submission.
 
 ### gitsheets-api: webhooks
 
