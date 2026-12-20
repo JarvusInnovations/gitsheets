@@ -55,7 +55,7 @@ export function translateError(error: unknown): AxiError {
 
   if (error instanceof ConfigError && error.code === 'geometry_undeclared') {
     return new AxiError(error.message, 'GEOMETRY_UNDECLARED', [
-      'GeoJSON needs `x-gitsheets-geometry` at the root of the sheet\'s [gitsheet.schema] or an implemented contract, e.g. { latitude = \'lat\', longitude = \'lng\' }',
+      'Mark the geometry on a top-level property of the sheet\'s [gitsheet.schema] or a contract: x-ogc-role = \'primary-geometry\' on a GeoJSON field, or x-gitsheets-role = \'latitude\' / \'longitude\' on two number fields',
     ]);
   }
 

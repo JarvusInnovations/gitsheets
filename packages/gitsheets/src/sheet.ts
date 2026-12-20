@@ -42,7 +42,7 @@ import {
 import { parseConfigToml } from './toml.js';
 import {
   encodeGeoJSON,
-  GEOMETRY_KEYWORD,
+  noGeometryMessage,
   type EncodeGeoJSONOptions,
   type GeometryDeclaration,
 } from './geometry.js';
@@ -2332,7 +2332,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /**
-   * The sheet's effective geometry declaration (`x-gitsheets-geometry` in its
+   * The sheet's effective geometry declaration (the `x-ogc-role` /
+   * `x-gitsheets-role` marks on the top-level properties of its
    * `[gitsheet.schema]` or an implemented contract), or `null` when none
    * declares one — as the core resolved and checked it at open. See
    * specs/api/sheet.md and specs/behaviors/geometry.md "Effective geometry".
@@ -2370,10 +2371,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
   ): AsyncGenerator<string> {
     const declaration = await this.geometry();
     if (declaration === null) {
-      throw new ConfigError(
-        'geometry_undeclared',
-        `sheet ${JSON.stringify(this.#name)} declares no geometry: GeoJSON needs ${GEOMETRY_KEYWORD} in its [gitsheet.schema] or an implemented contract`,
-      );
+      throw new ConfigError('geometry_undeclared', noGeometryMessage(this.#name));
     }
     const { fields, limit, onInvalidGeometry, ...queryOpts } = opts;
     const encodeOpts: EncodeGeoJSONOptions = {

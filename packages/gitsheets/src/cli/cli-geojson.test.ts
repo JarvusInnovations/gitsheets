@@ -1,6 +1,6 @@
 // `git sheet query --format=geojson` — specs/api/cli.md § query,
-// specs/behaviors/geometry.md § GeoJSON — and a contract carrying a geometry
-// declaration through adopt → canonical TOML → implements → verify → check.
+// specs/behaviors/geometry.md § GeoJSON — and a contract carrying geometry
+// marks through adopt → canonical TOML → implements → verify → check.
 
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 const SCHEMA = (geometry: boolean): string =>
-  `[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n${geometry ? "x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }\n" : ''}\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n`;
+  `[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n[gitsheet.schema.properties.lat]\ntype = 'number'\n${geometry ? "x-gitsheets-role = 'latitude'\n" : ''}\n[gitsheet.schema.properties.lng]\ntype = 'number'\n${geometry ? "x-gitsheets-role = 'longitude'\n" : ''}`;
 
 const PLACES = (geometry: boolean): string =>
   `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\n\n${SCHEMA(geometry)}`;
@@ -146,22 +146,17 @@ describe('query --format=geojson', () => {
     expect((JSON.parse(two.stdout) as FC).features).toHaveLength(2);
   });
 
-  it('check names a stored record the declaration rejects', async () => {
-    const fixture = await seed({ '.gitsheets/places.toml': PLACES(true), ...RECORDS });
-    const { code, stdout, stderr } = await cli(fixture, 'check', 'places');
-    expect(code).not.toBe(0);
-    expect(`${stdout}${stderr}`).toContain('charlie');
-    expect(`${stdout}${stderr}`).toContain('longitude must be between -180 and 180');
-  });
 });
 
-describe('a contract declaring geometry: adopt → canonical TOML → implements → verify', () => {
+describe('a contract marking geometry: adopt → canonical TOML → implements → verify', () => {
   const NAME = 'test.local/places/v1';
   const DOC = {
     $id: `https://${NAME}`,
     type: 'object',
-    'x-gitsheets-geometry': { latitude: 'lat', longitude: 'lng' },
-    properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+    properties: {
+      lat: { type: 'number', minimum: -90, maximum: 90, 'x-gitsheets-role': 'latitude' },
+      lng: { type: 'number', minimum: -180, maximum: 180, 'x-gitsheets-role': 'longitude' },
+    },
   };
 
   it('vendors the declaration canonically, refuses data that breaks it, then verifies and serves GeoJSON', async () => {
@@ -169,11 +164,11 @@ describe('a contract declaring geometry: adopt → canonical TOML → implements
     const docPath = join(fixture.path, 'places-v1.schema.json');
     await writeFile(docPath, JSON.stringify(DOC));
 
-    // Adoption is gated on existing data: charlie's longitude breaks the declaration.
+    // Adoption is gated on existing data: charlie's longitude breaks the contract's maximum.
     const refused = await cli(fixture, 'contracts', 'adopt', docPath, '--sheet', 'places');
     expect(refused.code).toBe(67);
     expect(refused.stderr).toContain('charlie');
-    expect(refused.stderr).toContain('longitude must be between -180 and 180');
+    expect(refused.stderr).toContain('lng');
 
     // Fix the record, then adopt.
     await writeFile(join(fixture.path, 'places/charlie.toml'), "lat = 0\nlng = 20\nname = 'Charlie'\nslug = 'charlie'\n");
@@ -185,7 +180,8 @@ describe('a contract declaring geometry: adopt → canonical TOML → implements
       cwd: fixture.path,
     });
     expect(vendored).toBe(stringifyRecord(DOC));
-    expect(vendored).toContain('[x-gitsheets-geometry]\nlatitude = "lat"\nlongitude = "lng"\n');
+    expect(vendored).toContain('x-gitsheets-role = "latitude"');
+    expect(vendored).toContain('x-gitsheets-role = "longitude"');
 
     // The author declares it (adopt never rewrites the sheet config).
     await fixture.git('reset', '-q', '--hard', 'HEAD');
@@ -206,7 +202,14 @@ describe('a contract declaring geometry: adopt → canonical TOML → implements
     // Writes now enforce the contract's declaration, attributed to it.
     const bad = await cli(fixture, 'upsert', 'places', '{"slug":"delta","lat":91,"lng":0}');
     expect(bad.code).toBe(22);
-    expect(bad.stderr).toContain('latitude must be between -90 and 90');
+    expect(bad.stderr).toContain('lat');
     expect(bad.stderr).toContain(NAME);
+
+    // check names a stored record the contract's maximum rejects.
+    await writeFile(join(fixture.path, 'places/charlie.toml'), "lat = 0\nlng = 200\nname = 'Charlie'\nslug = 'charlie'\n");
+    await fixture.git('commit', '-qam', 'charlie drifts');
+    const checked = await cli(fixture, 'check', 'places');
+    expect(checked.code).not.toBe(0);
+    expect(`${checked.stdout}${checked.stderr}`).toContain('charlie');
   });
 });

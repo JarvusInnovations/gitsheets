@@ -1494,7 +1494,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
             type: 'string',
             choices: ['json', 'toml', 'csv', 'tsv', 'geojson'] as const,
             describe:
-              'Output format (default: json). geojson: one RFC 7946 FeatureCollection, geometry from the sheet\'s x-gitsheets-geometry declaration',
+              'Output format (default: json). geojson: one RFC 7946 FeatureCollection, geometry from the sheet\'s x-ogc-role / x-gitsheets-role marks',
           })
           .option('headers', {
             type: 'boolean',

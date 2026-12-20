@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 const config = (geometry: boolean): string =>
-  `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n${geometry ? "x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }\n" : ''}\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n`;
+  `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n[gitsheet.schema.properties.lat]\ntype = 'number'\n${geometry ? "x-gitsheets-role = 'latitude'\n" : ''}\n[gitsheet.schema.properties.lng]\ntype = 'number'\n${geometry ? "x-gitsheets-role = 'longitude'\n" : ''}`;
 
 const RECORDS: Record<string, string> = {
   'places/alpha.toml': "lat = 39.95\nlng = -75.16\nname = 'Alpha'\nslug = 'alpha'\n",
@@ -44,7 +44,7 @@ describe('query --geojson-out', () => {
     const { stdout, exitCode } = await runCli(['query', 'places', `--geojson-out=${out}`], fixture.path);
     expect(exitCode).not.toBe(0);
     expect(stdout).toContain('code: GEOMETRY_UNDECLARED');
-    expect(stdout).toContain('x-gitsheets-geometry');
+    expect(stdout).toContain('x-ogc-role');
     await expect(readFile(out, 'utf-8')).rejects.toThrow();
   });
 

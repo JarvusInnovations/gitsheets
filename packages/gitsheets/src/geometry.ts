@@ -1,35 +1,42 @@
-// Geometry declared with the schema, and the one GeoJSON encoder.
+// Where a record's geometry is, and the one GeoJSON encoder.
 // See specs/behaviors/geometry.md.
 //
-// The core compiles and enforces the `x-gitsheets-geometry` keyword (strict
-// mode, the compile-time rules, the write-time assertion) and hands a sheet's
-// effective declaration to `Sheet.geometry()`. This module is the host side:
-// the one GeoJSON encoder, and readers for a schema document a consumer holds
-// in hand. Output never fails on a record: geometry that is present but
-// invalid is encoded as `null`.
+// A schema marks its geometry with annotations on the record's top-level
+// properties — OGC API Features Part 5's `x-ogc-role: primary-geometry` on a
+// property holding a GeoJSON geometry (the field form), or gitsheets'
+// `x-gitsheets-role: latitude` / `longitude` on two number properties (the
+// pair form). Annotations never affect validation; the core reads the marks at
+// sheet open and hands the effective declaration to `Sheet.geometry()`. This
+// module is the host side: the one GeoJSON encoder, and a reader for a schema
+// document a consumer holds in hand. Output never fails on a record: geometry
+// that is absent or implausible is encoded as `null`.
 
 import { ConfigError } from './errors.js';
 
-/**
- * The schema keyword that declares a record's geometry. The one place its
- * name is spelled on the Node side (the core has its twin beside the strict
- * keyword table).
- */
-export const GEOMETRY_KEYWORD = 'x-gitsheets-geometry';
+/** OGC API Features Part 5's role keyword. */
+export const OGC_ROLE_KEYWORD = 'x-ogc-role';
+/** The OGC role value marking the property that holds the primary geometry. */
+export const PRIMARY_GEOMETRY = 'primary-geometry';
+/** gitsheets' role keyword, for the pair form (`latitude` / `longitude`). */
+export const GITSHEETS_ROLE_KEYWORD = 'x-gitsheets-role';
 
-/** Point form: two top-level number fields. */
-export interface PointGeometryDeclaration {
+/** Field form: one top-level property holding a GeoJSON geometry object. */
+export interface FieldGeometryDeclaration {
+  readonly form: 'field';
+  readonly field: string;
+  /** The property's `format` (OGC's `geometry-*` values), informational only. */
+  readonly format?: string;
+}
+
+/** Pair form: a point from a latitude property and a longitude property. */
+export interface PairGeometryDeclaration {
+  readonly form: 'pair';
   readonly latitude: string;
   readonly longitude: string;
 }
 
-/** Object form: one top-level field holding a GeoJSON geometry object. */
-export interface ObjectGeometryDeclaration {
-  readonly field: string;
-}
-
-/** The value of `x-gitsheets-geometry` (specs/behaviors/geometry.md "Declaration"). */
-export type GeometryDeclaration = PointGeometryDeclaration | ObjectGeometryDeclaration;
+/** A sheet's effective geometry declaration (specs/behaviors/geometry.md). */
+export type GeometryDeclaration = FieldGeometryDeclaration | PairGeometryDeclaration;
 
 /** `[longitude, latitude]` or `[longitude, latitude, altitude]`, WGS 84 degrees. */
 export type GeoJSONPosition = [number, number] | [number, number, number];
@@ -40,7 +47,8 @@ export type GeoJSONGeometry =
   | { type: 'LineString'; coordinates: GeoJSONPosition[] }
   | { type: 'MultiLineString'; coordinates: GeoJSONPosition[][] }
   | { type: 'Polygon'; coordinates: GeoJSONPosition[][] }
-  | { type: 'MultiPolygon'; coordinates: GeoJSONPosition[][][] };
+  | { type: 'MultiPolygon'; coordinates: GeoJSONPosition[][][] }
+  | { type: 'GeometryCollection'; geometries: GeoJSONGeometry[] };
 
 export interface GeoJSONFeature {
   type: 'Feature';
@@ -62,7 +70,7 @@ export interface EncodeGeoJSONOptions {
   readonly fields?: readonly string[];
   /** Stop after this many features. */
   readonly limit?: number;
-  /** Called for each record whose geometry is present but invalid (encoded as `null`). */
+  /** Called for each record whose geometry is present but implausible (encoded as `null`). */
   readonly onInvalidGeometry?: (record: Record<string, unknown>) => void;
 }
 
@@ -71,88 +79,77 @@ export interface EncodeGeoJSONOptions {
 // sheet.ts, which imports it.
 const RECORD_PATH = Symbol.for('gitsheets-path');
 
-const POINT_KEYS = ['latitude', 'longitude'] as const;
-
 /**
- * The geometry declaration at the root of one schema document, or `null` when
- * it declares none. Checks the declaration's shape (one form, known keys,
- * non-empty field names); the core checks the rest at compile. `source` names
- * the document in the error.
+ * The geometry a schema document marks on its top-level `properties` — the
+ * same reading the core does at sheet open, for a document in hand (a
+ * consumer's contract, say). `null` when nothing is marked; `ConfigError`
+ * (`config_invalid`, naming `source`) for a mark gitsheets cannot use
+ * (specs/behaviors/geometry.md "Config errors"). Does not follow a root `$ref`.
  */
-export function readGeometryDeclaration(
-  schema: unknown,
-  source: string,
-): GeometryDeclaration | null {
-  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return null;
-  if (!Object.prototype.hasOwnProperty.call(schema, GEOMETRY_KEYWORD)) return null;
-  const raw = (schema as Record<string, unknown>)[GEOMETRY_KEYWORD];
+export function readGeometryDeclaration(schema: unknown, source: string): GeometryDeclaration | null {
   const fail = (why: string): never => {
-    throw new ConfigError('config_invalid', `${source}: ${GEOMETRY_KEYWORD} ${why}`);
+    throw new ConfigError('config_invalid', `${source}: geometry: ${why}`);
   };
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return fail('must be a table: { latitude, longitude } or { field }');
-  }
-  const keys = Object.keys(raw);
-  const value = raw as Record<string, unknown>;
-  const named = (key: string): string => {
-    const v = value[key];
-    if (typeof v !== 'string' || v.length === 0) fail(`${key} must be a non-empty field name`);
-    return v as string;
-  };
-  if (keys.length === 1 && keys[0] === 'field') {
-    return { field: named('field') };
-  }
-  if (keys.length === 2 && POINT_KEYS.every((k) => keys.includes(k))) {
-    const latitude = named('latitude');
-    const longitude = named('longitude');
-    if (latitude === longitude) fail('latitude and longitude must name different fields');
-    return { latitude, longitude };
-  }
-  return fail(
-    `must have exactly latitude and longitude, or exactly field (got ${keys.length === 0 ? 'no keys' : keys.join(', ')})`,
-  );
-}
+  const properties =
+    schema !== null && typeof schema === 'object' ? (schema as Record<string, unknown>)['properties'] : undefined;
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) return null;
 
-/** One document of a sheet's effective schema, named for error messages. */
-export interface GeometrySourceDocument {
-  readonly source: string;
-  readonly schema: unknown;
+  const fields: Array<[string, Record<string, unknown>]> = [];
+  const latitudes: Array<[string, Record<string, unknown>]> = [];
+  const longitudes: Array<[string, Record<string, unknown>]> = [];
+  for (const [name, property] of Object.entries(properties as Record<string, unknown>)) {
+    if (property === null || typeof property !== 'object' || Array.isArray(property)) continue;
+    const p = property as Record<string, unknown>;
+    if (p[OGC_ROLE_KEYWORD] === PRIMARY_GEOMETRY) fields.push([name, p]);
+    const role = p[GITSHEETS_ROLE_KEYWORD];
+    if (role === undefined) continue;
+    if (role === 'latitude') latitudes.push([name, p]);
+    else if (role === 'longitude') longitudes.push([name, p]);
+    else fail(`property ${JSON.stringify(name)}: ${GITSHEETS_ROLE_KEYWORD} must be 'latitude' or 'longitude'`);
+  }
+  if (fields.length > 1) fail(`more than one property is marked ${OGC_ROLE_KEYWORD} = '${PRIMARY_GEOMETRY}'`);
+  if (latitudes.length > 1) fail(`more than one property is marked ${GITSHEETS_ROLE_KEYWORD} = 'latitude'`);
+  if (longitudes.length > 1) fail(`more than one property is marked ${GITSHEETS_ROLE_KEYWORD} = 'longitude'`);
+  if (fields.length > 0 && latitudes.length + longitudes.length > 0) {
+    fail(`both a ${OGC_ROLE_KEYWORD} = '${PRIMARY_GEOMETRY}' property and ${GITSHEETS_ROLE_KEYWORD} properties are marked`);
+  }
+  if (latitudes.length !== longitudes.length) {
+    fail(latitudes.length === 0 ? "none is marked 'latitude'" : "none is marked 'longitude'");
+  }
+  const holds = (p: Record<string, unknown>, allowed: string[]): boolean => {
+    const t = p['type'];
+    if (typeof t === 'string') return allowed.includes(t);
+    if (Array.isArray(t)) return t.some((x) => typeof x === 'string' && allowed.includes(x));
+    return true;
+  };
+  const field = fields[0];
+  if (field !== undefined) {
+    const [name, p] = field;
+    if (!holds(p, ['object'])) fail(`property ${JSON.stringify(name)} cannot hold a GeoJSON geometry object`);
+    const format = p['format'];
+    return typeof format === 'string' ? { form: 'field', field: name, format } : { form: 'field', field: name };
+  }
+  const lat = latitudes[0];
+  const lng = longitudes[0];
+  if (lat !== undefined && lng !== undefined) {
+    for (const [name, p] of [lat, lng]) {
+      if (!holds(p, ['number', 'integer'])) fail(`property ${JSON.stringify(name)} cannot hold a number`);
+    }
+    return { form: 'pair', latitude: lat[0], longitude: lng[0] };
+  }
+  return null;
 }
 
 /**
- * The effective declaration across a sheet's documents (implemented contracts
- * and its `[gitsheet.schema]`): `null` when none declares one; the shared
- * declaration when all that declare one agree; `ConfigError` (`config_invalid`)
- * naming two that differ (specs/behaviors/geometry.md rule 4).
+ * The message for GeoJSON asked of a sheet that marks no geometry
+ * (`ConfigError` `geometry_undeclared`) — one wording for every surface.
  */
-export function effectiveGeometry(
-  documents: readonly GeometrySourceDocument[],
-): GeometryDeclaration | null {
-  let found: { declaration: GeometryDeclaration; source: string } | null = null;
-  for (const doc of documents) {
-    const declaration = readGeometryDeclaration(doc.schema, doc.source);
-    if (declaration === null) continue;
-    if (found === null) {
-      found = { declaration, source: doc.source };
-    } else if (!sameDeclaration(found.declaration, declaration)) {
-      throw new ConfigError(
-        'config_invalid',
-        `${GEOMETRY_KEYWORD} differs between ${found.source} (${describe(found.declaration)}) and ${doc.source} (${describe(declaration)}); a sheet's documents must declare the same geometry`,
-      );
-    }
-  }
-  return found?.declaration ?? null;
-}
-
-function sameDeclaration(a: GeometryDeclaration, b: GeometryDeclaration): boolean {
-  if ('field' in a || 'field' in b) {
-    return 'field' in a && 'field' in b && a.field === b.field;
-  }
-  return a.latitude === b.latitude && a.longitude === b.longitude;
-}
-
-function describe(d: GeometryDeclaration): string {
-  return 'field' in d ? `field = '${d.field}'` : `latitude = '${d.latitude}', longitude = '${d.longitude}'`;
+export function noGeometryMessage(sheet: string): string {
+  return (
+    `sheet ${JSON.stringify(sheet)} marks no geometry: GeoJSON needs a top-level property marked ` +
+    `${OGC_ROLE_KEYWORD} = '${PRIMARY_GEOMETRY}', or two marked ${GITSHEETS_ROLE_KEYWORD} = 'latitude' / 'longitude', ` +
+    'in its [gitsheet.schema] or an implemented contract'
+  );
 }
 
 // --- Geometry of one record ---------------------------------------------------
@@ -166,102 +163,65 @@ function inRange(n: number | null, limit: number): n is number {
   return n !== null && n >= -limit && n <= limit;
 }
 
-function position(v: unknown): GeoJSONPosition | null {
-  if (!Array.isArray(v) || (v.length !== 2 && v.length !== 3)) return null;
-  const nums = v.map(finite);
-  if (nums.some((n) => n === null)) return null;
-  const [lng, lat, alt] = nums as number[];
-  if (!inRange(lng!, 180) || !inRange(lat!, 90)) return null;
-  return alt === undefined ? [lng!, lat!] : [lng!, lat!, alt];
+/** A position's structure: two or three finite numbers. Ranges are the schema's business. */
+function isPosition(v: unknown): boolean {
+  return Array.isArray(v) && (v.length === 2 || v.length === 3) && v.every((n) => finite(n) !== null);
 }
 
-function positions(v: unknown, min: number): GeoJSONPosition[] | null {
-  if (!Array.isArray(v) || v.length < min) return null;
-  const out: GeoJSONPosition[] = [];
-  for (const p of v) {
-    const pos = position(p);
-    if (pos === null) return null;
-    out.push(pos);
-  }
-  return out;
+/** Nested arrays of positions, `depth` levels deep, each level non-empty. */
+function isNested(v: unknown, depth: number): boolean {
+  if (depth === 0) return isPosition(v);
+  return Array.isArray(v) && v.length > 0 && v.every((x) => isNested(x, depth - 1));
 }
 
-function ring(v: unknown): GeoJSONPosition[] | null {
-  const ps = positions(v, 4);
-  if (ps === null) return null;
-  const first = ps[0]!;
-  const last = ps[ps.length - 1]!;
-  if (first.length !== last.length || first.some((n, i) => n !== last[i])) return null;
-  return ps;
-}
-
-function each<T>(v: unknown, min: number, item: (x: unknown) => T | null): T[] | null {
-  if (!Array.isArray(v) || v.length < min) return null;
-  const out: T[] = [];
-  for (const x of v) {
-    const r = item(x);
-    if (r === null) return null;
-    out.push(r);
-  }
-  return out;
-}
-
-const polygon = (v: unknown): GeoJSONPosition[][] | null => each(v, 1, ring);
-const lineString = (v: unknown): GeoJSONPosition[] | null => positions(v, 2);
+const DEPTH: Record<string, number> = {
+  Point: 0,
+  MultiPoint: 1,
+  LineString: 1,
+  MultiLineString: 2,
+  Polygon: 2,
+  MultiPolygon: 3,
+};
 
 /**
- * A stored GeoJSON geometry object, re-emitted as `{ type, coordinates }`, or
- * `null` when it is not a valid one under specs/behaviors/geometry.md
- * "Object form" (exactly `type` and `coordinates`; one of the six types;
- * positions in range; minimum lengths; closed rings).
+ * A stored value that is structurally a GeoJSON geometry — an object with a
+ * geometry `type` and `coordinates` nested to match it (or a
+ * `GeometryCollection` of such) — re-emitted with `type` first, or `null`.
+ * Plausible, not validated: ranges, ring closure and the like are what the
+ * schema the author wrote on the property checks.
  */
-function geometryObject(v: unknown): GeoJSONGeometry | null {
+function plausibleGeometry(v: unknown): GeoJSONGeometry | null {
   if (v === null || typeof v !== 'object' || Array.isArray(v) || v instanceof Date) return null;
   const obj = v as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  if (keys.length !== 2 || !keys.includes('type') || !keys.includes('coordinates')) return null;
-  const c = obj['coordinates'];
-  switch (obj['type']) {
-    case 'Point': {
-      const coordinates = position(c);
-      return coordinates && { type: 'Point', coordinates };
+  const type = obj['type'];
+  if (type === 'GeometryCollection') {
+    const parts = obj['geometries'];
+    if (!Array.isArray(parts)) return null;
+    const geometries: GeoJSONGeometry[] = [];
+    for (const part of parts) {
+      const g = plausibleGeometry(part);
+      if (g === null) return null;
+      geometries.push(g);
     }
-    case 'MultiPoint': {
-      const coordinates = positions(c, 1);
-      return coordinates && { type: 'MultiPoint', coordinates };
-    }
-    case 'LineString': {
-      const coordinates = lineString(c);
-      return coordinates && { type: 'LineString', coordinates };
-    }
-    case 'MultiLineString': {
-      const coordinates = each(c, 1, lineString);
-      return coordinates && { type: 'MultiLineString', coordinates };
-    }
-    case 'Polygon': {
-      const coordinates = polygon(c);
-      return coordinates && { type: 'Polygon', coordinates };
-    }
-    case 'MultiPolygon': {
-      const coordinates = each(c, 1, polygon);
-      return coordinates && { type: 'MultiPolygon', coordinates };
-    }
-    default:
-      return null;
+    return { type, geometries };
   }
+  if (typeof type !== 'string') return null;
+  const depth = DEPTH[type];
+  if (depth === undefined || !isNested(obj['coordinates'], depth)) return null;
+  return { type, coordinates: obj['coordinates'] } as GeoJSONGeometry;
 }
 
 /**
- * A record's GeoJSON geometry under `declaration`, or `null` when it has none
- * or what it holds is not a valid geometry. Point form: both fields finite
- * numbers, latitude in [-90, 90], longitude in [-180, 180], emitted as
- * `[longitude, latitude]`.
+ * A record's GeoJSON geometry under `declaration`, or `null`. Field form: the
+ * field's value when it is a plausible GeoJSON geometry. Pair form: a `Point`
+ * `[longitude, latitude]` when both are finite numbers, latitude in [-90, 90]
+ * and longitude in [-180, 180].
  */
 export function geometryOf(
   record: Record<string, unknown>,
   declaration: GeometryDeclaration,
 ): GeoJSONGeometry | null {
-  if ('field' in declaration) return geometryObject(record[declaration.field]);
+  if (declaration.form === 'field') return plausibleGeometry(record[declaration.field]);
   const lat = finite(record[declaration.latitude]);
   const lng = finite(record[declaration.longitude]);
   if (!inRange(lat, 90) || !inRange(lng, 180)) return null;
@@ -270,7 +230,7 @@ export function geometryOf(
 
 /** Whether the record holds any of the declared geometry fields. */
 function holdsGeometry(record: Record<string, unknown>, declaration: GeometryDeclaration): boolean {
-  if ('field' in declaration) return record[declaration.field] !== undefined;
+  if (declaration.form === 'field') return record[declaration.field] !== undefined;
   return record[declaration.latitude] !== undefined || record[declaration.longitude] !== undefined;
 }
 
@@ -279,7 +239,7 @@ function holdsGeometry(record: Record<string, unknown>, declaration: GeometryDec
 /**
  * One record as an RFC 7946 `Feature`: members in the order `type`, `id`,
  * `geometry`, `properties`. `properties` is the record's string-keyed fields
- * (the object form's geometry field left out), projected by `opts.fields`.
+ * (the field form's geometry field left out), projected by `opts.fields`.
  */
 export function toGeoJSONFeature(
   record: Record<string, unknown>,
@@ -288,7 +248,7 @@ export function toGeoJSONFeature(
 ): GeoJSONFeature {
   const path = (record as Record<symbol, unknown>)[RECORD_PATH];
   const id = opts.id ?? (typeof path === 'string' ? path : undefined);
-  const omit = 'field' in declaration ? declaration.field : undefined;
+  const omit = declaration.form === 'field' ? declaration.field : undefined;
   const properties: Record<string, unknown> = {};
   const keys = opts.fields ?? Object.keys(record);
   for (const key of keys) {

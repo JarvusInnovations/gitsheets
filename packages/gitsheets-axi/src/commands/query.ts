@@ -1,5 +1,5 @@
 import { AxiError } from 'axi-sdk-js';
-import { ConfigError, type GeometryDeclaration } from 'gitsheets';
+import { ConfigError, noGeometryMessage, type GeometryDeclaration } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -33,7 +33,7 @@ flags[10]:
   --ndjson-out[=path]  Also write the FULL matched result to an NDJSON file
   --csv-out[=path]     Also write the FULL matched result to a CSV file (flat)
   --geojson-out[=path] Also write the FULL matched result as a GeoJSON
-                       FeatureCollection (needs x-gitsheets-geometry)
+                       FeatureCollection (needs a geometry mark)
 examples:
   gitsheets-axi query repos --filter status=unclassified
   gitsheets-axi query repos --filter 'pushed_at<2022-01-01' --sort pushed_at
@@ -47,7 +47,8 @@ export (--json-out / --ndjson-out / --csv-out / --geojson-out):
   stdout stays the TOON preview; the file carries EVERY matched record (ignores
   --limit). JSON/NDJSON verbatim (round-trip into upsert); CSV flat + lossy.
   GeoJSON: one Feature per record, id = record path, geometry from the
-  sheet's x-gitsheets-geometry declaration (null when absent or invalid).
+  property marked x-ogc-role = 'primary-geometry', or a Point from the two marked
+  x-gitsheets-role = 'latitude' / 'longitude' (null when absent or invalid).
 `;
 
 interface QueryFlags {
@@ -194,10 +195,7 @@ export async function queryCommand(
     }
     if (geometry === null) {
       throw translateError(
-        new ConfigError(
-          'geometry_undeclared',
-          `sheet ${sheetName} declares no geometry: GeoJSON needs x-gitsheets-geometry in its [gitsheet.schema] or an implemented contract`,
-        ),
+        new ConfigError('geometry_undeclared', noGeometryMessage(sheetName)),
       );
     }
   }

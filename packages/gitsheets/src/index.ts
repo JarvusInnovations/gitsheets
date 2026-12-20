@@ -52,10 +52,12 @@ export type {
 } from './sheet.js';
 
 export {
-  GEOMETRY_KEYWORD,
+  GITSHEETS_ROLE_KEYWORD,
+  OGC_ROLE_KEYWORD,
+  PRIMARY_GEOMETRY,
   encodeGeoJSON,
-  effectiveGeometry,
   geometryOf,
+  noGeometryMessage,
   readGeometryDeclaration,
   toGeoJSONFeature,
 } from './geometry.js';
@@ -65,10 +67,9 @@ export type {
   GeoJSONFeatureOptions,
   GeoJSONGeometry,
   GeoJSONPosition,
+  FieldGeometryDeclaration,
   GeometryDeclaration,
-  GeometrySourceDocument,
-  ObjectGeometryDeclaration,
-  PointGeometryDeclaration,
+  PairGeometryDeclaration,
 } from './geometry.js';
 
 export {
