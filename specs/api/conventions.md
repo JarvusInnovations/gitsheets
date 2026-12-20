@@ -43,7 +43,7 @@ above. `packages/gitsheets/src/index.ts` is the authoritative list; by area:
   `UpsertOptions`, `WillChangeResult`, `SheetConstructorOptions`, `IndexKeyFn`,
   `DefineIndexOptions`, `QueryFilter`, `RangeFilter`, `QueryOptions`,
   `DiffStatus`, `DiffOptions`, `DiffChange`, `AttachmentBlobHandle`,
-  `AttachmentContent`, `AttachmentEntry`, `BlobHandle`.
+  `AttachmentContent`, `AttachmentEntry`, `AttachmentPolicy`, `BlobHandle`.
 - **Aggregation and rollups** — `AggregateSpec`, `AggregatesSpec`,
   `AggregateModifiers`, `AggregateOptions`, `RollupConfig`,
   `MaterializeResult`, `RollupStatusEntry`.
@@ -86,6 +86,7 @@ classes. They are stable API like everything else re-exported here.
 | `AttachmentContent` | What `setAttachment(s)` accepts: `string` (UTF-8), `Buffer`, `Uint8Array`, or `BlobHandle` ([behaviors/attachments.md](../behaviors/attachments.md)) |
 | `GitsheetsErrorCode` | The union of every stable `err.code` string ([api/errors.md](errors.md#code-table)) |
 | `RollupConfig` | `SheetConfig.rollup` on a rollup sheet: `{ from }`, the source sheet's name ([behaviors/rollups.md](../behaviors/rollups.md)) |
+| `AttachmentPolicy` | `SheetConfig.attachments` on a sheet that declares `[gitsheet.attachments]`: `{ maxSize, types, maxCount }` ([behaviors/attachments.md § Attachment policy](../behaviors/attachments.md#attachment-policy)) |
 | `MaterializeResult` | `sheet.materialize()`'s result: `{ recomputed, deleted }` partition paths ([api/sheet.md](sheet.md#sheetmaterialize)) |
 | `AggregateOptions` | `sheet.aggregate`'s options: `{ signal? }` ([behaviors/aggregation.md](../behaviors/aggregation.md)) |
 | `RollupStatusEntry` | One element of `sheet.rollupStatus()`: `{ path, status: 'stale' \| 'missing' \| 'orphaned' }` ([api/sheet.md](sheet.md#sheetrollupstatus)) |

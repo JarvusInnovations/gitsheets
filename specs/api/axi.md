@@ -184,7 +184,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 - `attachment list <sheet> <path>` — the record's attachments (`name`, `mime_type`, `hash`).
 - `attachment get <sheet> <path> <name>` — metadata plus base64-encoded content, capped at 64 KiB unless `--full`. Missing is `NOT_FOUND`.
-- `attachment set <sheet> <path> <name> [--file f | --data <text>]` (or bytes on stdin) — sets the attachment in one commit; identical bytes are `result: no-op`.
+- `attachment set <sheet> <path> <name> [--file f | --data <text>]` (or bytes on stdin) — sets the attachment in one commit; identical bytes are `result: no-op`. On a sheet with an [attachment policy](../behaviors/attachments.md#attachment-policy) a refused attachment is `ATTACHMENT_TYPE_REFUSED`, `ATTACHMENT_TOO_LARGE` or `ATTACHMENT_COUNT_EXCEEDED` and nothing is committed.
 - `attachment delete <sheet> <path> [<name>]` — deletes one attachment, or all of the record's when `<name>` is omitted; nothing to delete is `result: no-op`.
 
 See [behaviors/attachments.md](../behaviors/attachments.md).
@@ -269,6 +269,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | --- | --- |
 | `VALIDATION_ERROR` | Usage errors (exit `2`) — see [Exit codes](#exit-codes) |
 | `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema or contract, or a commit left a reference unresolved (`reference_unresolved`); the first issue is in the message, the rest in `help` |
+| `ATTACHMENT_TYPE_REFUSED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_COUNT_EXCEEDED` | `ValidationError` from a sheet's [attachment policy](../behaviors/attachments.md#attachment-policy), by its code; the message names the attachment and the limit |
 | `NOT_FOUND` | `NotFoundError`, or a command's own missing record / attachment / file |
 | `CONFIG_MISSING` | Submodule mode: the data submodule is not set up |
 | `CONFIG_INVALID` | Any other `ConfigError`: a malformed or missing sheet config, a config committed nowhere but the working tree, a bad `--branch` / `--submodule` binding |

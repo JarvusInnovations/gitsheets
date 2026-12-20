@@ -311,6 +311,8 @@ await sheet.deleteAttachments(record);                  // no-op if record has n
 
 `setAttachment` / `setAttachments` values accept raw bytes (`Buffer` / `Uint8Array`), UTF-8 `string` content, or a `BlobHandle` from `repo.writeBlob` — the raw-bytes form makes the common "here are the bytes, attach them" case one call. See [behaviors/attachments.md](../behaviors/attachments.md#sheetsetattachmentrecord-name-content).
 
+On a sheet whose config declares `[gitsheet.attachments]`, each call is checked against that policy before anything is staged and refused whole with `ValidationError` (`attachment_type_refused`, `attachment_too_large` or `attachment_count_exceeded`) — see [behaviors/attachments.md § Attachment policy](../behaviors/attachments.md#attachment-policy). The parsed policy is `SheetConfig.attachments` (`{ maxSize, types, maxCount }`), absent when the sheet declares none.
+
 Streaming read without materializing the record:
 
 ```typescript
