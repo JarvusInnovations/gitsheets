@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/architecture.md
+pr: 406
 ---
 
 # Plan: raise the minimum Node.js to 22
@@ -49,14 +50,14 @@ Out of scope:
 
 ## Validation
 
-- [ ] No file outside `plans/` (frozen records) and vendored skills states a
+- [x] No file outside `plans/` (frozen records) and vendored skills states a
       Node floor of 20 (`git grep` for `>=20`, `≥ 20`, `node 20`)
-- [ ] `npm ci`, `npm run build`, `npm run type-check` and `npm test` pass on
+- [x] `npm ci`, `npm run build`, `npm run type-check` and `npm test` pass on
       Node 22
-- [ ] The workspace tests run on Node 20; what a Node 20 user sees is
+- [x] The workspace tests run on Node 20; what a Node 20 user sees is
       recorded in the PR
-- [ ] Every edited workflow parses as YAML and passes `actionlint`
-- [ ] CI is green on the pull request's Node 22 and 24 legs
+- [x] Every edited workflow parses as YAML and passes `actionlint`
+- [x] CI is green on the pull request's Node 22 and 24 legs
 
 ## Risks / unknowns
 
