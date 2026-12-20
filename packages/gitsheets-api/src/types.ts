@@ -3,6 +3,8 @@
 import type { FastifyRequest } from 'fastify';
 import type { QueryFilter } from 'gitsheets';
 
+import type { GithubMirrorOptions, GithubSyncReport } from './github/mirror.js';
+
 import type {
   Action,
   Actor,
@@ -199,4 +201,20 @@ export interface LocalBackendOptions {
   /** Submodule mode; `null` opts out of `GITSHEETS_SUBMODULE` and git config. */
   submodule?: string | null;
   stagePointer?: boolean;
+  /**
+   * Mirror submissions to pull requests on GitHub, keeping this repository
+   * the source of truth (specs/api/http.md § Mirroring submissions to GitHub
+   * pull requests). Default: none, and the backend never touches the network.
+   */
+  github?: GithubMirrorOptions;
 }
+
+/** `localBackend()`: a `Backend`, plus the GitHub mirror's sync and its timer's stop. */
+export interface LocalBackend extends Backend {
+  /** One sync with GitHub, in its own write-queue slot; `null` without the `github` option. */
+  sync(): Promise<GithubSyncReport | null>;
+  /** Stop the sync timer. */
+  close(): void;
+}
+
+export type { GithubMirrorOptions, GithubSyncReport };

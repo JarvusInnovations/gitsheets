@@ -53,6 +53,23 @@ const submissionProperties = {
   subject: { type: 'string' },
   actor,
   sheets: { type: 'array', items: { type: 'string' } },
+  pullRequest: {
+    description: 'With the GitHub mirror only: the pull request, null until one is known.',
+    anyOf: [
+      { type: 'null' },
+      {
+        type: 'object',
+        required: ['number', 'url', 'state'],
+        properties: { number: { type: 'integer' }, url: { type: 'string' }, state: { type: 'string', enum: ['open', 'closed', 'merged'] } },
+      },
+    ],
+  },
+  mirror: {
+    description: 'With the GitHub mirror only: whether GitHub has everything this submission has locally.',
+    type: 'object',
+    required: ['state', 'error'],
+    properties: { state: { type: 'string', enum: ['ok', 'pending', 'deferred', 'diverged'] }, error: { type: ['string', 'null'] } },
+  },
 } as const;
 
 const submissionRequired = ['id', 'ref', 'target', 'status', 'commit', 'base', 'created', 'subject', 'actor', 'sheets'] as const;

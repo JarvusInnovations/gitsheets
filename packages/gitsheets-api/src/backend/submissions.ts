@@ -129,9 +129,14 @@ export interface SubmissionStore {
   submit(input: WriteInput, id: string): Promise<{ submission: Submission | null; created: boolean }>;
   submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
   lookup(id: string): Promise<Submission | null>;
-  submission(id: string): Promise<SubmissionDetail | null>;
+  /** The detail; `check: false` skips the accept check (`check: null`). */
+  submission(id: string, opts?: { check?: boolean }): Promise<SubmissionDetail | null>;
+  /** An accept's refusals (not found, not open, outside, conflicts, issues), merging nothing. */
+  prepareAccept(id: string): Promise<Found>;
   accept(id: string, commit: CommitMeta): Promise<{ commit: string }>;
   reject(id: string): Promise<void>;
+  /** Every branch under the target's submission prefix named by an id, open or accepted, unread. */
+  branches(): Promise<Array<{ id: string; ref: string; head: string }>>;
 }
 
 /**
@@ -478,7 +483,7 @@ export function submissionStore(
       return found === null ? null : strip(found);
     },
 
-    async submission(id) {
+    async submission(id, opts = {}) {
       const found = await find(id);
       if (found === null) return null;
       const { r } = await target();
@@ -531,7 +536,7 @@ export function submissionStore(
       const lines = log.split('\n').filter((l) => l !== '');
       for (const name of lines) if (!authors.includes(name)) authors.push(name);
       let detailCheck: SubmissionDetail['check'] = null;
-      if (found.status === 'open') {
+      if (found.status === 'open' && opts.check !== false) {
         const c = await check(found.commit, found.sheets);
         const ok = c.conflicts.length === 0 && c.issues.length === 0 && found.touched.outside.length === 0;
         detailCheck = { target: c.target, ok, conflicts: c.conflicts, issues: c.issues };
@@ -539,7 +544,7 @@ export function submissionStore(
       return { ...strip(found), changes, outside: found.touched.outside, commits: lines.length, authors, check: detailCheck };
     },
 
-    async accept(id, commit) {
+    async prepareAccept(id) {
       const found = await find(id);
       if (found === null) throw new ApiError('submission_not_found', `No submission ${JSON.stringify(id)}.`);
       if (found.status !== 'open') throw new ApiError('submission_not_open', `The submission ${id} is ${found.status}.`);
@@ -559,6 +564,11 @@ export function submissionStore(
         const code = c.issues.some((i) => i.source === 'reference') ? 'reference_unresolved' : 'validation_failed';
         throw new ValidationError(code, issuesDetail(c.issues)!, { issues: c.issues });
       }
+      return found;
+    },
+
+    async accept(id, commit) {
+      const found = await this.prepareAccept(id);
       const { r, ref } = await target();
       const merged = await r.merge({
         theirs: found.commit,
@@ -578,6 +588,20 @@ export function submissionStore(
         throw new ApiError('submission_not_open', `The submission ${id} is already in the target (${merged.outcome}).`);
       }
       return { commit: merged.commit };
+    },
+
+    async branches() {
+      const { r, short } = await target();
+      const prefix = prefixOf(short);
+      const out = await git(r.gitDir, ['for-each-ref', '--format=%(refname)%00%(objectname)', prefix]);
+      const list: Array<{ id: string; ref: string; head: string }> = [];
+      for (const line of out.split('\n')) {
+        if (line === '') continue;
+        const [name, head] = line.split('\u0000') as [string, string];
+        const id = name.slice(prefix.length);
+        if (name.startsWith(prefix) && SUBMISSION_ID.test(id) && OBJECT_ID.test(head)) list.push({ id, ref: name, head });
+      }
+      return list;
     },
 
     async reject(id) {

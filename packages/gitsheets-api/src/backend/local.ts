@@ -17,18 +17,22 @@ import {
 } from 'gitsheets';
 
 import { ApiError } from '../errors.js';
+import { GithubMirror, type GithubSyncReport } from '../github/mirror.js';
 import { readPolicy } from '../policy.js';
 import { compareCodePoints } from '../query.js';
 import { bundleSchema, composeSchema } from '../schema.js';
+import { queueOf } from '../write/commit.js';
 import { submissionStore } from './submissions.js';
 import type {
   Attachment,
   AttachmentInfo,
   Backend,
+  LocalBackend,
   LocalBackendOptions,
   RecordEntry,
   SheetInfo,
   SheetListing,
+  Submission,
 } from '../types.js';
 
 /**
@@ -95,11 +99,15 @@ function stripAnnotations(record: Record<string, unknown>): Record<string, unkno
 /**
  * The local backend. Its options are `openRepo`'s binding options with the
  * same resolution (option, then environment, then `gitsheets.*` git config,
- * then discovery). The repository is opened on first use.
+ * then discovery), and `github` to mirror submissions to pull requests. The
+ * repository is opened on first use.
  */
-export function localBackend(opts: LocalBackendOptions = {}): Backend {
+export function localBackend(opts: LocalBackendOptions = {}): LocalBackend {
   let repoPromise: Promise<Repository> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
   const repo = (): Promise<Repository> => {
+    startTimer();
     if (repoPromise === undefined) {
       const o: OpenRepoOptions = {};
       if (opts.gitDir !== undefined) Object.assign(o, { gitDir: opts.gitDir });
@@ -204,16 +212,90 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
   };
 
   const store = submissionStore(repo, sheetsAt);
+  // Built now, so a bad `github` option fails here rather than at the first write.
+  const mirror = opts.github === undefined ? null : new GithubMirror(opts.github, { repo, store });
 
-  const backend: Backend = {
+  /** The mirror's part of a write: its failures are the mirror's state, never the write's. */
+  const quietly = async (step: () => Promise<unknown>): Promise<void> => {
+    try {
+      await step();
+    } catch {
+      // Recorded by the mirror where it can be; a write that landed stands.
+    }
+  };
+  /** `pullRequest` and `mirror` on submissions, when mirroring. */
+  const decorate = async <T extends Submission>(subs: T[]): Promise<T[]> => {
+    if (mirror === null) return subs;
+    try {
+      return await mirror.decorate(subs);
+    } catch {
+      return subs;
+    }
+  };
+
+  const startTimer = (): void => {
+    if (mirror === null || closed || timer !== undefined || mirror.options.syncIntervalMs === 0) return;
+    timer = setInterval(() => {
+      void backend.sync().catch(() => undefined);
+    }, mirror.options.syncIntervalMs);
+    timer.unref();
+  };
+
+  const backend: LocalBackend = {
     inspect: (commit, changes) => store.inspect(commit, changes),
-    write: (input) => store.write(input),
-    submit: (input, _actor, id) => store.submit(input, id),
-    submissions: (opts) => store.submissions(opts),
-    lookup: (id) => store.lookup(id),
-    submission: (id) => store.submission(id),
-    accept: (id, _actor, commit) => store.accept(id, commit),
-    reject: (id) => store.reject(id),
+    async write(input) {
+      const res = await store.write(input);
+      if (mirror !== null && res.commit !== null) await quietly(() => mirror.afterWrite());
+      return res;
+    },
+    async submit(input, _actor, id) {
+      const res = await store.submit(input, id);
+      if (mirror === null || res.submission === null) return res;
+      await quietly(() => mirror.afterSubmit(id));
+      const [submission] = await decorate([(await store.lookup(id)) ?? res.submission]);
+      return { submission: submission!, created: res.created };
+    },
+    async submissions(o) {
+      const res = await store.submissions(o);
+      return { total: res.total, submissions: await decorate(res.submissions) };
+    },
+    async lookup(id) {
+      const sub = await store.lookup(id);
+      return sub === null ? null : (await decorate([sub]))[0]!;
+    },
+    async submission(id) {
+      const detail = await store.submission(id);
+      return detail === null ? null : (await decorate([detail]))[0]!;
+    },
+    async accept(id, _actor, commit) {
+      if (mirror !== null && mirror.options.acceptVia === 'api') return mirror.acceptViaApi(id, commit);
+      const res = await store.accept(id, commit);
+      if (mirror !== null) await quietly(() => mirror.afterAccept(id));
+      return res;
+    },
+    async reject(id, _actor, reason) {
+      let before = null;
+      if (mirror !== null) {
+        try {
+          before = await mirror.beforeReject(id);
+        } catch {
+          before = null;
+        }
+      }
+      await store.reject(id);
+      if (mirror !== null) await quietly(() => mirror.afterReject(id, before, reason));
+    },
+
+    async sync(): Promise<GithubSyncReport | null> {
+      if (mirror === null) return null;
+      return queueOf(backend).run(() => mirror.run(true));
+    },
+
+    close() {
+      closed = true;
+      if (timer !== undefined) clearInterval(timer);
+      timer = undefined;
+    },
 
     async binding() {
       const r = await repo();

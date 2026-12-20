@@ -22,6 +22,8 @@ export type ApiErrorCode =
   | 'merge_conflict'
   | 'submission_not_open'
   | 'submission_outside_sheets'
+  | 'mirror_pending'
+  | 'mirror_failed'
   | 'request_too_large'
   | 'media_type_unsupported'
   | 'internal_error';
@@ -38,6 +40,8 @@ const API_STATUS: Record<ApiErrorCode, number> = {
   merge_conflict: 409,
   submission_not_open: 409,
   submission_outside_sheets: 409,
+  mirror_pending: 409,
+  mirror_failed: 502,
   request_too_large: 413,
   media_type_unsupported: 415,
   internal_error: 500,
@@ -55,6 +59,8 @@ const TITLES: Record<string, string> = {
   merge_conflict: 'Merge conflict',
   submission_not_open: 'Submission not open',
   submission_outside_sheets: 'Submission changes more than records',
+  mirror_pending: 'Not in step with GitHub',
+  mirror_failed: 'GitHub did not complete it',
   attachment_too_large: 'Attachment too large',
   request_too_large: 'Request too large',
   attachment_type_refused: 'Attachment type refused',

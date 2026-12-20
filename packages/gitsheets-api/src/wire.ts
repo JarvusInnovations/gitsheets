@@ -129,6 +129,25 @@ export interface Submission {
   subject: string;
   actor: Actor;
   sheets: string[];
+  /** With the GitHub mirror only: the submission's pull request, when one is known. */
+  pullRequest?: PullRequestLink | null;
+  /** With the GitHub mirror only: whether GitHub has everything this submission has locally. */
+  mirror?: MirrorStatus;
+}
+
+/** A submission's pull request on GitHub, as last seen (specs/api/http.md § The submission object, mirrored). */
+export interface PullRequestLink {
+  number: number;
+  url: string;
+  state: 'open' | 'closed' | 'merged';
+}
+
+export type MirrorState = 'ok' | 'pending' | 'deferred' | 'diverged';
+
+export interface MirrorStatus {
+  state: MirrorState;
+  /** The last attempt's error, redacted, or `null`. */
+  error: string | null;
 }
 
 /** `GET /v0/submissions/{id}`; `R` types each change's records. */
