@@ -2119,6 +2119,10 @@ forced. Prints <code>pushed &lt;hash&gt;</code> or <code>up-to-date &lt;hash&gt;
 </tbody>
 </table>
 <p>Per <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/cli.md#exit-codes"><code>specs/api/cli.md</code></a>.</p>
+<p>Output through a pipe is whole: <code>gitsheets query places --format=geojson | jq .</code> gets the
+same bytes as a redirect to a file. A reader that stops early, such as <code>| head</code>, is not an
+error: the command finishes, a write command still commits, and the exit code is the
+command&rsquo;s own.</p>
 <h2 id="error-output">Error output<a class="headerlink" href="#error-output" title="Permanent link"> ¶</a></h2>
 <p>Errors print to stderr in this shape:</p>
 <div class="highlight"><pre><span></span><code>gitsheets: ValidationError: record failed JSON Schema validation
