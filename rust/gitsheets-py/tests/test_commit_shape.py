@@ -57,6 +57,18 @@ def test_extra_parent_empty_commit_and_commit_read(repo):
     assert gitsheets.commit_read(gd, base)["branch"] is None
 
 
+def test_repeated_trailer_keys_in_order(repo):
+    """specs/behaviors/transactions.md "Repeated keys and order"."""
+    gd = os.path.join(repo, ".git")
+    pairs = [("Subject-Type", "people"), ("Subject-Id", "jane"), ("Subject-Type", "events"), ("Subject-Id", "e1")]
+    r = _tx(gd, "two", trailers=pairs, allow_empty=True)
+    assert _git(repo, "log", "-1", "--format=%B") == "two\n\nSubject-Type: people\nSubject-Id: jane\nSubject-Type: events\nSubject-Id: e1"
+    assert gitsheets.commit_read(gd, r["commit_hash"])["trailers"] == [{"key": k, "value": v} for k, v in pairs]
+    with pytest.raises(gitsheets.TransactionError) as e:
+        _tx(gd, "x", trailers=[("Subject-Id", "ok"), ("Subject-Id", "a\nb")], allow_empty=True)
+    assert e.value.code == "trailer_invalid"
+
+
 def test_replace_and_its_errors(repo):
     gd = os.path.join(repo, ".git")
     base = _git(repo, "rev-parse", "HEAD")

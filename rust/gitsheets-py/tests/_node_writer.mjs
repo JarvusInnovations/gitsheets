@@ -21,6 +21,8 @@
 //     rollup ledger (test_rollups.py) in one transaction; the core's rollup
 //     pass commits the rollup records alongside.
 //   rollup-query <gitDir> <rev> <sheet> [stale] → { rows: [{ path, toml }] }
+//   repeated-trailers <gitDir> → { commitHash } — an empty commit on main
+//     whose trailers repeat keys (REPEATED_TRAILERS).
 //   bind <gitDir> [optsJson] → { ok, gitDir, branch, submodule } | { ok: false,
 //     name, code } — openRepo's binding resolution (packages/gitsheets/dist;
 //     { skipped: true } when it isn't built).
@@ -36,6 +38,15 @@ const require = createRequire(import.meta.url);
 const binding = require(process.env.GITSHEETS_NAPI_BINDING);
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+// Shared with test_cross_binding.py (REPEATED_TRAILERS there).
+const REPEATED_TRAILERS = [
+  ['Action', 'record.write'],
+  ['Subject-Type', 'people'],
+  ['Subject-Id', 'jane'],
+  ['Subject-Type', 'events'],
+  ['Subject-Id', '2026/meetup'],
+];
 
 // Fixtures shared with the Python side (test_cross_binding.py builds the same
 // logical records in Python natives). Keep the two in lockstep.
@@ -185,6 +196,21 @@ if (op === 'record-write') {
     allowEmpty: true,
   }).finalize();
   out({ first: first.commitHash, second: second.commitHash, replaced: second.replacedCommitHash });
+} else if (op === 'repeated-trailers') {
+  // An empty commit whose trailers repeat keys, in order
+  // (specs/behaviors/transactions.md "Repeated keys and order"). Mirrored in
+  // test_cross_binding.py.
+  const [gitDir] = args;
+  const r = binding.CoreTransaction.begin(gitDir, {
+    branch: 'refs/heads/main',
+    author: { name: 'Loop', email: 'loop@x.org' },
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: -300,
+    message: 'two changes',
+    trailers: REPEATED_TRAILERS.map(([key, value]) => ({ key, value })),
+    allowEmpty: true,
+  }).finalize();
+  out({ commitHash: r.commitHash });
 } else if (op === 'comparator') {
   const rule = args[0];
   const a = JSON.parse(args[1]);
