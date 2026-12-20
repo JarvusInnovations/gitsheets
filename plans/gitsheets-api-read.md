@@ -220,6 +220,12 @@ GitHub backend and everything else in `specs/deferred.md`.
   rebase onto v2.18.0 and the geometry change: 131 tests under Bun, and
   `bun dist/bin/gitsheets-api.js serve` over a synthetic repository answered
   health, the sheet listing (geometry included) and `format=geojson`.
+- **Node 20.** CI's Node 20 job caught `toJson` quoting integers beyond
+  2^53: it relied on `JSON.rawJSON`, which Node 20 lacks. It now writes them
+  without it on every runtime. The package's 139 tests pass under Node
+  20.19.5 (asdf's install, run through `PATH`), Node 22.23.4 and Bun 1.5.0,
+  and a search of `src`, `bin` and `test` found no other built-in newer than
+  Node 20.
 - **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
   `npm test` pass for the whole workspace (after the rebase onto v2.18.0: 738
   library, 198 axi, 131 api and 164 napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
