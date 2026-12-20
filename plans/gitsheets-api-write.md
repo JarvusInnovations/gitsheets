@@ -41,6 +41,11 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 
 ## Approach
 
+0. **Backend write methods become required.** The read half
+   ([`gitsheets-api-read`](gitsheets-api-read.md)) declares `write`, `submit`,
+   `submissions`, `submission`, `accept` and `reject` optional on `Backend`,
+   since it registers no route that calls them; make them required as the
+   routes land, as `specs/api/http.md § The backend` states.
 1. **Parse and check** the request (shape, then policy per change against the
    target's tip, then attachments: type, extension and signature, size,
    count), then re-encode images, all before opening a transaction.

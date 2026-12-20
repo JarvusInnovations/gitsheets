@@ -89,46 +89,46 @@ GitHub backend and everything else in `specs/deferred.md`.
 
 ## Validation
 
-- [ ] **Not verified yet; the falsifier for the adapter design.**
+- [x] **The falsifier for the adapter design** (passed; see Notes).
       `fastify.routing(req, res)` works as a mounted handler inside Vite's
       dev server under a path prefix, including a streamed `multipart/form-data`
       write with a file part, and with Express mounted the same way. If it
       fails, the adapters instead either proxy to a Fastify server listening on
       a loopback port, or build the instance with `serverFactory` around the
       host's server. Which of the two is a decision for that point.
-- [ ] The plugin registers in a host Fastify app at a prefix, and its hooks,
+- [x] The plugin registers in a host Fastify app at a prefix, and its hooks,
       parsers, error handler and not-found handler do not affect the host's
       own routes. Two registrations at two prefixes over two backends work
       side by side.
-- [ ] `GET /v0/openapi.json` lists every route (not an empty `paths`).
-- [ ] A refused `authorize` stops the request: the route handler and the
+- [x] `GET /v0/openapi.json` lists every route (not an empty `paths`).
+- [x] A refused `authorize` stops the request: the route handler and the
       backend are not called (asserted with a spy, not only the status code).
-- [ ] Clone, install, start, with no accounts: `gitsheets-api serve` in a
+- [x] Clone, install, start, with no accounts: `gitsheets-api serve` in a
       fixture repository answers `GET /v0/health` with the bound branch (design
       acceptance check 1).
-- [ ] Records read at two refs return different `Gitsheets-Commit` values. A
+- [x] Records read at two refs return different `Gitsheets-Commit` values. A
       read by full commit id is `Cache-Control: public, max-age=31536000,
       immutable`; a repeat by branch name with `If-None-Match` is `304`.
       `page`, `perPage` and `sort` work, and a filter on an unknown field is
       `400` `filter_unknown` (design acceptance check 2).
-- [ ] Each format's `Content-Type` and body match the spec, including GeoJSON
+- [x] Each format's `Content-Type` and body match the spec, including GeoJSON
       `null` geometry for a record without coordinates and `400` for a sheet
       without `[gitsheet.geometry]`.
-- [ ] An attachment is served with `ETag` its blob hash, `Content-Length` its
+- [x] An attachment is served with `ETag` its blob hash, `Content-Length` its
       size, `nosniff` and the sandbox CSP, and `304` on a matching
       `If-None-Match`.
-- [ ] A sheet carrying `[gitsheet.submissions]`, `[gitsheet.attachments]` and
+- [x] A sheet carrying `[gitsheet.submissions]`, `[gitsheet.attachments]` and
       `[gitsheet.geometry]` opens and reads exactly as without them in the
       library, `git sheet` and `gitsheets-axi` (the unknown-table behaviour the
       spec relies on, now tested).
-- [ ] Bound to a bare clone (`--git-dir`, plus `--branch` for a branch other
+- [x] Bound to a bare clone (`--git-dir`, plus `--branch` for a branch other
       than the clone's `HEAD`), `serve` and the Vite plugin read exactly as over
       a checked-out repository, and never fetch or push.
-- [ ] A malformed policy table is reported on that sheet in `GET /v0/sheets`
+- [x] A malformed policy table is reported on that sheet in `GET /v0/sheets`
       and the other sheets still list.
-- [ ] The local authorize refuses a non-loopback `Host` and a cross-origin
+- [x] The local authorize refuses a non-loopback `Host` and a cross-origin
       write; `serve` refuses a non-loopback `--host` without `--allow-remote`.
-- [ ] `createNodeHandler` under `node:http` and Express, the Vite plugin in the
+- [x] `createNodeHandler` under `node:http` and Express, the Vite plugin in the
       dev server, and `serve` give the same responses as the plugin through
       `inject()`; a host body parser mounted ahead of the adapter is the
       documented failure, not a silent one. The client's read methods
@@ -151,5 +151,53 @@ GitHub backend and everything else in `specs/deferred.md`.
   which a maintainer reviews like any workflow change.
 
 ## Notes
+
+- **The falsifier passed** (`packages/gitsheets-api/test/mount-falsifier.test.ts`,
+  26 tests): a Fastify 5 instance with one encapsulated plugin at a prefix
+  mounts through `fastify.routing(req, res)` in Vite's dev server, Express and
+  a `node:http` chain, a 5 MiB streamed multipart part included. Neither
+  fallback (a loopback proxy, `serverFactory`) is needed. It pinned two
+  caveats the adapter now handles: a host that mounts at a path strips
+  `req.url` (the adapter restores `req.originalUrl`), and a host body parser
+  ahead of the mount leaves Fastify waiting on a drained stream, a hang rather
+  than the malformed request the spec first said (the adapter answers `400`
+  `request_invalid` itself; the spec now says so).
+- **Spec settled while building** (`docs(specs)` commit on this branch):
+  `SheetInfo.schema` is the effective schema, contracts composed in, so known
+  fields cover a sheet that declares only contracts; `sheets()` returns
+  `SheetInfo | SheetError`, and a malformed policy table keeps the schema;
+  the filter clause's field ends at the first operator character, and a field
+  takes one equality or one bound per side; refs are names or ids, never
+  revision expressions; caching for the routes without `?ref=`; the adapter's
+  two caveats; unmatched requests authorized as reads.
+- **Write methods optional for now.** `Backend`'s write methods are optional
+  in this half, since no route calls them; the write plan makes them required.
+  Write and submission routes answer `404` `route_not_found` until then.
+- **Layout** follows the Approach: `src/plugin.ts`, `src/auth.ts`,
+  `src/routes/` (`read.ts`, `openapi.ts`), `src/schemas/`, `src/formats/`,
+  `src/backend/local.ts`, `src/policy.ts`, `src/node.ts`, `src/vite.ts`,
+  `src/client.ts`, `src/cli.ts`, plus `src/wire.ts` (the JSON shapes, free of
+  Fastify and Node, which the browser client shares).
+- **The client is hand-written**: generating it from the OpenAPI document
+  would add a generator for seven routes, and records are open objects there
+  anyway.
+- **OpenAPI.** Fastify's router has no mid-path wildcard, so one route serves
+  `…/records/{path}` and `…/records/{path}/attachments/{name}`; the document
+  adds the second path by hand beside the generated first. It is OpenAPI
+  3.1 (nullable types as type arrays).
+- **Unchecked: Bun.** Not run here: the host has no Bun, and installing it was
+  out of bounds for this build. Still open.
+- **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
+  `npm test` pass for the whole workspace (674 library, 195 axi, 120 api
+  tests, napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
+  `dist`, `LICENSE` and the bin. `publish-npm.yml` stamps, pins and publishes
+  the package (its own `ci(release)` commit) but was not run: it needs a tag,
+  and the first publish of a new package name needs the npm trusted publisher
+  set up for it.
+- **Real data** (not committed; a bare clone of a private repository of 1,029
+  records in two sheets with contracts and a geometry hint): every count the
+  filter and the formats give matched the expected ones, through `inject()`,
+  the Vite plugin and `serve`. The full list read in about 250 ms cold (repo
+  and sheet open included) and 110–185 ms warm, peak RSS about 130–170 MB.
 
 ## Follow-ups

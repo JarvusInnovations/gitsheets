@@ -222,4 +222,15 @@ Flagged for review; each is easy to change before code exists.
 
 ## Notes
 
+- **The Fastify decision held up against its falsifier**
+  ([`gitsheets-api-read`](gitsheets-api-read.md), first Validation item):
+  `fastify.routing(req, res)` mounts an encapsulated plugin at a prefix in
+  Vite's dev server, Express and a `node:http` chain, a streamed multipart
+  write with a 5 MiB file part included
+  (`packages/gitsheets-api/test/mount-falsifier.test.ts`, 26 tests, passing).
+  Neither fallback the read plan named is needed. One spec sentence was wrong:
+  a body a host parser already drained hangs Fastify rather than failing as a
+  malformed request; the adapter now refuses it with `400` itself, and
+  `specs/api/http.md § Mounting outside Fastify` says so.
+
 ## Follow-ups
