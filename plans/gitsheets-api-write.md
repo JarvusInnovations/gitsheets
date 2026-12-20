@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [gitsheets-api-read]
 specs:
   - specs/api/http.md
@@ -46,11 +46,19 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
    `submissions`, `submission`, `accept` and `reject` optional on `Backend`,
    since it registers no route that calls them; make them required as the
    routes land, as `specs/api/http.md § The backend` states.
+1. **Read** the body within its limits: JSON through Fastify's parser with
+   the write routes' `bodyLimit`; multipart streamed with `changes` first,
+   every part counted toward `maxBodyBytes`, each file kept only up to its
+   sheet's `maxSize` (the rest discarded), at most 100 file parts. The
+   envelope is checked by the plugin's own checker for both.
 1. **Parse and check** the request (shape, then policy per change against the
    target's tip, then attachments: type, extension and signature, size,
    count), then re-encode images, all before opening a transaction.
 2. **Write** in one `repo.transact` with the composed author, committer,
-   message and trailers: `parent` the target's tip; for a submission,
+   message and trailers (the ordered array). A direct write opens on the
+   target ref and refuses with `parent_moved` unless the transaction's
+   parent is the tip the checks ran against (the backend's `inspect` read
+   the record facts there); a submission opens on that tip's commit with
    `branch: gitsheets/submissions/<target>/<id>`. Library validation and the
    commit-time reference pass refuse in the same call.
 3. **Submissions as refs.** The library has no ref listing or deletion, so the
