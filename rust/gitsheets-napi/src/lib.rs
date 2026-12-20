@@ -3055,6 +3055,10 @@ pub struct JsMergeOptions {
     /// Default true; false writes the tree and moves nothing.
     pub commit: Option<bool>,
     pub message: Option<String>,
+    /// Trailers for the merge commit, in order (a key may repeat).
+    pub trailers: Option<Vec<JsTrailer>>,
+    /// Default true; false writes a merge commit instead of fast-forwarding.
+    pub fast_forward: Option<bool>,
     pub author: Option<JsAuthor>,
     pub committer: Option<JsAuthor>,
     pub time_seconds: i64,
@@ -3080,6 +3084,8 @@ pub struct JsMergeResult {
     pub commit: Option<String>,
     pub merged_records: Vec<String>,
     pub conflicts: Vec<JsMergeConflict>,
+    /// Dry run: the reference pass's issues on the tree that would land.
+    pub issues: Vec<JsValidationIssue>,
 }
 
 fn parse_prefer(s: Option<&str>) -> Result<gitsheets_core::Prefer> {
@@ -3104,6 +3110,13 @@ pub fn merge_sheets(env: Env, git_dir: String, opts: JsMergeOptions) -> Result<J
         prefer: parse_prefer(opts.prefer.as_deref())?,
         commit: opts.commit.unwrap_or(true),
         message: opts.message,
+        trailers: opts
+            .trailers
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.key, t.value))
+            .collect(),
+        fast_forward: opts.fast_forward.unwrap_or(true),
         author: opts.author.map(|a| CoreAuthor { name: a.name, email: a.email }),
         committer: opts.committer.map(|a| CoreAuthor { name: a.name, email: a.email }),
         time_seconds: opts.time_seconds,
@@ -3123,6 +3136,7 @@ pub fn merge_sheets(env: Env, git_dir: String, opts: JsMergeOptions) -> Result<J
                 .into_iter()
                 .map(|c| JsMergeConflict { path: c.path, kind: c.kind, field: c.field, ours: c.ours, theirs: c.theirs })
                 .collect(),
+            issues: r.issues.into_iter().map(issue_to_js).collect(),
         }),
         Err(err) => Err(raise_core_error(&env, &err)),
     }

@@ -21,6 +21,10 @@
 //     rollup ledger (test_rollups.py) in one transaction; the core's rollup
 //     pass commits the rollup records alongside.
 //   rollup-query <gitDir> <rev> <sheet> [stale] → { rows: [{ path, toml }] }
+//   repeated-trailers <gitDir> → { commitHash } — an empty commit on main
+//     whose trailers repeat keys (REPEATED_TRAILERS).
+//   merge-no-ff <gitDir> → { outcome, commit } — merges `import` into main
+//     with fastForward false and REPEATED_TRAILERS.
 //   bind <gitDir> [optsJson] → { ok, gitDir, branch, submodule } | { ok: false,
 //     name, code } — openRepo's binding resolution (packages/gitsheets/dist;
 //     { skipped: true } when it isn't built).
@@ -36,6 +40,15 @@ const require = createRequire(import.meta.url);
 const binding = require(process.env.GITSHEETS_NAPI_BINDING);
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+// Shared with test_cross_binding.py (REPEATED_TRAILERS there).
+const REPEATED_TRAILERS = [
+  ['Action', 'record.write'],
+  ['Subject-Type', 'people'],
+  ['Subject-Id', 'jane'],
+  ['Subject-Type', 'events'],
+  ['Subject-Id', '2026/meetup'],
+];
 
 // Fixtures shared with the Python side (test_cross_binding.py builds the same
 // logical records in Python natives). Keep the two in lockstep.
@@ -185,6 +198,36 @@ if (op === 'record-write') {
     allowEmpty: true,
   }).finalize();
   out({ first: first.commitHash, second: second.commitHash, replaced: second.replacedCommitHash });
+} else if (op === 'repeated-trailers') {
+  // An empty commit whose trailers repeat keys, in order
+  // (specs/behaviors/transactions.md "Repeated keys and order"). Mirrored in
+  // test_cross_binding.py.
+  const [gitDir] = args;
+  const r = binding.CoreTransaction.begin(gitDir, {
+    branch: 'refs/heads/main',
+    author: { name: 'Loop', email: 'loop@x.org' },
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: -300,
+    message: 'two changes',
+    trailers: REPEATED_TRAILERS.map(([key, value]) => ({ key, value })),
+    allowEmpty: true,
+  }).finalize();
+  out({ commitHash: r.commitHash });
+} else if (op === 'merge-no-ff') {
+  // A refused fast-forward with repeated trailers (specs/behaviors/merge.md
+  // "Merge commits"). Mirrored in test_cross_binding.py.
+  const [gitDir] = args;
+  const r = binding.mergeSheets(gitDir, {
+    ours: 'refs/heads/main',
+    theirs: 'import',
+    fastForward: false,
+    message: 'Accept submission 3f9c',
+    trailers: REPEATED_TRAILERS.map(([key, value]) => ({ key, value })),
+    author: { name: 'jane', email: 'jane@noreply.invalid' },
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: -300,
+  });
+  out({ outcome: r.outcome, commit: r.commit });
 } else if (op === 'comparator') {
   const rule = args[0];
   const a = JSON.parse(args[1]);

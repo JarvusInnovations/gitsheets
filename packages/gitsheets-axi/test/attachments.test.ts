@@ -195,3 +195,48 @@ describe('attachment delete', () => {
     expect(await commitCount(fixture)).toBe(before + 1);
   });
 });
+
+describe('attachment set: bytes and the attachment policy', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x80, 0xff, 0x00]);
+
+  it('--file writes the file\'s bytes verbatim, high bytes included', async () => {
+    const fixture = await seedRepo();
+    const file = join(fixture.path, 'pic.png');
+    await writeFile(file, PNG);
+    const { exitCode, stdout } = await runCli(['attachment', 'set', 'users', 'jane', 'pic.png', '--file', file], fixture.path);
+    expect(exitCode, stdout).toBe(0);
+    expect(stdout).toContain('bytes: 11');
+    const { stdout: hash } = await fixture.git('hash-object', file);
+    const blob = await (await (await openRepo({ gitDir: fixture.gitDir })).openSheet('users')).getAttachment('jane', 'pic.png');
+    expect(blob!.hash).toBe(hash.trim());
+    // Setting the same file again is a no-op.
+    const again = await runCli(['attachment', 'set', 'users', 'jane', 'pic.png', '--file', file], fixture.path);
+    expect(again.stdout).toContain('result: no-op');
+  });
+
+  it('a policy refusal is its own code and commits nothing', async () => {
+    const fixture = await seedRepo();
+    await (await openRepo({ gitDir: fixture.gitDir })).transact({ message: 'adopt a policy' }, async (tx) => {
+      tx.writeFile('.gitsheets/users.toml', `${USERS_TOML}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\n`);
+    });
+    const png = join(fixture.path, 'a.png');
+    await writeFile(png, PNG);
+    const big = join(fixture.path, 'big.png');
+    await writeFile(big, Buffer.concat([PNG, Buffer.alloc(6)]));
+    const before = await commitCount(fixture);
+
+    const cases: Array<[string[], string]> = [
+      [['a.gif', '--data', 'GIF89a'], 'ATTACHMENT_TYPE_REFUSED'],
+      [['b.png', '--file', big], 'ATTACHMENT_TOO_LARGE'],
+    ];
+    for (const [args, code] of cases) {
+      const r = await runCli(['attachment', 'set', 'users', 'jane', ...args], fixture.path);
+      expect(r.stdout, args.join(' ')).toContain(`code: ${code}`);
+      expect(r.exitCode).not.toBe(0);
+    }
+    expect((await runCli(['attachment', 'set', 'users', 'jane', 'a.png', '--file', png], fixture.path)).exitCode).toBe(0);
+    const count = await runCli(['attachment', 'set', 'users', 'jane', 'c.png', '--file', png], fixture.path);
+    expect(count.stdout).toContain('code: ATTACHMENT_COUNT_EXCEEDED');
+    expect(await commitCount(fixture)).toBe(before + 1);
+  });
+});

@@ -98,6 +98,23 @@ export interface SheetConfig {
    * @see specs/behaviors/rollups.md
    */
   readonly rollup?: RollupConfig;
+  /**
+   * `[gitsheet.attachments]`, when the sheet declares an attachment policy;
+   * absent means no limits. The core validates the table at open and enforces
+   * it on every `setAttachment(s)`.
+   * @see specs/behaviors/attachments.md#attachment-policy
+   */
+  readonly attachments?: AttachmentPolicy;
+}
+
+/** A sheet's `[gitsheet.attachments]` (specs/behaviors/attachments.md "Attachment policy"). */
+export interface AttachmentPolicy {
+  /** The largest attachment a write may place, in bytes. */
+  readonly maxSize: number;
+  /** The MIME types a write may place (`image/jpeg`, `image/png`, `image/webp`). */
+  readonly types: readonly string[];
+  /** The most attachments a write that adds one may leave a record with. */
+  readonly maxCount: number;
 }
 
 /** A rollup sheet's `[gitsheet.rollup]` (specs/behaviors/rollups.md). */
@@ -524,6 +541,17 @@ function parseConfigEntry(
   const rollupRaw = (gitsheet as RecordLike)['rollup'];
   if (rollupRaw !== null && typeof rollupRaw === 'object' && typeof (rollupRaw as RecordLike)['from'] === 'string') {
     Object.assign(config, { rollup: { from: (rollupRaw as RecordLike)['from'] as string } });
+  }
+  // The core's open-time check (coreCheck, above) has validated the table.
+  const attachmentsRaw = (gitsheet as RecordLike)['attachments'];
+  if (attachmentsRaw !== null && typeof attachmentsRaw === 'object' && !Array.isArray(attachmentsRaw)) {
+    const a = attachmentsRaw as RecordLike;
+    const policy: AttachmentPolicy = {
+      maxSize: Number(a['maxSize']),
+      types: [...new Set((a['types'] as unknown[]).map(String))],
+      maxCount: Number(a['maxCount']),
+    };
+    Object.assign(config, { attachments: policy });
   }
   CONFIG_CACHE.set(hash, config);
   CONFIG_SOURCE.set(config, tomlText);

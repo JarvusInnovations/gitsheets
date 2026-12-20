@@ -62,7 +62,10 @@ try {
 | `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `ConfigError` | `geometry_undeclared` | 400 | GeoJSON was asked of a sheet whose effective schema declares no geometry ([behaviors/geometry.md](../behaviors/geometry.md#geojson)); raised before any record is read |
 | `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema or Standard Schema validation |
-| `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
+| `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; also `repo.merge`, when the tree it would land does either relative to `ours`. `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
+| `ValidationError` | `attachment_type_refused` | 415 | An attachment write on a sheet with an [attachment policy](../behaviors/attachments.md#attachment-policy): the name's extension gives no type in the policy's `types`, or the bytes do not begin with that type's signature; one issue, `source: 'attachment'`, `code: 'types'` |
+| `ValidationError` | `attachment_too_large` | 413 | An attachment write over the policy's `maxSize`; one issue, `source: 'attachment'`, `code: 'maxSize'` |
+| `ValidationError` | `attachment_count_exceeded` | 422 | An attachment write that adds a name and would leave the record with more than the policy's `maxCount` attachments; one issue, `source: 'attachment'`, `code: 'maxCount'` |
 | `TransactionError` | `transaction_in_progress` | 409 | Concurrent `repo.transact` attempt |
 | `TransactionError` | `transaction_required` | 409 | Mutation outside a transaction in strict mode, or a permissive-mode write on a ref-pinned (read-only) sheet |
 | `TransactionError` | `parent_moved` | 409 | Optimistic-concurrency conflict at commit |
@@ -101,18 +104,18 @@ Before this release a malformed trailer threw `TransactionError` with code `comm
 interface ValidationIssue {
   path: string[];          // e.g., ['email']
   message: string;         // human-readable
-  source: 'json-schema' | 'standard-schema' | 'reference';
+  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue; the policy key ('types', 'maxSize', 'maxCount') for an attachment issue
   contract?: string;       // contract name, when the failing schema branch is a declared contract (behaviors/contracts.md)
-  record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, sheet.checkRecords)
+  record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
   value?: string;          // reference issues: the unresolved value, as a string
 }
 ```
 
-The `source` field identifies which layer raised the issue: one of the two per-write validation layers, or the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)).
+The `source` field identifies which layer raised the issue: one of the two per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`.
 
 ## Why typed errors
 

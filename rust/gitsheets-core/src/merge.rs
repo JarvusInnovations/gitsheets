@@ -11,12 +11,16 @@ use gix::merge::tree::TreatAsUnresolved;
 use holo_tree::{repo as holo_repo, Context, MutableTree, ObjectId, TreeCache};
 
 use crate::codec;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, ValidationIssue};
 use crate::record;
+use crate::reference;
 use crate::rollup;
 use crate::sheet::{join_path, Sheet};
 use crate::store::discover_sheets;
-use crate::transaction::{build_signature, is_likely_branch, qualify_ref, resolve_author, Author};
+use crate::transaction::{
+    build_signature, format_commit_message, is_likely_branch, qualify_ref, resolve_author,
+    validate_trailers, Author,
+};
 use crate::value::Value;
 
 /// How to resolve a conflict the field merge cannot decide.
@@ -53,6 +57,12 @@ pub struct MergeOptions {
     /// `false` writes the merged tree and moves nothing (`DryRun`).
     pub commit: bool,
     pub message: Option<String>,
+    /// Trailers for the merge commit, in order (a key may repeat); validated
+    /// as a transaction's (`specs/behaviors/merge.md` "Merge commits").
+    pub trailers: Vec<(String, String)>,
+    /// `false` writes a merge commit when `ours` is reachable from `theirs`
+    /// instead of fast-forwarding (`git merge --no-ff`).
+    pub fast_forward: bool,
     pub author: Option<Author>,
     pub committer: Option<Author>,
     pub time_seconds: i64,
@@ -107,6 +117,9 @@ pub struct MergeResult {
     /// Record paths re-done at the record level.
     pub merged_records: Vec<String>,
     pub conflicts: Vec<MergeConflict>,
+    /// `DryRun`: what the reference pass found on the tree that would land
+    /// (a committing merge returns the error instead). Empty otherwise.
+    pub issues: Vec<ValidationIssue>,
 }
 
 // ── field-level 3-way merge ────────────────────────────────────────────────────
@@ -340,9 +353,69 @@ fn blob_text(repo: &gix::Repository, id: ObjectId) -> Result<String> {
     record::read_blob_text(repo, id)
 }
 
+/// The reference pass on the tree a merge would land, against `ours`' tree
+/// (`specs/behaviors/references.md` "On merge"). Committing: a dangling
+/// reference is the error. Dry run: its issues are returned instead.
+fn reference_check(
+    repo: &gix::Repository,
+    ours_tree: ObjectId,
+    tree: ObjectId,
+    open_root: &str,
+    commit: bool,
+) -> Result<Vec<ValidationIssue>> {
+    let cache = TreeCache::new();
+    let ctx = Context::new(repo, &cache);
+    match reference::run_pass(&ctx, Some(ours_tree), tree, open_root) {
+        Ok(()) => Ok(Vec::new()),
+        Err(Error::ReferenceUnresolved { issues, .. }) if !commit => Ok(issues),
+        Err(e) => Err(e),
+    }
+}
+
+/// Write the merge commit `[ours, theirs]` with `tree`, and move `ours_ref`
+/// to it by compare-and-swap (`specs/behaviors/merge.md` "Merge commits").
+fn write_merge_commit(
+    repo: &gix::Repository,
+    opts: &MergeOptions,
+    tree: ObjectId,
+    ours: ObjectId,
+    theirs: ObjectId,
+    ours_ref: Option<&str>,
+) -> Result<ObjectId> {
+    let author = resolve_author(repo, opts.author.clone());
+    let committer = opts.committer.clone().unwrap_or_else(|| author.clone());
+    let author_sig = build_signature(&author, opts.time_seconds, opts.offset_minutes)?;
+    let committer_sig = build_signature(&committer, opts.time_seconds, opts.offset_minutes)?;
+    let message = opts
+        .message
+        .clone()
+        .unwrap_or_else(|| format!("Merge {} into {}\n", opts.theirs, opts.ours));
+    // Without trailers the message is written as given (unchanged bytes);
+    // with them it is formatted exactly as a transaction's.
+    let message = if opts.trailers.is_empty() {
+        message
+    } else {
+        format_commit_message(&message, &opts.trailers)
+    };
+    let commit = holo_repo::commit_tree(
+        repo,
+        tree,
+        &[ours, theirs],
+        &message,
+        Some(author_sig),
+        Some(committer_sig),
+    )
+    .map_err(failed("commit-tree"))?;
+    if let Some(r) = ours_ref {
+        holo_repo::update_ref(repo, r, commit, Some(ours)).map_err(failed("update-ref"))?;
+    }
+    Ok(commit)
+}
+
 /// Merge `opts.theirs` into `opts.ours` per `specs/behaviors/merge.md`. The
 /// caller holds the write lock.
 pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<MergeResult> {
+    validate_trailers(&opts.trailers)?;
     let ours = resolve_commit(repo, &opts.ours)?;
     let theirs = resolve_commit(repo, &opts.theirs)?;
     let ours_ref = if is_likely_branch(&opts.ours) { Some(qualify_ref(&opts.ours)) } else { None };
@@ -355,6 +428,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         commit: None,
         merged_records: Vec::new(),
         conflicts: Vec::new(),
+        issues: Vec::new(),
     };
 
     if ours == theirs || is_ancestor(repo, theirs, ours) {
@@ -362,14 +436,38 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         return Ok(result);
     }
     if is_ancestor(repo, ours, theirs) {
-        if opts.commit {
+        // A fast-forward, or with `fast_forward: false` a merge commit with
+        // `theirs`' tree. Either way the branch would hold `theirs`' tree:
+        // the reference pass checks it against `ours` before anything moves.
+        let theirs_tree = tree_of(repo, theirs)?;
+        result.issues = reference_check(
+            repo,
+            tree_of(repo, ours)?,
+            theirs_tree,
+            &opts.open_root,
+            opts.commit,
+        )?;
+        result.tree = Some(theirs_tree.to_string());
+        if !opts.commit {
+            result.outcome = MergeOutcome::DryRun;
+            if !opts.fast_forward {
+                result.base = Some(ours.to_string());
+            }
+            return Ok(result);
+        }
+        if opts.fast_forward {
             if let Some(r) = &ours_ref {
                 holo_repo::update_ref(repo, r, theirs, Some(ours)).map_err(failed("fast-forward"))?;
             }
+            result.outcome = MergeOutcome::FastForward;
+            result.commit = Some(theirs.to_string());
+            return Ok(result);
         }
-        result.outcome = if opts.commit { MergeOutcome::FastForward } else { MergeOutcome::DryRun };
-        result.commit = opts.commit.then(|| theirs.to_string());
-        result.tree = Some(tree_of(repo, theirs)?.to_string());
+        let commit =
+            write_merge_commit(repo, opts, theirs_tree, ours, theirs, ours_ref.as_deref())?;
+        result.base = Some(ours.to_string());
+        result.outcome = MergeOutcome::Merged;
+        result.commit = Some(commit.to_string());
         return Ok(result);
     }
 
@@ -527,25 +625,16 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         true,
     )?;
 
-    // 5. Commit.
+    // 5. The reference pass on the final tree, against ours'.
+    result.issues = reference_check(repo, ours_tree, tree_id, &opts.open_root, opts.commit)?;
+
+    // 6. Commit.
     result.tree = Some(tree_id.to_string());
     if !opts.commit {
         result.outcome = MergeOutcome::DryRun;
         return Ok(result);
     }
-    let author = resolve_author(repo, opts.author.clone());
-    let committer = opts.committer.clone().unwrap_or_else(|| author.clone());
-    let author_sig = build_signature(&author, opts.time_seconds, opts.offset_minutes)?;
-    let committer_sig = build_signature(&committer, opts.time_seconds, opts.offset_minutes)?;
-    let message = opts
-        .message
-        .clone()
-        .unwrap_or_else(|| format!("Merge {} into {}\n", opts.theirs, opts.ours));
-    let commit = holo_repo::commit_tree(repo, tree_id, &[ours, theirs], &message, Some(author_sig), Some(committer_sig))
-        .map_err(failed("commit-tree"))?;
-    if let Some(r) = &ours_ref {
-        holo_repo::update_ref(repo, r, commit, Some(ours)).map_err(failed("update-ref"))?;
-    }
+    let commit = write_merge_commit(repo, opts, tree_id, ours, theirs, ours_ref.as_deref())?;
     result.outcome = MergeOutcome::Merged;
     result.commit = Some(commit.to_string());
     Ok(result)
@@ -610,6 +699,8 @@ mod tests {
             prefer,
             commit: true,
             message: None,
+            trailers: Vec::new(),
+            fast_forward: true,
             author: Some(Author { name: "Merger".into(), email: "m@x.org".into() }),
             committer: None,
             time_seconds: 1_700_000_000,
@@ -776,6 +867,305 @@ mod tests {
         let mut op = opts(Prefer::Fail);
         op.theirs = "orphan".into();
         assert_eq!(merge_sheets(&repo, &op).err().unwrap().code(), "not_an_ancestor");
+    }
+
+    fn parents_of(repo: &gix::Repository, c: ObjectId) -> Vec<ObjectId> {
+        repo.find_commit(c)
+            .unwrap()
+            .parent_ids()
+            .map(|p| p.detach())
+            .collect()
+    }
+
+    fn message_of(repo: &gix::Repository, c: ObjectId) -> String {
+        repo.find_commit(c)
+            .unwrap()
+            .message_raw()
+            .unwrap()
+            .to_string()
+    }
+
+    fn oid(s: &Option<String>) -> ObjectId {
+        ObjectId::from_hex(s.as_ref().unwrap().as_bytes()).unwrap()
+    }
+
+    /// main at base; `linear` at base too; `import` one commit ahead of base.
+    fn linear_setup() -> (tempfile::TempDir, gix::Repository, ObjectId, ObjectId) {
+        let (d, repo, base, _o, _t) = setup(&[], &[]);
+        holo_repo::update_ref(&repo, "refs/heads/linear", base, None).unwrap();
+        let ahead = commit(
+            &repo,
+            Some(base),
+            &[("people/amy.toml", Some("slug = \"amy\"\n"))],
+            "amy\n",
+        );
+        holo_repo::update_ref(&repo, "refs/heads/import", ahead, None).unwrap();
+        (d, repo, base, ahead)
+    }
+
+    #[test]
+    fn no_fast_forward_writes_a_merge_commit_with_theirs_tree() {
+        let (_d, repo, base, ahead) = linear_setup();
+        let mut op = opts(Prefer::Fail);
+        op.ours = "linear".into();
+        op.fast_forward = false;
+
+        // Dry run first: the tree that would land, nothing moves.
+        let mut dry = op.clone();
+        dry.commit = false;
+        let r = merge_sheets(&repo, &dry).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::DryRun);
+        assert_eq!(oid(&r.tree), tree_of(&repo, ahead).unwrap());
+        assert_eq!(r.commit, None);
+        assert_eq!(tip(&repo, "refs/heads/linear"), base);
+
+        let r = merge_sheets(&repo, &op).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::Merged);
+        let c = oid(&r.commit);
+        assert_eq!(tip(&repo, "refs/heads/linear"), c);
+        assert_eq!(parents_of(&repo, c), vec![base, ahead]);
+        assert_eq!(tree_of(&repo, c).unwrap(), tree_of(&repo, ahead).unwrap());
+        assert_eq!(r.base.as_deref(), Some(base.to_string().as_str()));
+        assert!(r.merged_records.is_empty() && r.conflicts.is_empty() && r.issues.is_empty());
+        assert_eq!(message_of(&repo, c), "Merge import into linear\n");
+
+        // Merging the same side again is up-to-date, whatever the option.
+        let r = merge_sheets(&repo, &op).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::UpToDate);
+        assert_eq!(tip(&repo, "refs/heads/linear"), c);
+    }
+
+    #[test]
+    fn fast_forward_is_still_the_default() {
+        let (_d, repo, _base, ahead) = linear_setup();
+        let mut op = opts(Prefer::Fail);
+        op.ours = "linear".into();
+        op.trailers = vec![("Action".into(), "unused".into())];
+        let r = merge_sheets(&repo, &op).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::FastForward);
+        assert_eq!(tip(&repo, "refs/heads/linear"), ahead);
+    }
+
+    #[test]
+    fn trailers_are_appended_to_the_merge_commit_in_order() {
+        let pairs: Vec<(String, String)> = [
+            ("Action", "submission.accept"),
+            ("Actor-Slug", "jane"),
+            ("Subject-Type", "people"),
+            ("Subject-Type", "events"),
+            ("Submission-Id", "3f9c"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        // A refused fast-forward ...
+        let (_d, repo, _base, _ahead) = linear_setup();
+        let mut op = opts(Prefer::Fail);
+        op.ours = "linear".into();
+        op.fast_forward = false;
+        op.message = Some("Accept submission 3f9c: Add amy  \n\n".into());
+        op.trailers = pairs.clone();
+        let c = oid(&merge_sheets(&repo, &op).unwrap().commit);
+        let msg = message_of(&repo, c);
+        assert_eq!(
+            msg,
+            "Accept submission 3f9c: Add amy\n\nAction: submission.accept\nActor-Slug: jane\nSubject-Type: people\nSubject-Type: events\nSubmission-Id: 3f9c\n"
+        );
+        let parsed = crate::history::parse_message(&msg);
+        assert_eq!(parsed.trailers, pairs);
+        assert_eq!(parsed.subject, "Accept submission 3f9c: Add amy");
+
+        // ... and a record-level merge take them the same way.
+        let (_d2, repo2, _b, _o, _t) = setup(
+            &[("people/bob.toml", Some("slug = \"bob\"\n"))],
+            &[("people/amy.toml", Some("slug = \"amy\"\n"))],
+        );
+        let mut op = opts(Prefer::Fail);
+        op.trailers = pairs.clone();
+        let c = oid(&merge_sheets(&repo2, &op).unwrap().commit);
+        assert_eq!(
+            crate::history::parse_message(&message_of(&repo2, c)).trailers,
+            pairs
+        );
+        assert!(message_of(&repo2, c)
+            .starts_with("Merge import into main\n\nAction: submission.accept\n"));
+    }
+
+    #[test]
+    fn a_message_without_trailers_is_written_as_given() {
+        let (_d, repo, _b, _o, _t) = setup(
+            &[("people/bob.toml", Some("slug = \"bob\"\n"))],
+            &[("people/amy.toml", Some("slug = \"amy\"\n"))],
+        );
+        let mut op = opts(Prefer::Fail);
+        op.message = Some("no trailing newline".into());
+        let c = oid(&merge_sheets(&repo, &op).unwrap().commit);
+        assert_eq!(message_of(&repo, c), "no trailing newline");
+    }
+
+    #[test]
+    fn a_malformed_trailer_refuses_before_any_work() {
+        let (_d, repo, base, _ahead) = linear_setup();
+        for bad in [("bad key", "v"), ("Action", "a\nb")] {
+            let mut op = opts(Prefer::Fail);
+            op.ours = "linear".into();
+            op.fast_forward = false;
+            op.trailers = vec![(bad.0.into(), bad.1.into())];
+            assert_eq!(
+                merge_sheets(&repo, &op).unwrap_err().code(),
+                "trailer_invalid"
+            );
+            assert_eq!(tip(&repo, "refs/heads/linear"), base);
+        }
+        // Validated even when the merge would write no commit.
+        let mut op = opts(Prefer::Fail);
+        op.ours = "linear".into();
+        op.trailers = vec![("bad key".into(), "v".into())];
+        assert_eq!(
+            merge_sheets(&repo, &op).unwrap_err().code(),
+            "trailer_invalid"
+        );
+        assert_eq!(tip(&repo, "refs/heads/linear"), base);
+    }
+
+    // ── the reference pass (specs/behaviors/references.md "On merge") ──────
+
+    const ORGS: &str = "[gitsheet]\npath = '${{ slug }}'\nroot = 'orgs'\n";
+    const MEMBERS: &str = "[gitsheet]\npath = '${{ slug }}'\nroot = 'members'\n\n[gitsheet.fields.org]\nreference = { sheet = 'orgs' }\n";
+
+    fn member(slug: &str, org: &str) -> String {
+        format!("org = \"{org}\"\nslug = \"{slug}\"\n")
+    }
+
+    /// main = base (orgs city + septa, member jane of city) + `ours_files`;
+    /// import = base + `theirs_files`.
+    fn ref_setup(
+        ours_files: &[(&str, Option<&str>)],
+        theirs_files: &[(&str, Option<&str>)],
+    ) -> (
+        tempfile::TempDir,
+        gix::Repository,
+        ObjectId,
+        ObjectId,
+        ObjectId,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let jane = member("jane", "city");
+        let base = commit(
+            &repo,
+            None,
+            &[
+                (".gitsheets/orgs.toml", Some(ORGS)),
+                (".gitsheets/members.toml", Some(MEMBERS)),
+                ("orgs/city.toml", Some("slug = \"city\"\n")),
+                ("orgs/septa.toml", Some("slug = \"septa\"\n")),
+                ("members/jane.toml", Some(&jane)),
+            ],
+            "base\n",
+        );
+        let o = commit(&repo, Some(base), ours_files, "ours\n");
+        let t = commit(&repo, Some(base), theirs_files, "theirs\n");
+        holo_repo::update_ref(&repo, "refs/heads/main", o, None).unwrap();
+        holo_repo::update_ref(&repo, "refs/heads/import", t, None).unwrap();
+        (dir, repo, base, o, t)
+    }
+
+    #[test]
+    fn a_merge_that_would_dangle_a_reference_is_refused_and_moves_nothing() {
+        let bob = member("bob", "septa");
+        // ours deletes septa; theirs adds bob, who names septa.
+        let (_d, repo, _b, o, t) = ref_setup(
+            &[("orgs/septa.toml", None)],
+            &[("members/bob.toml", Some(&bob))],
+        );
+        let err = merge_sheets(&repo, &opts(Prefer::Fail)).unwrap_err();
+        assert_eq!(err.code(), "reference_unresolved");
+        let issues = err.issues();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].record.as_deref(), Some("bob"));
+        assert_eq!(issues[0].path, vec!["org".to_string()]);
+        assert_eq!(issues[0].reference.as_ref().unwrap().value, "septa");
+        assert_eq!(tip(&repo, "refs/heads/main"), o);
+        assert_eq!(tip(&repo, "refs/heads/import"), t);
+
+        // The dry run reports the same issues instead of throwing.
+        let mut dry = opts(Prefer::Fail);
+        dry.commit = false;
+        let r = merge_sheets(&repo, &dry).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::DryRun);
+        assert_eq!(r.issues, issues.to_vec());
+        assert!(r.tree.is_some());
+        assert_eq!(tip(&repo, "refs/heads/main"), o);
+    }
+
+    #[test]
+    fn removing_a_target_the_other_side_still_uses_is_refused() {
+        // theirs deletes city, which jane (on both sides) still names.
+        let (_d, repo, _b, o, _t) = ref_setup(
+            &[("orgs/other.toml", Some("slug = \"other\"\n"))],
+            &[("orgs/city.toml", None)],
+        );
+        let err = merge_sheets(&repo, &opts(Prefer::Fail)).unwrap_err();
+        assert_eq!(err.code(), "reference_unresolved");
+        assert_eq!(err.issues()[0].record.as_deref(), Some("jane"));
+        assert_eq!(tip(&repo, "refs/heads/main"), o);
+    }
+
+    #[test]
+    fn a_dangling_reference_already_on_ours_does_not_refuse_an_unrelated_merge() {
+        let old = member("old", "gone");
+        let (_d, repo, _b, o, t) = ref_setup(
+            &[("members/old.toml", Some(&old))],
+            &[("orgs/new.toml", Some("slug = \"new\"\n"))],
+        );
+        let r = merge_sheets(&repo, &opts(Prefer::Fail)).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::Merged);
+        assert!(r.issues.is_empty());
+        assert_eq!(parents_of(&repo, oid(&r.commit)), vec![o, t]);
+    }
+
+    #[test]
+    fn a_fast_forward_to_a_dangling_tip_is_refused() {
+        let bob = member("bob", "nobody");
+        let (_d, repo, base, _o, _t) = ref_setup(&[], &[]);
+        holo_repo::update_ref(&repo, "refs/heads/linear", base, None).unwrap();
+        let ahead = commit(
+            &repo,
+            Some(base),
+            &[("members/bob.toml", Some(&bob))],
+            "bob\n",
+        );
+        holo_repo::update_ref(&repo, "refs/heads/import", ahead, None).unwrap();
+        for fast_forward in [true, false] {
+            let mut op = opts(Prefer::Fail);
+            op.ours = "linear".into();
+            op.fast_forward = fast_forward;
+            assert_eq!(
+                merge_sheets(&repo, &op).unwrap_err().code(),
+                "reference_unresolved"
+            );
+            assert_eq!(tip(&repo, "refs/heads/linear"), base);
+            op.commit = false;
+            let r = merge_sheets(&repo, &op).unwrap();
+            assert_eq!(r.outcome, MergeOutcome::DryRun);
+            assert_eq!(r.issues.len(), 1);
+            assert_eq!(r.issues[0].record.as_deref(), Some("bob"));
+        }
+    }
+
+    #[test]
+    fn a_conflict_runs_no_reference_pass() {
+        let a = member("jane", "septa");
+        let b = member("jane", "nobody");
+        let (_d, repo, _b, o, _t) = ref_setup(
+            &[("members/jane.toml", Some(&a))],
+            &[("members/jane.toml", Some(&b))],
+        );
+        let r = merge_sheets(&repo, &opts(Prefer::Fail)).unwrap();
+        assert_eq!(r.outcome, MergeOutcome::Conflict);
+        assert!(r.issues.is_empty());
+        assert_eq!(tip(&repo, "refs/heads/main"), o);
     }
 
     #[test]

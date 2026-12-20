@@ -158,3 +158,42 @@ describe('CLI upsert --attachment', () => {
     expect(Object.keys(attachments!)).toContain('avatar.png');
   });
 });
+
+describe('CLI upsert --attachment under an attachment policy', () => {
+  it('a refused attachment exits 22 and commits nothing, the record included', async () => {
+    const h = await testRepo({ withInitialCommit: true });
+    handles.push(h);
+    await mkdir(join(h.path, '.gitsheets'), { recursive: true });
+    await writeFile(
+      join(h.path, '.gitsheets', 'users.toml'),
+      `[gitsheet]\nroot = 'users'\npath = '\${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 64\ntypes = ['image/png']\nmaxCount = 1\n`,
+    );
+    await h.git('add', '.gitsheets/');
+    await h.git('commit', '-m', 'add users sheet');
+    const before = (await h.git('rev-parse', 'HEAD')).stdout.trim();
+    const gif = join(h.path, 'a.gif');
+    await writeFile(gif, 'GIF89a');
+    const png = join(h.path, 'a.png');
+    await writeFile(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+    const errs: string[] = [];
+    const origErr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((c: string | Uint8Array): boolean => { errs.push(String(c)); return true; }) as typeof process.stderr.write;
+    const out = captureStdout();
+    let code: number;
+    try {
+      code = await main(['--git-dir', h.gitDir, 'upsert', 'users', '{"slug":"jane"}', '--attachment', `a.gif=${gif}`]);
+    } finally {
+      out.restore();
+      process.stderr.write = origErr;
+    }
+    expect(code).toBe(22);
+    expect(errs.join('')).toContain('attachment_type_refused');
+    expect((await h.git('rev-parse', 'HEAD')).stdout.trim()).toBe(before);
+
+    const ok = captureStdout();
+    code = await main(['--git-dir', h.gitDir, 'upsert', 'users', '{"slug":"jane"}', '--attachment', `a.png=${png}`]);
+    ok.restore();
+    expect(code).toBe(0);
+  });
+});

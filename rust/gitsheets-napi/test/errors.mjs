@@ -50,6 +50,19 @@ test('validation_failed maps to ValidationError with structured issues', () => {
   assert.equal(issue.code, 'pattern');
 });
 
+test('attachment policy codes are ValidationErrors with one attachment issue', () => {
+  for (const [code, status] of [['attachment_type_refused', 415], ['attachment_too_large', 413], ['attachment_count_exceeded', 422]]) {
+    const err = thrownFor(code);
+    assert.ok(err instanceof ValidationError);
+    assert.equal(err.code, code);
+    assert.equal(err.status, status);
+    assert.equal(err.issues.length, 1);
+    assert.equal(err.issues[0].source, 'attachment');
+    assert.equal(err.issues[0].record, 'jane');
+    assert.deepEqual(err.issues[0].path, ['photo.gif']);
+  }
+});
+
 test('index_unique_conflict maps to IndexError with conflictingPaths', () => {
   const err = thrownFor('index_unique_conflict');
   assert.ok(err instanceof IndexError);
@@ -85,6 +98,9 @@ test('each code maps to its typed class, code, and status', () => {
     ['path_render_failed', PathTemplateError, 422],
     ['path_invalid_chars', PathTemplateError, 422],
     ['record_not_found', NotFoundError, 404],
+    ['attachment_type_refused', ValidationError, 415],
+    ['attachment_too_large', ValidationError, 413],
+    ['attachment_count_exceeded', ValidationError, 422],
   ];
   for (const [code, Cls, status] of expected) {
     const err = thrownFor(code);

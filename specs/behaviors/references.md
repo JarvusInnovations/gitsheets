@@ -4,9 +4,9 @@
 
 A sheet may declare that a field **references** records in another sheet of the
 same repository. Every value of a reference field names a record of the
-**target** sheet, and gitsheets keeps that true at commit: a transaction whose
-resulting tree would leave a written record pointing at nothing, or would take
-away a target that a record still points at, is refused with a
+**target** sheet, and gitsheets keeps that true at commit: a transaction, or a
+merge, whose resulting tree would leave a written record pointing at nothing,
+or would take away a target that a record still points at, is refused with a
 `ValidationError` (`reference_unresolved`) naming the field, the value, and the
 target sheet. Nothing cascades.
 
@@ -19,6 +19,7 @@ record in isolation.
 
 - [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet.fields.<field>].reference`
 - [behaviors/transactions.md](transactions.md) — the commit-time reference pass
+- [behaviors/merge.md](merge.md) — the same pass before a merge moves a branch
 - [behaviors/validation.md](validation.md) — references are the commit-time check after the per-write layers
 - [api/sheet.md](../api/sheet.md) — `sheet.checkRecords()`
 - [api/cli.md](../api/cli.md), [api/axi.md](../api/axi.md) — whole-sheet `check <sheet>`
@@ -160,13 +161,49 @@ with `source: 'reference'`:
 
 The error message is the first issue as `<sheet>/<record>: <field path>: <message>`, followed by the count of further issues.
 
+### On merge
+
+`repo.merge` ([merge.md](merge.md)) runs the same pass before it moves a
+branch, because each side passed at its own commits but the combination can
+dangle: one side deletes a target, the other adds a referrer. The pass runs on
+the tree the branch would hold (the merged tree; for a fast-forward, or a
+merge commit that refuses one, `theirs`' tree) and compares it with `ours`'
+tree, as a transaction compares with its first parent. So, relative to
+`ours`:
+
+- every record the merge adds or changes in a referring sheet must have every
+  reference resolve;
+- every target the merge removes or re-identifies must no longer be
+  referenced;
+- a merge that changes a referring sheet's config, or a target's, checks every
+  record of that referring sheet.
+
+A reference that already dangles on `ours`, in a record the merge does not
+change, does not refuse the merge, as it would not refuse a transaction. The
+pass runs after the record pass and the rollup pass, on the final tree, and
+reads sheet configs under the merge's `root`.
+
+On failure the merge writes nothing: no commit, and no ref moves (not even a
+fast-forward). It throws the same `ValidationError` (`reference_unresolved`)
+with the same `issues` as a transaction. A dry run (`commit: false`) runs the
+same pass and returns what it found in the result's `issues` instead of
+throwing, so a caller can show what an accept would be refused for; an empty
+`issues` is a merge that would land. A merge that stops at a conflict, or is
+`up-to-date`, runs no pass and reports no issues.
+
+There is no option to skip the pass, as there is none on a transaction. A
+combination that must land anyway is fixed on either side first, or merged
+with plain git and reported by `checkRecords`.
+
 ### Where the pass does not run
 
-- **`repo.merge` and `repo.sync`** build their trees from commits each of which
-  passed at its own commit, and do not run the reference pass: a merge of one
-  side that deleted a target with another that added a referrer can land a
-  dangling reference. `checkRecords` reports it. A merge-time check is
-  deferred ([deferred.md](../deferred.md#reference-checks-on-merge-and-sync)).
+- **`repo.sync`** replays commits each of which passed at its own commit, and
+  does not run the reference pass: a sync that rebases local commits over
+  remote ones that deleted a target can land a dangling reference.
+  `checkRecords` reports it. A sync-time check is deferred
+  ([deferred.md](../deferred.md#reference-checks-on-sync)).
+- **The merge driver** (`git sheet merge-driver`) merges one file at a time
+  inside a plain `git merge`, which gitsheets does not commit.
 - **Plain git commits** that bypass gitsheets (editing files and running
   `git commit`) are not checked. That is the route by which a project adds a
   reference declaration to data that does not yet satisfy it; `check <sheet>`
@@ -216,6 +253,10 @@ committing transaction, only when some sheet in the tree declares references:
 - **Nothing else.** A transaction that touches no referring sheet and no target
   costs the config scan.
 
+A merge costs the same, with the diffs taken from `ours`' tree to the merged
+tree: proportional to what the merge brings in, not to the size of the
+sheets. A fast-forward over many commits is diffed once, end to end.
+
 Secondary indexes ([indexing.md](indexing.md)) are not used: they are defined by
 host code (a key function) on one `Sheet` instance in one process, while the
 reference pass runs in the core for every binding and every writer. The pass's
@@ -240,7 +281,7 @@ Each is in [deferred.md](../deferred.md):
   its title).
 - Cascade rules (`on delete` restrict / cascade / set-null). v1 is restrict-only.
 - References across repositories or submodules.
-- Reference checks at merge and sync.
+- Reference checks at sync (merge runs the pass: [On merge](#on-merge)).
 - Prefix-scoped references.
 
 ## Principles
@@ -257,7 +298,7 @@ Each is in [deferred.md](../deferred.md):
 
 - **Refuse at the write that breaks it, never the write that inherits it.** The
   pass checks the records a transaction writes and the targets it removes. It
-  never fails a write because some other, untouched record already dangles:
+  never fails a write (or a merge) because some other, untouched record already dangles:
   that is how a project adopts references on old data without a flag day, and
   why the whole-sheet check is a report, not a gate. The one widening: a
   transaction that changes the definitions (a referring sheet's config, or a

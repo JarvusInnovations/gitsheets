@@ -19,6 +19,9 @@ A typed collection of records, declared by a TOML file at `.gitsheets/<name>.tom
 - A **path template** — how a record maps to a file path
 - An optional **JSON Schema** — the record shape contract (see [behaviors/validation.md](behaviors/validation.md))
 - Optional **canonical normalization rules** for array field sorting (see [behaviors/normalization.md](behaviors/normalization.md))
+- An optional **attachment policy** (`[gitsheet.attachments]`): the types, size and number of attachments a write may place (see [behaviors/attachments.md](behaviors/attachments.md#attachment-policy))
+
+The config's `[gitsheet]` table is read for `path`, `root`, `fields`, `schema`, `format`, `implements`, `rollup` and `attachments`. The removed `injectedFields` is refused; any other key is ignored, so a tool may keep its own settings beside a sheet's definition (the HTTP API keeps `[gitsheet.submissions]` there) without changing how gitsheets reads the sheet. A key gitsheets later gives a meaning to stops being ignored: `[gitsheet.attachments]` was such a key until it became the attachment policy.
 
 A repository may contain many sheets. They share the repo but otherwise are independent.
 

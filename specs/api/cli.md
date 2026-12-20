@@ -38,7 +38,7 @@ Every mutating command also accepts the commit-shape options of [api/transaction
 
 | Flag | Library option | Meaning |
 | --- | --- | --- |
-| `--trailer <Key: value>` / `--trailer <Key=value>` | `trailers` | Repeatable. Split at the first `:` or `=`; in the `:` form, leading whitespace in the value is dropped ([behaviors/transactions.md](../behaviors/transactions.md#trailers-from-the-command-line)). A value with neither separator is an argument-parsing error (exit 2); a key or value the library rejects is `trailer_invalid` (exit 69). A key given twice keeps the last value, as it always has |
+| `--trailer <Key: value>` / `--trailer <Key=value>` | `trailers` | Repeatable. Split at the first `:` or `=`; in the `:` form, leading whitespace in the value is dropped ([behaviors/transactions.md](../behaviors/transactions.md#trailers-from-the-command-line)). A value with neither separator is an argument-parsing error (exit 2); a key or value the library rejects is `trailer_invalid` (exit 69). Every flag is written, in command-line order: a key given twice writes two trailer lines ([behaviors/transactions.md § Repeated keys and order](../behaviors/transactions.md#repeated-keys-and-order)). Before this release a repeated key kept only its last value |
 | `--also-parent <commit>` | `alsoParents` | Repeatable, in order. An [additional parent](../behaviors/transactions.md#additional-parents) for the commit; one that does not resolve to a commit is `parent_not_found` (exit 65) |
 | `--replace <commit>` | `replace` | [Replace the tip](../behaviors/transactions.md#replacing-the-tip) of the branch being written, which must be `<commit>`; otherwise `tip_mismatch` (exit 69) and nothing changes. A tip a remote-tracking ref already contains is `tip_published` (exit 69). With `--replace`, `--also-parent` replaces the tip's extra parents instead of adding to them |
 
@@ -73,7 +73,7 @@ Flags:
 - `--format <json|toml|csv>` — input format. Default: inferred from extension (`*.toml` → TOML, `*.csv` → CSV), otherwise JSON.
 - `--encoding <enc>` — encoding for file/stdin input. Default `utf8`.
 - `--delete-missing` — full-replace mode: records in the sheet but not in the input are deleted in the same transaction.
-- `--attachment <name>=<source>` (repeatable) — attach a file alongside the (single) upserted record. `<source>` is a file path (relative to the input file's directory, or cwd for stdin input) or `-` for stdin. Requires a single-record input set. Each source's bytes are hashed verbatim through [`repo.writeBlob`](repository.md#repowriteblobcontent) and placed with `sheet.setAttachments`.
+- `--attachment <name>=<source>` (repeatable) — attach a file alongside the (single) upserted record. `<source>` is a file path (relative to the input file's directory, or cwd for stdin input) or `-` for stdin. Requires a single-record input set. Each source's bytes are hashed verbatim through [`repo.writeBlob`](repository.md#repowriteblobcontent) and placed with `sheet.setAttachments`, so a sheet's [attachment policy](../behaviors/attachments.md#attachment-policy) applies: a refused attachment exits 22 (`attachment_type_refused`, `attachment_too_large`, `attachment_count_exceeded`) and nothing is committed, the record included.
 - `--patch` — treat each input record as an [RFC 7396 JSON Merge Patch](https://datatracker.ietf.org/doc/html/rfc7396). Path-template fields auto-derive the query; remaining fields are merged into the matched record. Cannot be combined with `--delete-missing` or `--attachment`. See [`behaviors/patch-semantics.md`](../behaviors/patch-semantics.md).
 - `--message <msg>`, `--author-name`, `--author-email`, `--trailer Key=Value` (repeatable) — transaction metadata
 
@@ -274,9 +274,18 @@ git sheet rollup transactions-monthly
 git sheet rollup transactions-monthly --check    # list stale/missing/orphaned, write nothing, exit 1 if any
 ```
 
-### `git sheet merge <theirs> [--into <ours>] [--prefer ours|theirs] [--message <m>] [--dry-run]`
+### `git sheet merge <theirs> [--into <ours>] [--prefer ours|theirs] [--no-ff] [--message <m>] [--trailer <Key: value> …] [--dry-run]`
 
-Sheet-aware merge ([behaviors/merge.md](../behaviors/merge.md)): record files changed on both sides are field-merged and written canonically. `--into` defaults to the default branch ([behaviors/default-branch.md](../behaviors/default-branch.md)). Without `--prefer`, any conflict lists every conflicting path (and field) on stderr and exits **1** with nothing written; `--prefer ours|theirs` resolves them. `--dry-run` reports the merged tree hash and moves nothing. Prints the outcome and the merge commit on success.
+Sheet-aware merge ([behaviors/merge.md](../behaviors/merge.md)): record files changed on both sides are field-merged and written canonically. `--into` defaults to the default branch ([behaviors/default-branch.md](../behaviors/default-branch.md)). Without `--prefer`, any conflict lists every conflicting path (and field) on stderr and exits **1** with nothing written; `--prefer ours|theirs` resolves them. `--no-ff` writes a merge commit even when the merge could fast-forward (`fastForward: false`). `--message`, `--trailer` (repeatable, in order, as on every committing command — [Commit-shape flags](#commit-shape-flags)), `--author-name` and `--author-email` shape the merge commit ([behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits)) and are unused when none is written. `--dry-run` reports the merged tree hash and moves nothing. Prints the outcome and the merge commit on success. A merge that would leave a reference dangling ([behaviors/references.md § On merge](../behaviors/references.md#on-merge)) writes nothing and exits 22 (`reference_unresolved`), each issue on stderr; `--dry-run` reports the same issues the same way, after the tree hash, and exits 22.
+
+```bash
+git sheet merge gitsheets/submissions/main/3f9c0a1b2d4e5f607182 --no-ff \
+  --message 'Accept submission 3f9c0a1b2d4e5f607182' \
+  --trailer 'Action: submission.accept' --trailer 'Submission-Id: 3f9c0a1b2d4e5f607182'
+# merged: 5d1e… (0 record(s) field-merged)
+```
+
+`--also-parent`, `--replace` and `--allow-empty` are not taken by `merge` (exit 2): a merge commit's parents are git's.
 
 ### `git sheet merge --install-driver`
 

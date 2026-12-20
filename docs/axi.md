@@ -135,7 +135,7 @@ The full contract — every command, flag, and error code — is specified in
 Every committing command takes `--trailer 'Key: value'` (repeatable; `Key=value`
 also works), `--also-parent <commit>` (repeatable), and `--replace <commit>`.
 
-- **Trailers** land at the end of the commit message. A malformed or repeated key is `TRAILER_INVALID`.
+- **Trailers** land at the end of the commit message, in command-line order; a key given twice writes two lines (`--trailer 'Subject-Id: a' --trailer 'Subject-Id: b'`). A malformed key is `TRAILER_INVALID`.
 - **`--also-parent`** adds a parent after the first. What it means is the caller's: a
   later parent here records lineage, "this truth was built on top of the world of that
   truth". gitsheets attaches no behaviour to it, and `sync` / `merge` are not for a
@@ -264,7 +264,7 @@ Stable codes the agent can switch on (agents switch on `code`, never on the mess
 
 - `VALIDATION_ERROR` — a usage error: unknown command or flag, missing argument, malformed `--filter` / `--agg` or global flag, a command applied to the wrong kind of sheet. The only code that exits `2`.
 - `VALIDATION_FAILED` — a record failed the sheet's JSON Schema or a contract (a data error, not a usage error).
-- `NOT_FOUND`, `CONFIG_MISSING` (the data submodule is not set up), `CONFIG_INVALID`, `CONFIG_EXISTS`, `INVALID_JSON`, `NO_RECORDS`, `NOT_A_REPOSITORY`, `NOT_CANONICAL`, `INDEX_CONFLICT`, `PATH_TEMPLATE_ERROR`, `REF_ERROR`, `SHEET_DERIVED`, `TRANSACTION_ERROR`, `ROLLUP_STALE`, `AGGREGATION_FAILED`, `CONTRACT_MISSING` / `CONTRACT_INVALID` / `CONTRACT_UNSATISFIED`, `WRITE_ERROR`, `NON_FAST_FORWARD`, `PUSH_FAILED`, `HOOK_INSTALL_FAILED`, `TRAILER_INVALID`, `PARENT_NOT_FOUND`, `TIP_MISMATCH`, `TIP_PUBLISHED`, `UNKNOWN_ERROR`.
+- `NOT_FOUND`, `CONFIG_MISSING` (the data submodule is not set up), `CONFIG_INVALID`, `CONFIG_EXISTS`, `INVALID_JSON`, `NO_RECORDS`, `NOT_A_REPOSITORY`, `NOT_CANONICAL`, `INDEX_CONFLICT`, `PATH_TEMPLATE_ERROR`, `REF_ERROR`, `SHEET_DERIVED`, `TRANSACTION_ERROR`, `ROLLUP_STALE`, `AGGREGATION_FAILED`, `CONTRACT_MISSING` / `CONTRACT_INVALID` / `CONTRACT_UNSATISFIED`, `WRITE_ERROR`, `NON_FAST_FORWARD`, `PUSH_FAILED`, `HOOK_INSTALL_FAILED`, `TRAILER_INVALID`, `PARENT_NOT_FOUND`, `TIP_MISMATCH`, `TIP_PUBLISHED`, `ATTACHMENT_TYPE_REFUSED` / `ATTACHMENT_TOO_LARGE` / `ATTACHMENT_COUNT_EXCEEDED` (a sheet's `[gitsheet.attachments]` policy refused `attachment set`; nothing is committed), `UNKNOWN_ERROR`.
 
 Exit codes are stable: `0` for success (incl. no-ops), `2` for `VALIDATION_ERROR`, `1` for every other code. See [`specs/api/axi.md`](../specs/api/axi.md#errors) for what raises each code.
 

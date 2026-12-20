@@ -178,3 +178,97 @@ describe('git sheet merge --install-driver', () => {
     expect(io.stderr).toContain('<theirs> is required');
   });
 });
+
+describe('git sheet merge: commit shape and the reference pass', () => {
+  async function linear(fixture: TestRepoHandle): Promise<void> {
+    await fixture.git('checkout', '-q', 'import');
+    await writeFile(join(fixture.path, 'users', 'bob.toml'), 'slug = "bob"\n');
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-q', '-m', 'theirs adds bob');
+    await fixture.git('checkout', '-q', 'main');
+  }
+
+  it('--no-ff writes a merge commit carrying --message and every --trailer in order', async () => {
+    const fixture = await seed();
+    await linear(fixture);
+    const before = (await fixture.git('rev-parse', 'main')).stdout.trim();
+    const theirs = (await fixture.git('rev-parse', 'import')).stdout.trim();
+    const cap = capture();
+    const code = await main([
+      '--git-dir', fixture.gitDir, 'merge', 'import', '--no-ff',
+      '--message', 'Accept submission 3f9c',
+      '--trailer', 'Action: submission.accept', '--trailer', 'Subject-Id: bob', '--trailer', 'Subject-Id=amy',
+      '--author-name', 'jane', '--author-email', 'jane@noreply.invalid',
+    ]);
+    const io = cap.restore();
+    expect(code, io.stderr).toBe(0);
+    expect(io.stdout).toMatch(/^merged: [0-9a-f]{40} \(0 record\(s\) field-merged\)/);
+    expect((await fixture.git('log', '-1', '--format=%P', 'main')).stdout.trim()).toBe(`${before} ${theirs}`);
+    expect((await fixture.git('log', '-1', '--format=%an <%ae>', 'main')).stdout.trim()).toBe('jane <jane@noreply.invalid>');
+    expect((await fixture.git('log', '-1', '--format=%B', 'main')).stdout.trimEnd()).toBe(
+      'Accept submission 3f9c\n\nAction: submission.accept\nSubject-Id: bob\nSubject-Id: amy',
+    );
+  });
+
+  it('without --no-ff the same merge still fast-forwards', async () => {
+    const fixture = await seed();
+    await linear(fixture);
+    const cap = capture();
+    const code = await main(['--git-dir', fixture.gitDir, 'merge', 'import', '--trailer', 'Action: x']);
+    const io = cap.restore();
+    expect(code, io.stderr).toBe(0);
+    expect(io.stdout).toMatch(/^fast-forward: /);
+  });
+
+  it('--also-parent, --replace and --allow-empty are refused with exit 2', async () => {
+    const fixture = await seed();
+    await linear(fixture);
+    const before = (await fixture.git('rev-parse', 'main')).stdout.trim();
+    for (const extra of [['--also-parent', 'import'], ['--replace', before], ['--allow-empty']]) {
+      const cap = capture();
+      const code = await main(['--git-dir', fixture.gitDir, 'merge', 'import', '--no-ff', ...extra]);
+      cap.restore();
+      expect(code, extra.join(' ')).toBe(2);
+    }
+    expect((await fixture.git('rev-parse', 'main')).stdout.trim()).toBe(before);
+  });
+
+  it('a merge that would dangle a reference exits 22 with the issues on stderr; --dry-run reports them too', async () => {
+    const fixture = await seed();
+    await writeFile(join(fixture.path, '.gitsheets', 'orgs.toml'), `[gitsheet]\nroot = 'orgs'\npath = '\${{ slug }}'\n`);
+    await writeFile(
+      join(fixture.path, '.gitsheets', 'members.toml'),
+      `[gitsheet]\nroot = 'members'\npath = '\${{ slug }}'\n\n[gitsheet.fields.org]\nreference = { sheet = 'orgs' }\n`,
+    );
+    await mkdir(join(fixture.path, 'orgs'), { recursive: true });
+    await writeFile(join(fixture.path, 'orgs', 'septa.toml'), 'slug = "septa"\n');
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-q', '-m', 'orgs + members');
+    await fixture.git('branch', '-f', 'import');
+    await fixture.git('rm', '-q', 'orgs/septa.toml');
+    await fixture.git('commit', '-q', '-m', 'ours drops septa');
+    await fixture.git('checkout', '-q', 'import');
+    await mkdir(join(fixture.path, 'members'), { recursive: true });
+    await writeFile(join(fixture.path, 'members', 'bob.toml'), 'org = "septa"\nslug = "bob"\n');
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-q', '-m', 'theirs adds bob');
+    await fixture.git('checkout', '-q', 'main');
+    const before = (await fixture.git('rev-parse', 'main')).stdout.trim();
+
+    let cap = capture();
+    let code = await main(['--git-dir', fixture.gitDir, 'merge', 'import']);
+    let io = cap.restore();
+    expect(code).toBe(22);
+    expect(io.stderr).toContain('reference_unresolved');
+    expect(io.stderr).toContain('[members/bob]');
+    expect((await fixture.git('rev-parse', 'main')).stdout.trim()).toBe(before);
+
+    cap = capture();
+    code = await main(['--git-dir', fixture.gitDir, 'merge', 'import', '--dry-run']);
+    io = cap.restore();
+    expect(code).toBe(22);
+    expect(io.stdout).toMatch(/^dry-run: merged tree [0-9a-f]{40}/);
+    expect(io.stderr).toContain('[members/bob]');
+    expect((await fixture.git('rev-parse', 'main')).stdout.trim()).toBe(before);
+  });
+});

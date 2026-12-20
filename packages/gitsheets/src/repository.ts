@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { addon, callCore, CoreTransaction } from './core.js';
 import { cleanGitEnv, gitExec } from './git-exec.js';
 import type { OpenSheetContractOptions } from './contracts.js';
-import { ConfigError, NotFoundError, RefError, TransactionError } from './errors.js';
+import { ConfigError, NotFoundError, RefError, TransactionError, type ValidationIssue } from './errors.js';
 import type { RecordLike } from './path-template/index.js';
 import {
   PushDaemon,
@@ -35,15 +35,16 @@ import {
 import {
   Mutex,
   Transaction,
+  normalizeTrailers,
   resolveAuthor,
-  toTrailerArray,
   transactionContext,
   type Author,
+  type Trailers,
   type TransactionHandler,
   type TransactionOptions,
   type TransactionResult,
 } from './transaction.js';
-import type { StandardSchemaV1 } from './validation.js';
+import { coreReportIssueToIssue, type StandardSchemaV1 } from './validation.js';
 import { EMPTY_TREE_HASH, makeBlobHandle, type BlobHandle } from './working-tree.js';
 
 const exec = promisify(execFile);
@@ -251,9 +252,22 @@ export interface MergeOptions {
   readonly prefer?: 'fail' | 'ours' | 'theirs';
   /** Default true; false writes the merged tree and moves nothing (`dry-run`). */
   readonly commit?: boolean;
+  /**
+   * Default true. `false` writes a merge commit `[ours, theirs]` even when
+   * `ours` is reachable from `theirs` (`git merge --no-ff`).
+   */
+  readonly fastForward?: boolean;
   /** Default `Merge <theirs> into <ours>`. */
   readonly message?: string;
+  /**
+   * Trailers for the merge commit, as `repo.transact` takes them (a record,
+   * or an ordered array that may repeat a key). Unused when no merge commit
+   * is written. See specs/behaviors/merge.md "Merge commits".
+   */
+  readonly trailers?: Trailers;
+  /** Default: git config `user.name` / `user.email`, as `repo.transact`. */
   readonly author?: Author;
+  /** Default: `author`. */
   readonly committer?: Author;
   /** `openSheet({ root })` scoping for sheet discovery; default `.`. */
   readonly root?: string;
@@ -278,6 +292,12 @@ export interface MergeResult {
   readonly commit: string | null;
   readonly mergedRecords: readonly string[];
   readonly conflicts: readonly MergeConflict[];
+  /**
+   * `dry-run`: what the reference pass found on the tree that would land
+   * (a committing merge throws `reference_unresolved` instead); `[]`
+   * otherwise. See specs/behaviors/references.md "On merge".
+   */
+  readonly issues: readonly ValidationIssue[];
 }
 
 /** Resolve the absolute `.git` directory for `gitDir` (or discovered from `cwd`). */
@@ -658,7 +678,7 @@ export class Repository {
     try {
       const coreOpts: import('@gitsheets/core-napi').JsTransactionOptions = {
         message: normalized.message,
-        trailers: toTrailerArray(normalized.trailers),
+        trailers: normalized.trailers,
         author,
         committer,
         timeSeconds: Math.floor(Date.now() / 1000),
@@ -947,6 +967,9 @@ export class Repository {
    */
   async merge(opts: MergeOptions): Promise<MergeResult> {
     this.#assertWritable('repo.merge');
+    // Trailers are checked before the lock and before any merge work, as a
+    // transaction's are (specs/behaviors/merge.md "Merge commits").
+    const trailers = normalizeTrailers(opts.trailers);
     let ours = opts.ours;
     if (ours === undefined) {
       const defaultRef = await this.#defaultBranchRef();
@@ -961,6 +984,8 @@ export class Repository {
       openRoot: opts.root ?? '.',
       prefer: opts.prefer ?? 'fail',
       commit: opts.commit ?? true,
+      fastForward: opts.fastForward ?? true,
+      trailers,
       timeSeconds: Math.floor(Date.now() / 1000),
       offsetMinutes: -new Date().getTimezoneOffset(),
     };
@@ -971,8 +996,11 @@ export class Repository {
       // core's default message naming the short branch.
       coreOpts.message = `Merge ${opts.theirs} into ${ours.replace(/^refs\/heads\//, '')}\n`;
     }
-    if (opts.author !== undefined) coreOpts.author = opts.author;
-    if (opts.committer !== undefined) coreOpts.committer = opts.committer;
+    // The transaction's author rule: opts.author, else git config, else
+    // Anonymous; the committer defaults to the author.
+    const author = await resolveAuthor(this.#gitDir, opts.author);
+    coreOpts.author = author;
+    coreOpts.committer = opts.committer ?? author;
     const oursArg = ours;
     const raw = await this.withLock(() => callCore(() => addon.mergeSheets(this.#gitDir, coreOpts)));
     const result: MergeResult = {
@@ -990,6 +1018,7 @@ export class Repository {
         if (c.theirs != null) Object.assign(out, { theirs: c.theirs });
         return out;
       }),
+      issues: raw.issues.map(coreReportIssueToIssue),
     };
     if ((result.outcome === 'merged' || result.outcome === 'fast-forward') && result.commit !== result.oursCommit) {
       const defaultRef = await this.#defaultBranchRef();

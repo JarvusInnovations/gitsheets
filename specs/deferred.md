@@ -59,10 +59,10 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 - **What:** A reference whose target sheet lives in another repository or a data submodule.
 - **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative.
 
-### Reference checks on merge and sync
+### Reference checks on sync
 
-- **What:** Running the reference pass on the tree `repo.merge` / `repo.sync` produce, refusing (or reporting as a conflict) a combination that leaves a reference dangling.
-- **Why deferred:** Each side was checked at its own commit; only the combination can dangle (one side deletes a target, the other adds a referrer). Refusing a merge needs a conflict shape for it, and `checkRecords` already reports the result. Speculative until a consumer hits it.
+- **What:** Running the reference pass on the tree `repo.sync` produces, refusing (or reporting) a replay that leaves a reference dangling. `repo.merge` runs it ([behaviors/references.md § On merge](behaviors/references.md#on-merge)).
+- **Why deferred:** Each replayed commit was checked at its own commit; only the replay over the other side's commits can dangle. A refused sync has to leave the local branch somewhere a person can act on (sync's conflict branch already does this for tree conflicts), and `checkRecords` already reports the result. Speculative until a consumer hits it.
 
 ### Prefix-scoped references
 
