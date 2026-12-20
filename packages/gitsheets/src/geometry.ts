@@ -2,11 +2,11 @@
 // See specs/behaviors/geometry.md.
 //
 // The core compiles and enforces the `x-gitsheets-geometry` keyword (strict
-// mode, the compile-time rules, the write-time assertion). This module is the
-// host side: it reads the declaration out of documents the binding already
-// holds (as the config parse carries a field's `reference` for introspection)
-// and turns records into RFC 7946 GeoJSON. Output never fails on a record:
-// geometry that is present but invalid is encoded as `null`.
+// mode, the compile-time rules, the write-time assertion) and hands a sheet's
+// effective declaration to `Sheet.geometry()`. This module is the host side:
+// the one GeoJSON encoder, and readers for a schema document a consumer holds
+// in hand. Output never fails on a record: geometry that is present but
+// invalid is encoded as `null`.
 
 import { ConfigError } from './errors.js';
 
