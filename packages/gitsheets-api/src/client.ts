@@ -111,6 +111,11 @@ export interface Client {
   /** `GET /v0/submissions/{id}`: one submission with its changes and the accept check. */
   submission(id: string, opts?: { signal?: AbortSignal }): Promise<SubmissionDetail>;
   accept(id: string, opts?: { message?: string; signal?: AbortSignal }): Promise<AcceptResult>;
+  /**
+   * `POST /v0/submissions/{id}/reject`: delete the submission's branch.
+   * `reason` is passed to the server's backend; the local backend does not
+   * store it, so keep your own record when you need one.
+   */
   reject(id: string, opts?: { reason?: string; signal?: AbortSignal }): Promise<RejectResult>;
 }
 

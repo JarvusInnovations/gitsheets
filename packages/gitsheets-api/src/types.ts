@@ -143,7 +143,10 @@ export interface Backend {
   submission(id: string): Promise<SubmissionDetail | null>;
   /** Check and merge an open submission into the target, as one merge commit. */
   accept(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
-  /** Delete an open submission's branch. */
+  /**
+   * Delete an open submission's branch. `reason` is the reviewer's; a backend
+   * may keep it where it has a place for it. The local backend does not.
+   */
   reject(id: string, actor: Actor, reason?: string): Promise<void>;
 }
 

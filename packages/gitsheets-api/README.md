@@ -128,7 +128,7 @@ Every method takes `ref` (a branch, tag or commit id). An error response throws 
 | `GET /v0/submissions?page=&perPage=` | The open submissions, newest first |
 | `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`) |
 | `POST /v0/submissions/{id}/accept` | Merge it: a two-parent merge commit on the bound branch. Optional body `{ "message": "…" }` |
-| `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }` |
+| `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }`, which the local backend does not store: keep your own record of rejects if you need one |
 
 A write's body is `{ "message"?, "changes": [...] }`, each change one of:
 
