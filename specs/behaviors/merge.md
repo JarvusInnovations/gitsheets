@@ -12,6 +12,7 @@ Surfaces: the library's `repo.merge(opts)`, the CLI's `git sheet merge <theirs>`
 - [api/cli.md](../api/cli.md) — `git sheet merge`, `git sheet merge-driver`
 - [behaviors/normalization.md](normalization.md) — the canonical form every merged record is written in
 - [behaviors/push-sync.md](push-sync.md) — `repo.sync()` replays commits with a *tree* merge; this behavior is the record-level merge of two branches
+- [behaviors/references.md](references.md#on-merge) — the reference pass a merge runs before it moves a branch
 
 ## Details
 
@@ -37,9 +38,10 @@ With `O` = ours (the branch being merged into), `T` = theirs, `B` = their merge 
 3. **Policy.** `prefer` decides conflicts:
    - `'fail'` (default) — every conflict is reported; **nothing is written and no ref moves**. The result lists each conflict with its path, kind (`field`, `delete-modify`, `blob`, `tree`), and the field path for field conflicts.
    - `'ours'` / `'theirs'` — a field conflict takes that side's value; a delete/modify conflict takes that side's state (the deletion or the modified record); a non-record content conflict takes that side's blob. Rename/directory conflicts the tree merge could not resolve are always reported.
-4. **Commit.** With no outstanding conflicts, the merged tree is committed with parents `[O, T]` ([Merge commits](#merge-commits)), and `O`'s branch moves to it by compare-and-swap. `commit: false` writes the tree, moves nothing, and returns it (`dry-run`).
+4. **Reference pass.** With no outstanding conflicts, the [reference pass](references.md#on-merge) runs on the final tree against `O`'s tree. A reference the merge would leave dangling refuses the merge with `ValidationError` (`reference_unresolved`): nothing is committed and no ref moves. A fast-forward and a refused fast-forward run the same pass on `T`'s tree before they move anything.
+5. **Commit.** The merged tree is committed with parents `[O, T]` ([Merge commits](#merge-commits)), and `O`'s branch moves to it by compare-and-swap. `commit: false` writes the tree, moves nothing, and returns it (`dry-run`), with the reference pass's findings in `issues` instead of a throw.
 
-Records are never left with conflict markers: a conflict either resolves by policy or stops the merge before any commit.
+Records are never left with conflict markers: a conflict either resolves by policy or stops the merge before any commit. Nor is a reference left dangling by the combination of two sides that each passed at their own commits ([references.md § On merge](references.md#on-merge)). A merge does not re-run schema validation on field-merged records, so a merge of two valid records can still produce one the schema refuses; `checkRecords` on the dry run's tree reports it.
 
 When `ours` is omitted, the default branch is passed to the core fully qualified (`refs/heads/<name>`), so a branch whose name looks like a hex object id (`2026`) is still the branch that moves, never misread as a commit. An explicit `ours` is resolved as given; pass `refs/heads/<name>` for such a branch.
 
@@ -97,6 +99,7 @@ A plain `git merge` of record files merges TOML text line by line, so each side'
 
 - **Records merge as records.** When a line-wise merge and a field-wise merge disagree, the field-wise merge wins; the on-disk bytes are an encoding, not the data. This is the same stance that makes canonical normalization the bytes-authority.
 - **No guessed resolutions.** A conflict is resolved by an explicit `prefer` or reported; a merge never commits a record whose value was chosen by line order.
+- **A merge keeps the store's promises a write keeps.** Whatever a transaction would refuse to commit (a dangling reference), a merge refuses to land, by the same pass with the same error, so a branch merged in is held to what a write on it directly would be.
 
 ## Coordinates with
 

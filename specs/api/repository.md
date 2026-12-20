@@ -272,7 +272,7 @@ const c = await repo.readCommit('01ab2c');     // any commit-ish
 
 ### `repo.merge(opts)`
 
-Sheet-aware merge of `opts.theirs` into `opts.ours` (default: the repository's default branch) per [behaviors/merge.md](../behaviors/merge.md): record files changed on both sides are field-merged and written canonically; conflicts follow `opts.prefer` or are reported. Returns `Promise<MergeResult>`; never throws on a conflict.
+Sheet-aware merge of `opts.theirs` into `opts.ours` (default: the repository's default branch) per [behaviors/merge.md](../behaviors/merge.md): record files changed on both sides are field-merged and written canonically; conflicts follow `opts.prefer` or are reported. Returns `Promise<MergeResult>`; never throws on a conflict, and throws `reference_unresolved` rather than land a dangling reference.
 
 ```typescript
 interface MergeOptions {
@@ -294,6 +294,7 @@ interface MergeResult {
   commit: string | null;      // the merge commit (merged) or the tip adopted (fast-forward / up-to-date)
   mergedRecords: string[];    // record paths re-done at the record level
   conflicts: Array<{ path: string; kind: 'field' | 'delete-modify' | 'blob' | 'tree'; field?: string; ours?: string; theirs?: string }>;
+  issues: ValidationIssue[];  // dry-run: what the reference pass found (a committing merge throws instead); [] otherwise
 }
 ```
 
@@ -315,6 +316,7 @@ const r = await repo.merge({
 ```
 - `ours` may be a commit hash, in which case no ref moves and `commit` is the detached merge commit.
 - Not for a branch with [additional parents](../behaviors/transactions.md#additional-parents): merge gives every parent git's meaning.
+- Runs the [reference pass](../behaviors/references.md#on-merge) on the tree it would land: a dangling reference throws `ValidationError` (`reference_unresolved`) with its `issues`, and nothing is committed or moved. With `commit: false` the same issues are returned in `issues`.
 - Throws `TransactionError` (`trailer_invalid`) for a malformed trailer, before any merge work; `RefError` (`ref_not_found`) when a side does not resolve, `RefError` (`not_an_ancestor`) when the histories are unrelated, `TransactionError` (`lock_held`) inside a transaction or `withLock`. Runs under the write lock; a moved default branch rebinds live sheets.
 
 ### `repo.requireExplicitTransactions()`

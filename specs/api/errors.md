@@ -62,7 +62,7 @@ try {
 | `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `ConfigError` | `geometry_undeclared` | 400 | GeoJSON was asked of a sheet whose effective schema declares no geometry ([behaviors/geometry.md](../behaviors/geometry.md#geojson)); raised before any record is read |
 | `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema or Standard Schema validation |
-| `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
+| `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; also `repo.merge`, when the tree it would land does either relative to `ours`. `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
 | `TransactionError` | `transaction_in_progress` | 409 | Concurrent `repo.transact` attempt |
 | `TransactionError` | `transaction_required` | 409 | Mutation outside a transaction in strict mode, or a permissive-mode write on a ref-pinned (read-only) sheet |
 | `TransactionError` | `parent_moved` | 409 | Optimistic-concurrency conflict at commit |
