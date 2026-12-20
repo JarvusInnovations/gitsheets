@@ -1,15 +1,22 @@
-// gitsheets-api/client: a typed client for the read routes. Hand-written,
+// gitsheets-api/client: a typed client for every route. Hand-written,
 // browser-safe (fetch only, no Node imports), generic over the record type.
 // See specs/api/http.md § Exports.
 
 import type {
+  AcceptResult,
   GeoJSONGeometry,
   HealthBody,
   Problem,
   RecordBody,
   RecordsBody,
   RefBody,
+  RejectResult,
   SheetsBody,
+  SubmissionDetail,
+  SubmissionsBody,
+  SubmitResult,
+  WriteBody,
+  WriteResult,
 } from './wire.js';
 
 export type * from './wire.js';
@@ -90,6 +97,31 @@ export interface Client {
   recordsGeojson<R = Record<string, unknown>>(sheet: string, opts?: RecordsOptions): Promise<ExportMeta & FeatureCollection<R>>;
   record<R = Record<string, unknown>>(sheet: string, path: string, opts?: ReadOptions): Promise<RecordBody<R>>;
   attachment(sheet: string, path: string, name: string, opts?: ReadOptions): Promise<AttachmentBody>;
+
+  /** `POST /v0/records`: one commit on the target. `commit` is `null` when nothing changed. */
+  write(body: WriteBody, opts?: WriteOptions): Promise<WriteResult>;
+  /** `POST /v0/submissions`: a submission branch. `submission` is `null` when nothing changed. */
+  submit(body: WriteBody, opts?: SubmitOptions): Promise<SubmitResult & { created: boolean }>;
+  /** `GET /v0/submissions`: the open submissions, newest first. */
+  submissions(opts?: { page?: number; perPage?: number; signal?: AbortSignal }): Promise<SubmissionsBody>;
+  /** `GET /v0/submissions/{id}`: one submission with its changes and the accept check. */
+  submission(id: string, opts?: { signal?: AbortSignal }): Promise<SubmissionDetail>;
+  accept(id: string, opts?: { message?: string; signal?: AbortSignal }): Promise<AcceptResult>;
+  reject(id: string, opts?: { reason?: string; signal?: AbortSignal }): Promise<RejectResult>;
+}
+
+/** A file for a write: a `Blob` (its `type` is the part's Content-Type), or bytes with a type. */
+export type WriteFile = Blob | { bytes: Uint8Array; type: string; filename?: string };
+
+export interface WriteOptions {
+  /** File part name → file, for the `attachments` maps of the changes. Sent as multipart, `changes` first. */
+  files?: Record<string, WriteFile>;
+  signal?: AbortSignal;
+}
+
+export interface SubmitOptions extends WriteOptions {
+  /** Names the submission: a retry with the same key returns it instead of making another. */
+  idempotencyKey?: string;
 }
 
 /** Percent-encode each `/`-separated segment, keeping the separators literal. */
@@ -108,12 +140,21 @@ function query(params: Record<string, string | number | string[] | undefined>): 
   return s === '' ? '' : `?${s}`;
 }
 
+/** A request body, as fetch takes it. */
+type Body = NonNullable<RequestInit['body']>;
+type BlobParts = NonNullable<ConstructorParameters<typeof Blob>[0]>;
+
 export function createClient(opts: ClientOptions): Client {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
 
-  const request = async (path: string, signal: AbortSignal | undefined): Promise<Response> => {
-    const init: RequestInit = { method: 'GET', headers: { ...opts.headers } };
+  const request = async (
+    path: string,
+    signal: AbortSignal | undefined,
+    send?: { method: string; body?: Body; headers?: Record<string, string> },
+  ): Promise<Response> => {
+    const init: RequestInit = { method: send?.method ?? 'GET', headers: { ...opts.headers, ...send?.headers } };
+    if (send?.body !== undefined) init.body = send.body;
     if (signal !== undefined) init.signal = signal;
     const res = await doFetch(`${base}${path}`, init);
     if (res.ok) return res;
@@ -154,6 +195,29 @@ export function createClient(opts: ClientOptions): Client {
     };
   };
 
+  /** JSON without files; multipart with `changes` first when there are files. */
+  const writeBody = (body: WriteBody, files: Record<string, WriteFile> | undefined): { body: Body; headers: Record<string, string> } => {
+    const entries = Object.entries(files ?? {});
+    if (entries.length === 0) return { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
+    const form = new FormData();
+    // A plain field, not a Blob: with a filename it would be a file part.
+    form.append('changes', JSON.stringify(body));
+    for (const [part, file] of entries) {
+      if (file instanceof Blob) form.append(part, file, part);
+      else form.append(part, new Blob([file.bytes] as BlobParts, { type: file.type }), file.filename ?? part);
+    }
+    // fetch sets the multipart Content-Type with its boundary.
+    return { body: form, headers: {} };
+  };
+
+  const postJson = async <T>(path: string, body: unknown, signal: AbortSignal | undefined): Promise<T> => {
+    const send =
+      body === undefined
+        ? { method: 'POST' }
+        : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
+    return (await request(path, signal, send)).json() as Promise<T>;
+  };
+
   return {
     health: (o) => json(`/v0/health`, o?.signal),
     openapi: (o) => json(`/v0/openapi.json`, o?.signal),
@@ -192,5 +256,22 @@ export function createClient(opts: ClientOptions): Client {
         bytes: new Uint8Array(await res.arrayBuffer()),
       };
     },
+
+    async write(body, o) {
+      const send = writeBody(body, o?.files);
+      return (await request('/v0/records', o?.signal, { method: 'POST', ...send })).json() as Promise<WriteResult>;
+    },
+    async submit(body, o) {
+      const send = writeBody(body, o?.files);
+      if (o?.idempotencyKey !== undefined) send.headers['idempotency-key'] = o.idempotencyKey;
+      const res = await request('/v0/submissions', o?.signal, { method: 'POST', ...send });
+      return { ...((await res.json()) as SubmitResult), created: res.status === 201 };
+    },
+    submissions: (o) => json(`/v0/submissions${query({ page: o?.page, perPage: o?.perPage })}`, o?.signal),
+    submission: (id, o) => json(`/v0/submissions/${encodeURIComponent(id)}`, o?.signal),
+    accept: (id, o) =>
+      postJson(`/v0/submissions/${encodeURIComponent(id)}/accept`, o?.message === undefined ? undefined : { message: o.message }, o?.signal),
+    reject: (id, o) =>
+      postJson(`/v0/submissions/${encodeURIComponent(id)}/reject`, o?.reason === undefined ? undefined : { reason: o.reason }, o?.signal),
   };
 }
