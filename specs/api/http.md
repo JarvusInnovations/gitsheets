@@ -139,7 +139,7 @@ It is what `serve` and the Vite plugin use when given no `authorize`, and each s
 
 It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. Behind a proxy on the same machine every peer is loopback, so check 1 passes for everyone the proxy admits: such a deployment needs its own `authorize`. An application that serves anyone else supplies its own.
 
-The checks are exported, so an `authorize` can reuse them instead of copying them: `isLocalRequest(facts, action)` is the three checks over plain request facts (`RequestFacts`: `{ remoteAddress?, host?, origin? }`), `isLoopbackAddress(address)` check 1, `isLoopbackHost(host)` check 2, `isSameOrigin(origin, host)` check 3, and `parseHost(host)` splits a `Host` value into `{ name, port }` (name lowercased; `null` when it does not parse). For example, a host that admits anyone to read and submit and only the person at the machine to review:
+`localAuthorize`'s `target` is optional, so an `authorize` can call it as `localAuthorize(request, action)`. The checks are exported, so an `authorize` can reuse them instead of copying them: `isLocalRequest(facts, action)` is the three checks over plain request facts (`RequestFacts`: `{ remoteAddress?, host?, origin? }`), `isLoopbackAddress(address)` check 1, `isLoopbackHost(host)` check 2, `isSameOrigin(origin, host)` check 3, and `parseHost(host)` splits a `Host` value into `{ name, port }` (name lowercased; `null` when it does not parse). For example, a host that admits anyone to read and submit and only the person at the machine to review:
 
 ```typescript
 import { isLocalRequest, localAuthorize, type Authorize } from 'gitsheets-api';
@@ -833,6 +833,7 @@ await app.register(gitsheetsApi, {
 
 ```typescript
 // public reads, except one private sheet: authorize sees the sheet the URL names
+import type { Authorize } from 'gitsheets-api';
 const authorize: Authorize = async (request, action, target) => {
   const user = await session(request);
   if (user) return { kind: 'person', slug: user.slug };
@@ -845,6 +846,7 @@ The private sheet's name and config still appear in `GET /v0/sheets`; its record
 
 ```typescript
 // anyone may suggest places; maintainers write anything; a moderator accepts only what they steward
+import { gitsheetsApi, localBackend } from 'gitsheets-api';
 const stewards: Record<string, string[]> = { kat: ['places'], travis: ['places', 'areas'] };
 await app.register(gitsheetsApi, {
   prefix: '/api/data',
