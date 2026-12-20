@@ -3110,7 +3110,12 @@ pub fn merge_sheets(env: Env, git_dir: String, opts: JsMergeOptions) -> Result<J
         prefer: parse_prefer(opts.prefer.as_deref())?,
         commit: opts.commit.unwrap_or(true),
         message: opts.message,
-        trailers: opts.trailers.unwrap_or_default().into_iter().map(|t| (t.key, t.value)).collect(),
+        trailers: opts
+            .trailers
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.key, t.value))
+            .collect(),
         fast_forward: opts.fast_forward.unwrap_or(true),
         author: opts.author.map(|a| CoreAuthor { name: a.name, email: a.email }),
         committer: opts.committer.map(|a| CoreAuthor { name: a.name, email: a.email }),

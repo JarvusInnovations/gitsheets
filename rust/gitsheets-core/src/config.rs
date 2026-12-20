@@ -149,7 +149,11 @@ pub enum AttachmentType {
 
 impl AttachmentType {
     /// Every type, in the spec's table order.
-    pub const ALL: [AttachmentType; 3] = [AttachmentType::Jpeg, AttachmentType::Png, AttachmentType::Webp];
+    pub const ALL: [AttachmentType; 3] = [
+        AttachmentType::Jpeg,
+        AttachmentType::Png,
+        AttachmentType::Webp,
+    ];
 
     pub fn mime(self) -> &'static str {
         match self {
@@ -179,8 +183,12 @@ impl AttachmentType {
     pub fn signature_matches(self, bytes: &[u8]) -> bool {
         match self {
             AttachmentType::Jpeg => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
-            AttachmentType::Png => bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
-            AttachmentType::Webp => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+            AttachmentType::Png => {
+                bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+            }
+            AttachmentType::Webp => {
+                bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
+            }
         }
     }
 
@@ -395,7 +403,8 @@ fn parse_attachment_policy(raw: &Value, source: &str) -> Result<AttachmentPolicy
     let invalid = |m: String| Error::ConfigInvalid {
         message: format!("{source}: gitsheet.attachments{m}"),
     };
-    let table = as_table(raw).ok_or_else(|| invalid(" must be a table with maxSize, types and maxCount".into()))?;
+    let table = as_table(raw)
+        .ok_or_else(|| invalid(" must be a table with maxSize, types and maxCount".into()))?;
     for key in table.keys() {
         if !matches!(key.as_str(), "maxSize" | "types" | "maxCount") {
             return Err(invalid(format!(
@@ -419,19 +428,32 @@ fn parse_attachment_policy(raw: &Value, source: &str) -> Result<AttachmentPolicy
             let mut out = Vec::new();
             for item in items {
                 let Value::String(mime) = item else {
-                    return Err(invalid(format!(".types entries must be strings, one of: {allowed}")));
+                    return Err(invalid(format!(
+                        ".types entries must be strings, one of: {allowed}"
+                    )));
                 };
-                let t = AttachmentType::from_mime(mime)
-                    .ok_or_else(|| invalid(format!(".types has {mime:?}, which is not one of: {allowed}")))?;
+                let t = AttachmentType::from_mime(mime).ok_or_else(|| {
+                    invalid(format!(
+                        ".types has {mime:?}, which is not one of: {allowed}"
+                    ))
+                })?;
                 if !out.contains(&t) {
                     out.push(t);
                 }
             }
             out
         }
-        Some(_) => return Err(invalid(format!(".types must be a non-empty array of: {allowed}"))),
+        Some(_) => {
+            return Err(invalid(format!(
+                ".types must be a non-empty array of: {allowed}"
+            )))
+        }
     };
-    Ok(AttachmentPolicy { max_size, types, max_count })
+    Ok(AttachmentPolicy {
+        max_size,
+        types,
+        max_count,
+    })
 }
 
 fn parse_reference(raw: &Value, source: &str, field: &str) -> Result<ReferenceConfig> {
@@ -610,12 +632,21 @@ mod tests {
         let p = c.attachments.unwrap();
         assert_eq!(p.max_size, 5_242_880);
         assert_eq!(p.max_count, 6);
-        assert_eq!(p.types, vec![AttachmentType::Jpeg, AttachmentType::Png, AttachmentType::Webp]);
+        assert_eq!(
+            p.types,
+            vec![
+                AttachmentType::Jpeg,
+                AttachmentType::Png,
+                AttachmentType::Webp
+            ]
+        );
     }
 
     #[test]
     fn no_attachment_table_is_no_policy_and_other_keys_are_ignored() {
-        let c = cfg("[gitsheet]\npath = '${{ slug }}'\n\n[gitsheet.submissions]\nmode = 'direct'\n").unwrap();
+        let c =
+            cfg("[gitsheet]\npath = '${{ slug }}'\n\n[gitsheet.submissions]\nmode = 'direct'\n")
+                .unwrap();
         assert_eq!(c.attachments, None);
     }
 
@@ -623,36 +654,91 @@ mod tests {
     fn a_malformed_attachment_policy_is_config_invalid_naming_the_key() {
         let head = "[gitsheet]\npath = '${{ slug }}'\n\n[gitsheet.attachments]\n";
         let cases: &[(&str, &str)] = &[
-            ("types = ['image/png']\nmaxCount = 1\n", "maxSize is required"),
+            (
+                "types = ['image/png']\nmaxCount = 1\n",
+                "maxSize is required",
+            ),
             ("maxSize = 1\nmaxCount = 1\n", "types is required"),
-            ("maxSize = 1\ntypes = ['image/png']\n", "maxCount is required"),
-            ("maxSize = 0\ntypes = ['image/png']\nmaxCount = 1\n", "maxSize must be a positive integer"),
-            ("maxSize = -5\ntypes = ['image/png']\nmaxCount = 1\n", "maxSize must be a positive integer"),
-            ("maxSize = 1.5\ntypes = ['image/png']\nmaxCount = 1\n", "maxSize must be a positive integer"),
-            ("maxSize = '1'\ntypes = ['image/png']\nmaxCount = 1\n", "maxSize must be a positive integer"),
-            ("maxSize = 1\ntypes = ['image/png']\nmaxCount = 0\n", "maxCount must be a positive integer"),
-            ("maxSize = 1\ntypes = []\nmaxCount = 1\n", "types must be a non-empty array"),
-            ("maxSize = 1\ntypes = 'image/png'\nmaxCount = 1\n", "types must be a non-empty array"),
-            ("maxSize = 1\ntypes = ['image/gif']\nmaxCount = 1\n", "\"image/gif\", which is not one of"),
-            ("maxSize = 1\ntypes = [1]\nmaxCount = 1\n", "types entries must be strings"),
-            ("maxSize = 1\ntypes = ['image/png']\nmaxCount = 1\nmaxBytes = 2\n", "unknown key \"maxBytes\""),
+            (
+                "maxSize = 1\ntypes = ['image/png']\n",
+                "maxCount is required",
+            ),
+            (
+                "maxSize = 0\ntypes = ['image/png']\nmaxCount = 1\n",
+                "maxSize must be a positive integer",
+            ),
+            (
+                "maxSize = -5\ntypes = ['image/png']\nmaxCount = 1\n",
+                "maxSize must be a positive integer",
+            ),
+            (
+                "maxSize = 1.5\ntypes = ['image/png']\nmaxCount = 1\n",
+                "maxSize must be a positive integer",
+            ),
+            (
+                "maxSize = '1'\ntypes = ['image/png']\nmaxCount = 1\n",
+                "maxSize must be a positive integer",
+            ),
+            (
+                "maxSize = 1\ntypes = ['image/png']\nmaxCount = 0\n",
+                "maxCount must be a positive integer",
+            ),
+            (
+                "maxSize = 1\ntypes = []\nmaxCount = 1\n",
+                "types must be a non-empty array",
+            ),
+            (
+                "maxSize = 1\ntypes = 'image/png'\nmaxCount = 1\n",
+                "types must be a non-empty array",
+            ),
+            (
+                "maxSize = 1\ntypes = ['image/gif']\nmaxCount = 1\n",
+                "\"image/gif\", which is not one of",
+            ),
+            (
+                "maxSize = 1\ntypes = [1]\nmaxCount = 1\n",
+                "types entries must be strings",
+            ),
+            (
+                "maxSize = 1\ntypes = ['image/png']\nmaxCount = 1\nmaxBytes = 2\n",
+                "unknown key \"maxBytes\"",
+            ),
         ];
         for (body, want) in cases {
             let err = cfg(&format!("{head}{body}")).unwrap_err();
             assert_eq!(err.code(), "config_invalid", "{body}");
             assert!(err.message().contains(want), "{body}: {}", err.message());
-            assert!(err.message().starts_with(".gitsheets/test.toml: gitsheet.attachments"), "{}", err.message());
+            assert!(
+                err.message()
+                    .starts_with(".gitsheets/test.toml: gitsheet.attachments"),
+                "{}",
+                err.message()
+            );
         }
         let err = cfg("[gitsheet]\npath = '${{ slug }}'\nattachments = 5\n").unwrap_err();
-        assert!(err.message().contains("gitsheet.attachments must be a table"));
+        assert!(err
+            .message()
+            .contains("gitsheet.attachments must be a table"));
     }
 
     #[test]
     fn attachment_types_by_name_and_signature() {
-        assert_eq!(AttachmentType::from_name("a.JPG"), Some(AttachmentType::Jpeg));
-        assert_eq!(AttachmentType::from_name("a.b.jpeg"), Some(AttachmentType::Jpeg));
-        assert_eq!(AttachmentType::from_name("a.png"), Some(AttachmentType::Png));
-        assert_eq!(AttachmentType::from_name("a.webp"), Some(AttachmentType::Webp));
+        assert_eq!(
+            AttachmentType::from_name("a.JPG"),
+            Some(AttachmentType::Jpeg)
+        );
+        assert_eq!(
+            AttachmentType::from_name("a.b.jpeg"),
+            Some(AttachmentType::Jpeg)
+        );
+        assert_eq!(
+            AttachmentType::from_name("a.png"),
+            Some(AttachmentType::Png)
+        );
+        assert_eq!(
+            AttachmentType::from_name("a.webp"),
+            Some(AttachmentType::Webp)
+        );
         assert_eq!(AttachmentType::from_name("a.gif"), None);
         assert_eq!(AttachmentType::from_name("noext"), None);
         assert!(AttachmentType::Jpeg.signature_matches(&[0xFF, 0xD8, 0xFF, 0xE0]));

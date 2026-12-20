@@ -862,7 +862,10 @@ fn sync_branch<'py>(
 }
 
 /// A core `ValidationIssue` as the dict shape `ValidationError.issues` uses.
-fn issue_to_py<'py>(py: Python<'py>, issue: gitsheets_core::ValidationIssue) -> PyResult<Bound<'py, PyDict>> {
+fn issue_to_py<'py>(
+    py: Python<'py>,
+    issue: gitsheets_core::ValidationIssue,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("path", issue.path)?;
     d.set_item("message", issue.message)?;

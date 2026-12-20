@@ -1386,7 +1386,10 @@ mod tests {
             ("Action".to_string(), "ok".to_string()),
             ("Action".to_string(), "a\nb".to_string()),
         ];
-        assert_eq!(validate_trailers(&pairs).unwrap_err().code(), "trailer_invalid");
+        assert_eq!(
+            validate_trailers(&pairs).unwrap_err().code(),
+            "trailer_invalid"
+        );
     }
 
     #[test]
