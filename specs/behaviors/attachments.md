@@ -390,6 +390,8 @@ Without an [attachment policy](#attachment-policy), gitsheets imposes no size li
 
 The library does not invoke git LFS automatically. Consumers wanting LFS configure it via `.gitattributes` in the data repo themselves.
 
+These are the library's rules, for every writer. `gitsheets-api` adds a per-sheet policy for writes made through it (size, type, count, and re-encoding of images), declared in `[gitsheet.attachments]`, which the library itself does not read ([api/http.md § Attachments through the API](../api/http.md#attachments-through-the-api)).
+
 ## Coordinates with
 
 - [api/sheet.md](../api/sheet.md)

@@ -16,6 +16,7 @@ Every published gitsheets artifact ships from this repo on a prefix-namespaced g
 | --- | --- | --- | --- |
 | `gitsheets` (JS lib + CLI) | npm | `v*` via the develop→main Release-PR flow | Release PR title; stamped at publish |
 | `gitsheets-axi` (agent CLI) | npm | `v*` — **lockstep** with `gitsheets`, same workflow run | Stamped at publish with the same version; its `gitsheets` dependency is pinned to `^<version>` at publish |
+| `gitsheets-api` (HTTP API) | npm | `v*` — **lockstep** with `gitsheets`, same workflow run | As `gitsheets-axi`: stamped at publish with the same version, its `gitsheets` dependency pinned to `^<version>` ([api/http.md](../api/http.md)) |
 | `@gitsheets/core-napi` (+6 platform packages) | npm | `core-napi-v*` | **Tag-stamped at publish; never pre-committed.** Workspace manifests sync to the released version *after* publish |
 | `gitsheets` (Python) | PyPI | `py-v*` | **Committed in `rust/gitsheets-py/Cargo.toml`** (maturin reads it); the tag must match the committed version, and the workflow fails loudly on mismatch |
 

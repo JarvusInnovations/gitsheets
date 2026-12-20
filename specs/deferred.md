@@ -119,12 +119,47 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 - **What:** Read/write the working tree's state rather than HEAD.
 - **Why deferred:** Substantive library work — `Repository` needs a parallel read/write path against on-disk files (no commit). Split out of #148 during v1.1; `--prefix` shipped, `--working` tracked separately. Projects that hit the ref/working-tree split for *live* records should use a never-checked-out data branch instead ([behaviors/default-branch.md](behaviors/default-branch.md)); `--working` remains for humans editing files before committing them.
 
+### gitsheets-api: review UI
+
+- **What:** A screen for moderators that lists open submissions and accepts or rejects them, served by or alongside `gitsheets-api` ([api/http.md](api/http.md)).
+- **Why deferred:** The submission detail route already carries each record before and after and the accept check's result, so any application can render review. A built-in UI is a product of its own; [#356](https://github.com/JarvusInnovations/gitsheets/issues/356) is where a public one would live.
+
+### gitsheets-api: GitHub backend and hosted service — [#356](https://github.com/JarvusInnovations/gitsheets/issues/356)
+
+- **What:** A second implementation of the API's backend interface over GitHub, where a submission is a pull request, and a hosted service that runs the same handler as a proxy and cache over GitHub-hosted repositories ([api/http.md § Hosted mapping](api/http.md#hosted-mapping-informative)).
+- **Why deferred:** The local backend proves the routes and the interface first; the hosted mapping is recorded so the interface stays shaped for it.
+
+### gitsheets-api: webhooks
+
+- **What:** Events on submit, accept, and reject, delivered to a configured URL.
+- **Why deferred:** No consumer needs push notification yet; the submissions list and the git refs already show the state. Speculative.
+
+### gitsheets-api: forms generator
+
+- **What:** Input forms generated from a sheet's schema, contracts, and write policy.
+- **Why deferred:** The sheets route already returns each sheet's schema, contracts, and policy, which is what a generator would read. Speculative.
+
+### gitsheets-api: Parquet output
+
+- **What:** `format=parquet` on the records route.
+- **Why deferred:** One more format value, with a binary encoder as its dependency; JSON, NDJSON, CSV, and GeoJSON cover the first consumers. Speculative.
+
+### gitsheets-api: record index keyed by commit
+
+- **What:** A read index for large sheets, built per commit, so filtered, sorted, and paged reads do not walk every record on every request.
+- **Why deferred:** Reads walk the sheet, which suits the first consumers. A sheet of tens of thousands of records needs the index, and its shape (persisted or in memory, search included or not) is open. Related to [Persisted indexes](#persisted-indexes).
+
+### gitsheets-api: inline spam filters
+
+- **What:** Synchronous checks on a submission's content inside the API, refusing spam before a branch exists.
+- **Why deferred:** Screening runs on submissions after they exist (hosted: a check on the pull request). Inline filters may come later, limited to checks that are synchronous. Speculative.
+
 ## Dropped (no plan)
 
 ### `backend/server.js` HTTP server
 
 - **What:** The pre-v1.0 Koa server that exposed gitsheets over HTTP.
-- **Why dropped:** Consumers building HTTP APIs around gitsheets build their own HTTP layer. The library doesn't ship one.
+- **Why dropped:** The old server and its routes are not coming back, and the `gitsheets` library package still ships no HTTP layer. An HTTP API does exist now, designed fresh as a separate package, `gitsheets-api` ([api/http.md](api/http.md)), released in lockstep with the library ([architecture.md](architecture.md#packaging)). This reverses the earlier "build your own HTTP layer" stance at the author's direction; a consumer may still build its own.
 
 ### Vue frontend
 
@@ -139,7 +174,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### JSON:API surface
 
 - **What:** A built-in JSON:API-compliant HTTP layer.
-- **Why dropped:** JSON:API didn't take over, the library doesn't ship an HTTP layer anyway, and consumer-side framing is more flexible.
+- **Why dropped:** JSON:API didn't take over, the library doesn't ship an HTTP layer anyway, and consumer-side framing is more flexible. `gitsheets-api` ([api/http.md](api/http.md)) serves plain JSON resources and problem details, not JSON:API.
 
 ### Multi-package monorepo (`@gitsheets/core` + `@gitsheets/cli`)
 
@@ -150,8 +185,8 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 These belong to consumers, not to gitsheets:
 
-- **Authentication / authorization** — handled in consumer code or upstream
-- **HTTP layer / request handling** — Fastify, Koa, Express, Hono, etc. — consumer's choice
+- **Authentication / authorization** — handled in consumer code or upstream (`gitsheets-api` takes it as an `authorize` hook — [api/http.md](api/http.md))
+- **HTTP layer / request handling** for the library — Fastify, Koa, Express, Hono, etc. — consumer's choice. The `gitsheets-api` package ([api/http.md](api/http.md)) is one such layer, a framework-free handler a consumer may mount instead
 - **Search index** — SQLite FTS, Meilisearch, etc. built on top
 - **Migration framework** — schema migrations are one-shot scripts that commit to the data repo
 - **Auth for the push daemon's git remote** — handled by the environment (SSH config, credential helper, GitHub App)
