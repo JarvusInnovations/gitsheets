@@ -205,7 +205,7 @@ describe('validation stays ordinary schema', () => {
       properties: { lat: { type: 'number', maximum: 90, 'x-gitsheets-role': 'latitude', 'x-unit': 'degree' } },
     };
     for (const record of [{ lat: 1 }, { lat: 95 }, { lat: 'x' }]) {
-      const codes = async (schema: object) =>
+      const codes = async (schema: Record<string, unknown>) =>
         validateRecord({ record, schema }).then(
           () => [],
           (e: unknown) => (e as ValidationError).issues.map((i) => i.code),
