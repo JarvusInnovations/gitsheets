@@ -33,7 +33,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 | --- | --- |
 | `gitsheets-api` | `createHandler(opts)`, `localBackend(opts?)`, and the types `Backend`, `Actor`, `Authorize`, `HandlerOptions`, `LocalBackendOptions`, `SheetInfo`, `RecordEntry`, `AttachmentInfo`, `WriteInput`, `Change`, `Submission`, `SubmissionDetail` |
 | `gitsheets-api/node` | `toNodeMiddleware(handler)`: a Connect-style `(req, res, next?) => void` that converts a Node `IncomingMessage` to a `Request` and writes the `Response` back. A request outside the handler's `base` calls `next()`, or answers `404` when there is no `next` |
-| `gitsheets-api/vite` | `gitsheetsApi(opts?)`: a Vite plugin that mounts the handler in the dev server and the preview server, over a `localBackend` opened from the Vite project root. Options: `base` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
+| `gitsheets-api/vite` | `gitsheetsApi(opts?)`: a Vite plugin that mounts the handler in the dev server and the preview server, over a `localBackend` built from the plugin's options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `base` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
@@ -130,6 +130,16 @@ interface CommitMeta {
 `Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The handler owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
 
 **`localBackend(opts?)`** opens a repository with `openRepo` and implements every method with the library. Its options are `openRepo`'s binding options, with the same resolution: `gitDir`, `branch`, `submodule`, `stagePointer` ([api/repository.md § Construction](repository.md#construction), [behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution)). The bound default branch is the **target**: the only branch the API writes and the one submissions are made against. It is never stored in the repository ([Sheet policy config](#sheet-policy-config)). A `github` backend, the same interface over GitHub's API, is future work ([Hosted mapping](#hosted-mapping-informative)).
+
+#### Where the repository comes from
+
+The local backend binds to a git dir by the existing repository-binding rules and by nothing else: an explicit option, then `GIT_DIR` / `GITSHEETS_BRANCH` / `GITSHEETS_SUBMODULE`, then `gitsheets.*` git config, then discovery from the working directory ([behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution), [api/cli.md § Global flags](cli.md#global-flags)). Every layout [behaviors/default-branch.md § Bootstrapping](../behaviors/default-branch.md#bootstrapping) lists works. That includes the separate data repository held as a **bare clone**, bound with `gitDir`, plus `branch` when the records are not on the clone's `HEAD` branch.
+
+An application may therefore keep its data repository as a bare clone it initialized itself from an upstream URL and a ref named in its own environment, under a gitignored directory of each checkout, and point the backend at it (`localBackend({ gitDir, branch })`, or `serve --git-dir … --branch …`). Each checkout then has its own data repository, with its own submissions.
+
+The API does not fetch, sync or push. Bringing the clone up to date with its upstream is `repo.fetch` / `repo.sync`, and publishing local commits is `repo.push` or the push daemon. Both use explicit refspecs and work in a bare clone with no configured fetch refspec ([api/repository.md § sync](repository.md#reposyncopts), [behaviors/push-sync.md](../behaviors/push-sync.md)). They are the application's to call.
+
+Whether the Vite plugin and `serve` should perform that bootstrap themselves (read an upstream and a ref from the environment and initialize the bare clone on first start) is an open proposal, not part of this spec.
 
 ### `gitsheets-api serve`
 
@@ -556,9 +566,12 @@ Spam screening is a process on the pull requests (for example a workflow), not p
 ## Examples
 
 ```typescript
-// vite.config.ts: the dev server serves this worktree's data repository
+// vite.config.ts: the dev server serves this checkout's data repository, a bare clone
+// the app initialized under a gitignored directory ('.data/app-data.git' is a placeholder)
 import { gitsheetsApi } from 'gitsheets-api/vite';
-export default defineConfig({ plugins: [react(), gitsheetsApi({ base: '/api/gitsheets' })] });
+export default defineConfig({
+  plugins: [react(), gitsheetsApi({ base: '/api/gitsheets', gitDir: '.data/app-data.git' })],
+});
 
 // in the app: the same client in development and production
 import { createClient } from 'gitsheets-api/client';
@@ -585,8 +598,8 @@ app.use(toNodeMiddleware(createHandler({
 ```
 
 ```text
-$ gitsheets-api serve --submodule data
-gitsheets-api listening on http://127.0.0.1:8484 (target: main in submodule data)
+$ gitsheets-api serve --git-dir .data/app-data.git
+gitsheets-api listening on http://127.0.0.1:8484 (target: main)
 $ curl -s http://127.0.0.1:8484/v0/sheets/resources/records?filter=kind%3Dwater\&perPage=2
 $ curl -s -F changes='{"changes":[{"op":"upsert","sheet":"resources","record":{"slug":"f1","kind":"water"},"attachments":{"f1.jpg":"file0"}}]}' \
        -F 'file0=@fountain.jpg;type=image/jpeg' -H 'Idempotency-Key: 7d1c…' http://127.0.0.1:8484/v0/submissions
@@ -596,7 +609,7 @@ $ curl -s -F changes='{"changes":[{"op":"upsert","sheet":"resources","record":{"
 
 **Inherited:**
 
-- [Behave like a first-party git extension](../principles.md#behave-like-a-first-party-git-extension): `serve` binds the repository through the same flags, environment variables and git config as both CLIs, so `git config gitsheets.submodule data` binds the API too.
+- [Behave like a first-party git extension](../principles.md#behave-like-a-first-party-git-extension): `serve` binds the repository through the same flags, environment variables and git config as both CLIs, so a clone's `gitsheets.*` binding (`gitsheets.branch`, `gitsheets.submodule`) applies to the API too.
 - [Records carry their own path](../principles.md#records-carry-their-own-path): NDJSON and CSV exports carry no injected path; a record renders its own.
 
 **Local:**
