@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [attachment-policy-core]
 specs:
   - specs/behaviors/attachments.md
@@ -12,6 +12,7 @@ specs:
   - specs/concepts.md
   - specs/deferred.md
 issues: []
+pr: 411
 ---
 
 # Plan: strip attachment metadata in the core
