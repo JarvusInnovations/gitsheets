@@ -69,6 +69,37 @@ value.
    RIFF and `ANMF` sizes), copy image data unchanged. Alternative: decode and
    re-encode (what #397 does with `sharp`). Rejected: lossy, needs a codec in
    the core, slower, and a pixel bomb risk.
+1a. **Hand-written walkers, no crate (`img-parts` evaluated and declined).**
+   The author asked which crate; `img-parts` 0.4.2 (MIT/Apache-2.0,
+   `forbid(unsafe_code)`, MSRV 1.63, deps `bytes` and `crc32fast` (already in
+   the tree through gix) plus `miniz_oxide` 0.9 and `adler2` (new)) was read
+   and run against this plan's fixtures and fuzz loop in a scratch crate.
+   What it does well: no panics in 27 000 mutated inputs, no allocation from
+   a length field (every split is checked), parse-then-encode idempotent and
+   byte-identical for an unchanged structure, PNG chunks and top-level RIFF
+   chunks listed by type, bytes after `IEND` / the RIFF size dropped. Where it
+   falls short of this spec:
+   - **JPEG**: segments are parsed only up to the first SOS; every later scan,
+     any APPn/COM between progressive scans, EOI and the bytes after it are one
+     opaque "entropy" blob that is not in the public API. So a COM or APP1
+     after the first scan stays invisible, trailing data after EOI cannot be
+     cut, and a missing EOI is accepted (51 of 860 truncations of one fixture
+     parsed). Non-marker junk between segments is silently skipped, not
+     refused. The tail walk, the hard half of the JPEG rule, would still be
+     ours.
+   - **WebP**: `ANMF` is opaque (frames not walked); an unknown first chunk
+     or no chunk at all is accepted.
+   - **PNG**: the best fit, but it accepts a file without `IEND` (19 cuts at
+     chunk boundaries parsed), a first chunk other than `IHDR`, and an unknown
+     critical chunk; and it refuses any CRC mismatch (stricter than decision 7).
+   Using it for PNG and top-level RIFF only would replace about 70 of the
+   module's ~330 lines while adding two new crates, ~115 KB of release code
+   (measured: a scratch binary 461 KB → 578 KB, mostly `miniz_oxide` for its
+   iCCP helpers; against a ~29 MB addon that is not the deciding factor), and
+   a second malformed-input policy to reconcile with ours. The walk *is* the
+   malformed rule, so the module owns it. Orientation: one tag read and one
+   fixed 26-byte block are hand-written; `kamadak-exif` (read-only) would add
+   a dependency to read one SHORT and still not write the block.
 2. **JPEG keep-list, not drop-list, for APPn.** Kept: APP0 `JFIF` (thumbnail
    removed), APP2 `ICC_PROFILE`, APP14 `Adobe`. Every other APPn and COM is
    dropped. Alternative: drop only APP1/APP13/COM. Rejected: APP3–APP12 carry
