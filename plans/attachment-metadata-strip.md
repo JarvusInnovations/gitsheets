@@ -190,32 +190,32 @@ value.
 
 ## Validation
 
-- [ ] Rust, per format: every removed block type is gone and the output still
+- [x] Rust, per format: every removed block type is gone and the output still
       walks with the module's own walker; scan / `IDAT` / `VP8`-`VP8L`-`ALPH`
       payloads byte-identical to the input's; ICC kept; JFIF thumbnail cut.
-- [ ] Orientation: all 8 values in both Exif byte orders for JPEG, and PNG
+- [x] Orientation: all 8 values in both Exif byte orders for JPEG, and PNG
       and WebP, give exactly the minimal block (none for 1); no other Exif
       tag survives (fake GPS bytes and "secret place" absent everywhere,
       thumbnails and post-EOI/IEND/RIFF-end data included).
-- [ ] Idempotent: `strip(strip(x)) == strip(x)` for every fixture.
-- [ ] Malformed refused without panic: truncation at every byte of each
+- [x] Idempotent: `strip(strip(x)) == strip(x)` for every fixture.
+- [x] Malformed refused without panic: truncation at every byte of each
       fixture, lengths past the end, a fixed-seed loop of random truncations
       and bit flips with bounded output size and time.
-- [ ] `metadata = 'keep'` and no table store bytes verbatim; a malformed file
+- [x] `metadata = 'keep'` and no table store bytes verbatim; a malformed file
       is accepted under `keep`.
-- [ ] Config: `strip`/`keep`/absent parse; any other value, or a non-string,
+- [x] Config: `strip`/`keep`/absent parse; any other value, or a non-string,
       is `config_invalid` naming `gitsheet.attachments.metadata`.
-- [ ] `set_attachments` returns the stored hash/size; `maxSize` measured on
+- [x] `set_attachments` returns the stored hash/size; `maxSize` measured on
       given bytes; refused calls stage nothing; a re-write of the same
       original in a transaction commits nothing.
-- [ ] napi, Python, TS (permissive and tx), `git sheet upsert --attachment`
+- [x] napi, Python, TS (permissive and tx), `git sheet upsert --attachment`
       (stderr line) and `gitsheets-axi attachment set` (`metadata: stripped`,
       no-op on re-set): one round trip each storing and reporting the
       stripped bytes; Node and Python store byte-identical blobs for the same
       input.
-- [ ] Existing attachment suites pass (with fixtures made valid where a
+- [x] Existing attachment suites pass (with fixtures made valid where a
       policy now strips).
-- [ ] CI mirror: `cargo test -p gitsheets-core`, `cargo clippy --workspace
+- [x] CI mirror: `cargo test -p gitsheets-core`, `cargo clippy --workspace
       --all-targets -- -D warnings`, napi suite, Python suite, workspace
       `npm run build`, `npm run type-check`, `npm test`, `specops next`,
       `git diff --check`.
@@ -251,6 +251,24 @@ value.
   bound has nothing to protect (the core never allocates per pixel); it
   remains only if the API wants a product limit on dimensions, which would
   need a header read, not a decode. The signature gate is the core's already.
+
+- **Checks run** on the branch (Node 22.23.4, Rust 1.99.1, local release
+  addon, nothing pushed so CI has not run): `cargo build --workspace
+  --all-targets`; `cargo test -p gitsheets-core` (461 passed, 5 ignored, plus
+  corpus parity 4); `cargo clippy --workspace --all-targets -- -D warnings`
+  (clean); napi `npm test` (168 passed); Python wheel + `pytest tests/` in a
+  scratch uv venv (157 passed, the new Node↔Python stripped-blob parity test
+  included); workspace `npm run build`, `npm run type-check`, `npm test`
+  (gitsheets 782, gitsheets-axi 204, napi 168 passed); `specops next`;
+  `git diff --check`. New Rust is rustfmt-clean; no other file reformatted.
+- **Manual decode check (not committed):** Pillow in a scratch venv made a
+  64×48 JPEG, PNG and lossless WebP, each with an sRGB ICC profile, Exif
+  orientation 6, an ImageDescription and GPS IFD ("secret place",
+  "FAKE-GPS-0-0"), plus a JPEG comment and trailer, a PNG `tEXt` and trailer,
+  and WebP XMP. Written through the Python binding under a stripping policy,
+  all three decoded, pixels identical to the originals, Exif held only tag
+  274 = 6, ICC identical, and neither string was anywhere in the bytes.
+- **Fixture strings** are invented: "secret place", "FAKE-GPS-0-0" at 0,0.
 
 ## Follow-ups
 
