@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/geometry.md
@@ -12,6 +12,7 @@ specs:
   - specs/api/python-binding.md
   - specs/deferred.md
 issues: [398]
+pr: 399
 ---
 
 # Plan: geometry marked on the schema, and GeoJSON out
