@@ -40,6 +40,12 @@ import {
   type BlobHandle,
 } from './working-tree.js';
 import { parseConfigToml } from './toml.js';
+import {
+  encodeGeoJSON,
+  noGeometryMessage,
+  type EncodeGeoJSONOptions,
+  type GeometryDeclaration,
+} from './geometry.js';
 import { Transaction, transactionContext } from './transaction.js';
 
 type CompiledSortPlan = InstanceType<typeof addon.CompiledSortPlan>;
@@ -633,6 +639,12 @@ export interface QueryOptions {
    */
   readonly stale?: 'recompute' | 'serve';
 }
+
+/**
+ * {@link Sheet.queryGeoJSON} options: {@link QueryOptions} plus the encoder's
+ * projection, limit, and invalid-geometry callback.
+ */
+export interface GeoJSONQueryOptions extends QueryOptions, EncodeGeoJSONOptions {}
 
 // --- Aggregation (specs/behaviors/aggregation.md) ---
 
@@ -2317,6 +2329,61 @@ export class Sheet<T extends RecordLike = RecordLike> {
             ),
           );
     return issues.map(coreReportIssueToIssue);
+  }
+
+  /**
+   * The sheet's effective geometry declaration (the `x-ogc-role` /
+   * `x-gitsheets-role` marks on the top-level properties of its
+   * `[gitsheet.schema]` or an implemented contract), or `null` when none
+   * declares one — as the core resolved and checked it at open. See
+   * specs/api/sheet.md and specs/behaviors/geometry.md "Effective geometry".
+   */
+  async geometry(): Promise<GeometryDeclaration | null> {
+    // Through readConfig so config_missing and the open-time checks surface
+    // exactly as on every other read.
+    await this.readConfig();
+    const raw =
+      this.#transaction !== undefined
+        ? (this.#ensureCoreSheetOpened(),
+          callCore(() => this.#transaction!.coreTx.geometry(this.#name)))
+        : callCore(() =>
+            addon.sheetGeometry(
+              this.#gitDir,
+              this.#readRef ?? EMPTY_TREE_HASH,
+              this.#name,
+              this.#configPath,
+              openRootFromConfigPath(this.#configPath),
+              this.#prefix,
+            ),
+          );
+    return (raw ?? null) as GeometryDeclaration | null;
+  }
+
+  /**
+   * The records `query(filter, opts)` yields, as the text of one RFC 7946
+   * `FeatureCollection` in chunks. Throws `ConfigError` (`geometry_undeclared`)
+   * on the first iteration when the sheet declares no geometry. See
+   * specs/api/sheet.md and specs/behaviors/geometry.md "GeoJSON".
+   */
+  async *queryGeoJSON(
+    filter: QueryFilter<T> = {},
+    opts: GeoJSONQueryOptions = {},
+  ): AsyncGenerator<string> {
+    const declaration = await this.geometry();
+    if (declaration === null) {
+      throw new ConfigError('geometry_undeclared', noGeometryMessage(this.#name));
+    }
+    const { fields, limit, onInvalidGeometry, ...queryOpts } = opts;
+    const encodeOpts: EncodeGeoJSONOptions = {
+      ...(fields !== undefined ? { fields } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(onInvalidGeometry !== undefined ? { onInvalidGeometry } : {}),
+    };
+    yield* encodeGeoJSON(
+      this.query(filter, queryOpts) as AsyncIterable<Record<string, unknown>>,
+      declaration,
+      encodeOpts,
+    );
   }
 
   /** A rollup sheet's rows, read through its source in the core. */

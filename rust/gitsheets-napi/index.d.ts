@@ -494,6 +494,14 @@ export declare function rollupAggregate(gitDir: string, treeRef: string, name: s
  */
 export declare function rollupStatus(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsRollupEntry>
 /**
+ * The sheet's effective geometry declaration at `treeRef` —
+ * `{ latitude, longitude }`, `{ field }`, or null when its schema and
+ * contracts declare none (`specs/behaviors/geometry.md` "Effective
+ * geometry"). Opening the sheet runs the full open-time checks, so a
+ * malformed or conflicting declaration throws here as it does at open.
+ */
+export declare function sheetGeometry(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): JsValue | null
+/**
  * The whole-sheet check (schema + references) at `treeRef` — `git sheet
  * check <sheet>` / `sheet.checkRecords()`. Writes nothing.
  */
@@ -882,6 +890,12 @@ export declare class CoreTransaction {
    * tree, writing nothing (specs/behaviors/references.md).
    */
   checkRecords(name: string, openRoot: string): Array<JsValidationIssue>
+  /**
+   * An opened sheet's effective geometry declaration, from this
+   * transaction's tree (`specs/behaviors/geometry.md` "Effective
+   * geometry"); null when none is declared.
+   */
+  geometry(name: string): JsValue | null
   /** The parent commit hash captured at open (null on a fresh repo). */
   parentCommitHash(): string | null
   /**

@@ -56,6 +56,7 @@ specs/
     ├── attachments.md
     ├── content-types.md
     ├── contracts.md
+    ├── geometry.md
     ├── references.md
     ├── merge.md
     ├── patch-semantics.md

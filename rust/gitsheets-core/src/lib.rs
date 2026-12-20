@@ -25,6 +25,7 @@ pub mod config;
 pub mod contract;
 pub mod diff;
 pub mod engine;
+pub mod geometry;
 pub mod error;
 pub mod history;
 pub mod index;
@@ -223,3 +224,6 @@ mod commit_shape_tests;
 
 #[cfg(test)]
 mod schema_refs_tests;
+
+#[cfg(test)]
+mod geometry_tests;

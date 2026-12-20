@@ -28,6 +28,7 @@ export interface ValidationIssue {
 const STATUS_BY_CODE = {
   config_missing: 500,
   config_invalid: 500,
+  geometry_undeclared: 400,
   validation_failed: 422,
   reference_unresolved: 422,
   transaction_in_progress: 409,
@@ -77,7 +78,7 @@ export class GitsheetsError extends Error {
   }
 }
 
-export type ConfigErrorCode = 'config_missing' | 'config_invalid';
+export type ConfigErrorCode = 'config_missing' | 'config_invalid' | 'geometry_undeclared';
 
 export class ConfigError extends GitsheetsError {
   constructor(code: ConfigErrorCode, message: string, options?: GitsheetsErrorOptions) {

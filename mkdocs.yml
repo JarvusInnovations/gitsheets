@@ -26,6 +26,7 @@ nav:
       - Validation: validation.md
       - Contracts: contracts.md
       - References: references.md
+      - Geometry and GeoJSON: geometry.md
       - CLI: cli.md
       - API reference: api.md
       - gitsheets-axi (agent CLI): axi.md

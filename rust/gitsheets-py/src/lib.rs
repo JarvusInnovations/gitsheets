@@ -1435,6 +1435,33 @@ fn rollup_status<'py>(
     Ok(out)
 }
 
+/// The sheet's effective geometry declaration at ``tree_ref`` — a dict
+/// ``{"latitude", "longitude"}`` or ``{"field"}``, or ``None`` when its schema
+/// and contracts declare none (specs/behaviors/geometry.md "Effective
+/// geometry"). Opening the sheet runs the open-time checks, so a malformed or
+/// conflicting declaration raises as it does at open.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, open_root = ".".to_string(), prefix = String::new()))]
+fn sheet_geometry<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    open_root: String,
+    prefix: String,
+) -> PyResult<Bound<'py, PyAny>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let config_path = gitsheets_core::sheet::join_path(&[&open_root, ".gitsheets", &format!("{sheet}.toml")]);
+    let s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
+        .map_err(|e| raise_core_error(py, &e))?;
+    match s.geometry() {
+        Some(d) => value_to_py(py, d.to_value()),
+        None => Ok(py.None().into_bound(py)),
+    }
+}
+
 /// The whole-sheet check (spec: `behaviors/references.md` "Whole-sheet
 /// check"): every record of `sheet` at `tree_ref` against the sheet's
 /// effective JSON Schema, and every reference against the same tree. Returns
@@ -2239,6 +2266,7 @@ fn _gitsheets(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(record_aggregate, m)?)?;
     m.add_function(wrap_pyfunction!(rollup_status, m)?)?;
     m.add_function(wrap_pyfunction!(check_records, m)?)?;
+    m.add_function(wrap_pyfunction!(sheet_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(tree_read_blob, m)?)?;
     m.add_function(wrap_pyfunction!(tree_entry_hash, m)?)?;
     m.add_function(wrap_pyfunction!(blob_read, m)?)?;

@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { stringify as csvStringify } from 'csv-stringify/sync';
+import { encodeGeoJSON, geometryOf, type GeometryDeclaration } from 'gitsheets';
 
-export type ExportFormat = 'json' | 'ndjson' | 'csv';
+export type ExportFormat = 'json' | 'ndjson' | 'csv' | 'geojson';
 
 export interface ExportResult {
   path: string;
@@ -40,6 +41,44 @@ export function exportRecords(
   writeFileSync(path, body, { mode: 0o600 });
 
   return { path, rows: records.length, cols: columns.length, columns };
+}
+
+export interface GeoJSONExportResult extends ExportResult {
+  /** Features whose geometry is not null. */
+  withGeometry: number;
+  /** Records holding geometry fields that make no valid geometry (written as null). */
+  invalidGeometry: number;
+}
+
+/**
+ * Write the full record set as one RFC 7946 FeatureCollection through the
+ * library's encoder (specs/behaviors/geometry.md § GeoJSON). `rows` counts
+ * features; `columns` are the union of the features' `properties` keys.
+ */
+export async function exportGeoJSON(
+  records: Array<Record<string, unknown>>,
+  declaration: GeometryDeclaration,
+  explicitPath: string | undefined,
+  sheetName: string,
+): Promise<GeoJSONExportResult> {
+  const path = explicitPath ?? autoPath(sheetName, 'geojson');
+  mkdirSync(dirname(path), { recursive: true });
+
+  let invalidGeometry = 0;
+  let body = '';
+  for await (const chunk of encodeGeoJSON(records, declaration, {
+    onInvalidGeometry: () => {
+      invalidGeometry++;
+    },
+  })) {
+    body += chunk;
+  }
+  writeFileSync(path, `${body}\n`, { mode: 0o600 });
+
+  const omit = 'field' in declaration ? declaration.field : undefined;
+  const columns = unionColumns(records).filter((c) => c !== omit);
+  const withGeometry = records.filter((r) => geometryOf(r, declaration) !== null).length;
+  return { path, rows: records.length, cols: columns.length, columns, withGeometry, invalidGeometry };
 }
 
 function serialize(

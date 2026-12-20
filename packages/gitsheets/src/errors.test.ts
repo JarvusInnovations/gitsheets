@@ -68,6 +68,7 @@ describe('code → status mapping', () => {
   it.each([
     ['config_missing', 500, () => new ConfigError('config_missing', 'x')],
     ['config_invalid', 500, () => new ConfigError('config_invalid', 'x')],
+    ['geometry_undeclared', 400, () => new ConfigError('geometry_undeclared', 'x')],
     [
       'validation_failed',
       422,

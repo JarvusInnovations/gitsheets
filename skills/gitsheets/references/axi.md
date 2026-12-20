@@ -78,6 +78,7 @@ List records.
 | `--json-out[=path]` | Also write the **full** result set to a JSON array file |
 | `--ndjson-out[=path]` | Also write the full result set to an NDJSON file |
 | `--csv-out[=path]` | Also write the full result set to a CSV file (flat, lossy) |
+| `--geojson-out[=path]` | Also write the full result set as a GeoJSON FeatureCollection (needs a geometry mark; else `GEOMETRY_UNDECLARED`); reports `with_geometry` / `invalid_geometry` |
 
 **Filter DSL** (`--filter`, repeatable, AND-combined) — shared by `query`, `count`, `distinct`, and bulk `delete`:
 

@@ -164,6 +164,19 @@ pub fn require_no_file_refs(schema: &Json) -> Result<()> {
 /// root (or the fragment it points at) is what counts — followed through a
 /// chain of root-level `$ref`s.
 pub(crate) fn root_required(schema: &Json, files: &SchemaFiles) -> Vec<String> {
+    root_document(schema, files)
+        .and_then(|doc| doc.get("required"))
+        .and_then(Json::as_array)
+        .map(|items| items.iter().filter_map(Json::as_str).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// The schema object Draft 7 evaluates at the root of `schema`: `schema`
+/// itself, or — when its root is a `$ref` — the referenced document's root
+/// (or the fragment it points at), followed through a chain of root-level
+/// `$ref`s. `None` when the chain cannot be followed (a file not loaded, a
+/// fragment that resolves to nothing).
+pub(crate) fn root_document<'a>(schema: &'a Json, files: &'a SchemaFiles) -> Option<&'a Json> {
     let mut doc: &Json = schema;
     // The document the current `doc` lives in, for resolving `#`-only refs and
     // relative paths: (tree path, whole document).
@@ -176,23 +189,15 @@ pub(crate) fn root_required(schema: &Json, files: &SchemaFiles) -> Vec<String> {
         let (path_part, fragment) = split_ref(r);
         if !path_part.is_empty() {
             let Ok(path) = resolve_ref_path(&holder_path, path_part) else {
-                return Vec::new();
+                return None;
             };
-            let Some(loaded) = files.get(&path) else {
-                return Vec::new();
-            };
+            let loaded = files.get(&path)?;
             holder_path = path;
             holder_doc = loaded;
         }
-        let Some(target) = pointer(holder_doc, fragment) else {
-            return Vec::new();
-        };
-        doc = target;
+        doc = pointer(holder_doc, fragment)?;
     }
-    doc.get("required")
-        .and_then(Json::as_array)
-        .map(|items| items.iter().filter_map(Json::as_str).map(str::to_string).collect())
-        .unwrap_or_default()
+    Some(doc)
 }
 
 // ── internals ───────────────────────────────────────────────────────────────
