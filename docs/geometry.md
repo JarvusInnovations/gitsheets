@@ -1,52 +1,108 @@
 # Geometry and GeoJSON
 
-Records that describe places can say where their geometry is, in the schema,
-and gitsheets can then validate their coordinates and read them out as
+A sheet whose records describe places can mark where their geometry is, on the
+properties themselves, and gitsheets can then read the sheet out as
 [GeoJSON](https://www.rfc-editor.org/rfc/rfc7946).
 
-## Declaring geometry
+The marks are annotations: they say *where* the geometry is and never change
+whether a record is valid. Ranges and shapes are ordinary JSON Schema you write
+on the property, shown below ready to copy.
 
-Put `x-gitsheets-geometry` at the root of the sheet's `[gitsheet.schema]`, or of
-a [contract](contracts.md), naming the fields:
+## A geometry field
+
+Mark the property that holds a GeoJSON geometry with OGC API Features'
+`x-ogc-role = 'primary-geometry'`. A `format` from OGC's list
+(`geometry-point`, `geometry-linestring`, `geometry-polygon`, the `multi`
+forms, `geometry-any`, …) is optional and informational.
+
+A Point, validated, in a sheet config (TOML):
 
 ```toml
-[gitsheet.schema]
+[gitsheet.schema.properties.location]
 type = 'object'
-required = ['slug']
-x-gitsheets-geometry = { latitude = 'latitude', longitude = 'longitude' }
+required = ['type', 'coordinates']
+format = 'geometry-point'
+x-ogc-role = 'primary-geometry'
 
+[gitsheet.schema.properties.location.properties.type]
+const = 'Point'
+
+[gitsheet.schema.properties.location.properties.coordinates]
+type = 'array'
+minItems = 2
+maxItems = 2
+items = [ { type = 'number', minimum = -180, maximum = 180 }, { type = 'number', minimum = -90, maximum = 90 } ]
+```
+
+The same property in a contract (JSON):
+
+```json
+"location": {
+  "type": "object",
+  "required": ["type", "coordinates"],
+  "format": "geometry-point",
+  "x-ogc-role": "primary-geometry",
+  "properties": {
+    "type": { "const": "Point" },
+    "coordinates": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": [
+        { "type": "number", "minimum": -180, "maximum": 180 },
+        { "type": "number", "minimum": -90, "maximum": 90 }
+      ]
+    }
+  }
+}
+```
+
+A record then stores it as a table:
+
+```toml
+slug = 'market-east'
+[location]
+coordinates = [-75.1588, 39.9516]
+type = 'Point'
+```
+
+## Latitude and longitude fields
+
+Two number fields make a point with gitsheets' `x-gitsheets-role`. The
+`minimum`/`maximum` lines are what keep them in range.
+
+```toml
 [gitsheet.schema.properties.latitude]
 type = 'number'
+minimum = -90
+maximum = 90
+x-gitsheets-role = 'latitude'
 
 [gitsheet.schema.properties.longitude]
 type = 'number'
+minimum = -180
+maximum = 180
+x-gitsheets-role = 'longitude'
 ```
 
-For lines and areas, name one field that holds a GeoJSON geometry object
-(`Point`, `LineString`, `Polygon` or a `Multi*` form) instead:
-
-```toml
-x-gitsheets-geometry = { field = 'route' }
-
-[gitsheet.schema.properties.route]
-type = 'object'
+```json
+"latitude": { "type": "number", "minimum": -90, "maximum": 90, "x-gitsheets-role": "latitude" },
+"longitude": { "type": "number", "minimum": -180, "maximum": 180, "x-gitsheets-role": "longitude" }
 ```
 
-The named fields must be declared in the same schema with `type = 'number'`
-(point) or `type = 'object'` (geometry object). Coordinates are WGS 84 degrees.
+## Rules
 
-## What it checks
-
-On every write, when the fields are present: latitude in [-90, 90], longitude in
-[-180, 180], both or neither of the pair, and, for a geometry object, a valid
-GeoJSON geometry (closed polygon rings, at least two points on a line). A record
-without coordinates is valid; the declaration does not make the fields
-required (add them to `required` if every record must be placed). Failures are
-ordinary validation issues with `code: 'x-gitsheets-geometry'`.
-
-A sheet's contracts and its own schema must not declare different geometry.
-Adding the declaration does not re-check stored records: run
-`gitsheets check <sheet>` to find any that fail it.
+- Marks are read only from the top-level properties of the record's schema
+  (the sheet's `[gitsheet.schema]` and its contracts). Anywhere else they are
+  plain annotations.
+- One primary geometry per record: one `primary-geometry` property, or one
+  `latitude` and one `longitude` property, not both. A sheet's own schema and
+  its contracts must not mark different geometry. A mark gitsheets cannot use
+  is refused when the sheet opens.
+- Marking a field does not make it required. A record without it has no
+  geometry.
+- Any keyword starting with `x-` is accepted anywhere in a schema as an
+  annotation, and is part of a contract's bytes.
 
 ## Reading GeoJSON
 
@@ -57,14 +113,15 @@ gitsheets-axi query places --filter 'district=5' --geojson-out=places.geojson
 
 ```typescript
 const places = await repo.openSheet('places');
-await places.geometry();                       // { latitude: 'latitude', longitude: 'longitude' }
+await places.geometry(); // { form: 'pair', latitude: 'latitude', longitude: 'longitude' }
 for await (const chunk of places.queryGeoJSON({ open: true })) res.write(chunk);
 ```
 
 The output is one `FeatureCollection` with a `Feature` per record: `id` is the
-record's path, `geometry` comes from the declaration (`null` when the record
-has none, or holds coordinates that are not valid), and `properties` is the
-record. Asking for GeoJSON from a sheet that declares no geometry is an error
+record's path, `geometry` comes from the marked field or fields (`null` when
+the record has none, or holds values that do not make a geometry; the CLIs
+count those), and `properties` is the record (minus a geometry field). Asking
+for GeoJSON from a sheet that marks no geometry is an error
 (`geometry_undeclared`).
 
 Authoritative behavior:

@@ -204,10 +204,11 @@ and identity depend only on the vendored bytes.
 
 ## Geometry
 
-A contract may declare where its records' coordinates are with
-`x-gitsheets-geometry` at its root ([Geometry and GeoJSON](geometry.md)). The
-declaration is part of the contract's bytes, so every sheet implementing the
-contract validates coordinates the same way and can be read as GeoJSON.
+A contract may mark where its records' geometry is, with `x-ogc-role` or
+`x-gitsheets-role` on its properties ([Geometry and GeoJSON](geometry.md)), and
+keep coordinates valid with ordinary `minimum`/`maximum`. Like any `x-`
+annotation the marks are part of the contract's bytes: two documents that
+differ only in an annotation are different contracts.
 
 ## Reference
 
