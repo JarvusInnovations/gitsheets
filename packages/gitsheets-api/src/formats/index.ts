@@ -3,7 +3,7 @@
 import type { RecordsFormat } from '../wire.js';
 
 export { csv } from './csv.js';
-export { geojson, pointOf } from './geojson.js';
+export { geojson } from './geojson.js';
 export { ndjson } from './ndjson.js';
 export type { Entry } from './lines.js';
 

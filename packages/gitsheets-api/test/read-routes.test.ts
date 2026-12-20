@@ -2,10 +2,11 @@
 // See specs/api/http.md § Routes, § Refs and caching, § Errors.
 
 import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify';
+import { openRepo } from 'gitsheets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { gitsheetsApi, localBackend } from '../src/index.js';
-import { makeFixture, PHOTO, type Fixture } from './fixture.js';
+import { BIG, makeFixture, PHOTO, type Fixture } from './fixture.js';
 
 const PREFIX = '/api';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -142,23 +143,40 @@ describe('GET /v0/sheets', () => {
     expect(res.statusCode).toBe(200);
     const body = json(res);
     expect(body.commit).toBe(fx.second);
-    expect(body.sheets.map((s: { name: string }) => s.name)).toEqual(['broken', 'notes', 'odd', 'places']);
+    expect(body.sheets.map((s: { name: string }) => s.name)).toEqual(['broken', 'notes', 'odd', 'places', 'zones']);
     const places = body.sheets.find((s: { name: string }) => s.name === 'places');
     expect(places).toMatchObject({
       root: 'places',
       path: '${{ kind }}/${{ slug }}',
       format: 'toml',
       implements: [],
-      policy: {
-        submissions: { mode: 'submission', allow: ['create', 'update'] },
-        attachments: { maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3 },
-        geometry: { point: { latitude: 'lat', longitude: 'lng' } },
-      },
+      // The library's effective geometry; the leftover [gitsheet.geometry] table naming `rank` is ignored.
+      geometry: { form: 'pair', latitude: 'lat', longitude: 'lng' },
+    });
+    expect(places.policy).toEqual({
+      submissions: { mode: 'submission', allow: ['create', 'update'] },
+      attachments: { maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3 },
     });
     expect(places.schema.properties.rank).toEqual({ type: 'integer' });
     expect(places.error).toBeUndefined();
+    const zones = body.sheets.find((s: { name: string }) => s.name === 'zones');
+    expect(zones.geometry).toEqual({ form: 'field', field: 'area', format: 'geometry-polygon' });
+  });
+
+  it('a leftover [gitsheet.geometry] table is ignored, not an error', async () => {
+    const body = json(await get('/v0/sheets'));
     const notes = body.sheets.find((s: { name: string }) => s.name === 'notes');
-    expect(notes).toMatchObject({ schema: null, policy: { submissions: null, attachments: null, geometry: null } });
+    // Its table is malformed by the old rules (no longitude); it is simply not read.
+    expect(notes).toEqual({
+      name: 'notes',
+      root: 'notes',
+      path: '${{ id }}',
+      format: 'toml',
+      schema: null,
+      implements: [],
+      geometry: null,
+      policy: { submissions: null, attachments: null },
+    });
   });
 
   it('a config that fails to open is listed with its error in place of schema and policy', async () => {
@@ -168,6 +186,7 @@ describe('GET /v0/sheets', () => {
     expect(broken.error.message).toMatch(/propertees/);
     expect(broken).not.toHaveProperty('schema');
     expect(broken).not.toHaveProperty('policy');
+    expect(broken).not.toHaveProperty('geometry');
     expect(broken).toMatchObject({ root: 'broken', path: '${{ id }}' });
   });
 
@@ -175,14 +194,21 @@ describe('GET /v0/sheets', () => {
     const body = json(await get('/v0/sheets'));
     const odd = body.sheets.find((s: { name: string }) => s.name === 'odd');
     expect(odd.error.code).toBe('config_invalid');
-    expect(odd.error.message).toMatch(/gitsheet\.geometry\.point\.longitude/);
+    expect(odd.error.message).toMatch(/gitsheet\.submissions\.mode/);
     expect(odd).not.toHaveProperty('policy');
     expect(odd.schema).toMatchObject({ type: 'object' });
+    expect(odd.geometry).toEqual({ form: 'pair', latitude: 'y', longitude: 'x' });
     const records = await get('/v0/sheets/odd/records');
     expect(records.statusCode).toBe(200);
     expect(json(records).records).toEqual([{ path: 'o1', record: { id: 'o1' } }]);
-    // The geometry hint is unknowable there.
-    expectProblem(await get('/v0/sheets/odd/records?format=geojson'), 500, 'config_invalid');
+    // Geometry is the library's, so a malformed policy table does not affect GeoJSON.
+    const geo = await get('/v0/sheets/odd/records?format=geojson');
+    expect(geo.statusCode).toBe(200);
+    expect(json(geo).features).toEqual([{ type: 'Feature', id: 'o1', geometry: null, properties: { id: 'o1' } }]);
+  });
+
+  it('geojson on a sheet whose config does not open is config_invalid', async () => {
+    expectProblem(await get('/v0/sheets/broken/records?format=geojson'), 500, 'config_invalid');
   });
 });
 
@@ -339,9 +365,56 @@ describe('GET /v0/sheets/{sheet}/records', () => {
       expect(byId['water/w2'].geometry).toBeNull(); // latitude 91
     });
 
-    it('geojson on a sheet without [gitsheet.geometry] is request_invalid', async () => {
-      const body = expectProblem(await get('/v0/sheets/notes/records?format=geojson'), 400, 'request_invalid');
-      expect(body.detail).toMatch(/gitsheet\.geometry/);
+    it('geojson is the library encoder\'s text, one feature per line, ending in a newline', async () => {
+      const res = await get('/v0/sheets/places/records?format=geojson');
+      const lines = res.body.split('\n');
+      expect(lines[0]).toBe('{"type":"FeatureCollection","features":[');
+      expect(lines.slice(-2)).toEqual([']}', '']);
+      expect(lines).toHaveLength(5 + 3);
+      // The same features as the library's own sheet.queryGeoJSON() at the commit.
+      const repo = await openRepo({ gitDir: fx.gitDir });
+      const sheet = (await repo.openSheets({ ref: fx.second }))['places']!;
+      let text = '';
+      for await (const chunk of sheet.queryGeoJSON()) text += chunk;
+      const byId = (fc: { features: Array<{ id: string }> }) =>
+        Object.fromEntries(fc.features.map((f) => [f.id, f]));
+      expect(byId(json(res))).toEqual(byId(JSON.parse(text)));
+      // In record-path order, which is the route's default sort.
+      expect(json(res).features.map((f: { id: string }) => f.id)).toEqual([
+        'bathroom/b1',
+        'food/f1',
+        'food/f2',
+        'water/w1',
+        'water/w2',
+      ]);
+    });
+
+    it('geojson follows the route\'s filter, sort and paging', async () => {
+      const res = await get('/v0/sheets/places/records?format=geojson&filter=rank>=2&sort=-rank&perPage=2');
+      expect(res.headers['gitsheets-total-count']).toBe('4');
+      expect(json(res).features.map((f: { id: string }) => f.id)).toEqual(['food/f1', 'food/f2']);
+      const empty = await get('/v0/sheets/places/records?format=geojson&filter=kind=none');
+      expect(empty.body).toBe('{"type":"FeatureCollection","features":[]}\n');
+    });
+
+    it('geojson, field form: the geometry field leaves properties; a big integer is exact', async () => {
+      const res = await get('/v0/sheets/zones/records?format=geojson');
+      expect(res.statusCode).toBe(200);
+      const features = json(res).features;
+      expect(features.map((f: { id: string }) => f.id)).toEqual(['z1', 'z2', 'z3']);
+      expect(features[0].geometry).toEqual({
+        type: 'Polygon',
+        coordinates: [[[-75.2, 39.9], [-75.1, 39.9], [-75.1, 40], [-75.2, 39.9]]],
+      });
+      expect(Object.keys(features[0].properties).sort()).toEqual(['id', 'population']);
+      expect(res.body).toContain(`"population":${BIG}`);
+      expect(features[1]).toEqual({ type: 'Feature', id: 'z2', geometry: null, properties: { id: 'z2' } }); // not a GeoJSON type
+      expect(features[2]).toEqual({ type: 'Feature', id: 'z3', geometry: null, properties: { id: 'z3' } });
+    });
+
+    it('geojson on a sheet that marks no geometry is the library\'s geometry_undeclared', async () => {
+      const body = expectProblem(await get('/v0/sheets/notes/records?format=geojson'), 400, 'geometry_undeclared');
+      expect(body.detail).toMatch(/marks no geometry/);
     });
   });
 });

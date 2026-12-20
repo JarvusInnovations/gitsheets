@@ -4,7 +4,7 @@
 
 import { ConfigError } from 'gitsheets';
 
-import type { AttachmentsPolicy, GeometryPolicy, SheetPolicy, SubmissionsPolicy } from './types.js';
+import type { AttachmentsPolicy, SheetPolicy, SubmissionsPolicy } from './types.js';
 
 /** The types `/v0` accepts, their extensions and first bytes (§ [gitsheet.attachments]). */
 export const ATTACHMENT_TYPES: Readonly<Record<string, readonly string[]>> = {
@@ -70,28 +70,15 @@ function readAttachments(configPath: string, raw: unknown): AttachmentsPolicy | 
   return { maxSize: Number(maxSize), types: [...new Set(types as string[])], maxCount: Number(maxCount) };
 }
 
-function readGeometry(configPath: string, raw: unknown): GeometryPolicy | null {
-  if (raw === undefined) return null;
-  if (!isTable(raw)) throw invalid(configPath, 'geometry', 'must be a table');
-  unknownKeys(configPath, 'geometry', raw, ['point']);
-  const { point } = raw;
-  if (!isTable(point)) throw invalid(configPath, 'geometry.point', 'must be a table of latitude and longitude');
-  unknownKeys(configPath, 'geometry.point', point, ['latitude', 'longitude']);
-  const { latitude, longitude } = point;
-  const fieldName = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
-  if (!fieldName(latitude)) throw invalid(configPath, 'geometry.point.latitude', 'must be a field name');
-  if (!fieldName(longitude)) throw invalid(configPath, 'geometry.point.longitude', 'must be a field name');
-  return { point: { latitude, longitude } };
-}
-
 /**
- * Read the three policy tables from a config's raw `[gitsheet]` table. A
- * malformed table is `ConfigError` (`config_invalid`) naming the key.
+ * Read the policy tables from a config's raw `[gitsheet]` table. A malformed
+ * table is `ConfigError` (`config_invalid`) naming the key. Every other key
+ * is ignored, a leftover `[gitsheet.geometry]` table included: geometry is
+ * the library's (specs/api/http.md § Geometry is not policy).
  */
 export function readPolicy(configPath: string, gitsheet: Record<string, unknown>): SheetPolicy {
   return {
     submissions: readSubmissions(configPath, gitsheet['submissions']),
     attachments: readAttachments(configPath, gitsheet['attachments']),
-    geometry: readGeometry(configPath, gitsheet['geometry']),
   };
 }

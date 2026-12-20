@@ -91,8 +91,24 @@ const policy = {
   properties: {
     submissions: { anyOf: [{ type: 'null' }, openObject] },
     attachments: { anyOf: [{ type: 'null' }, openObject] },
-    geometry: { anyOf: [{ type: 'null' }, openObject] },
   },
+} as const;
+
+/** The library's effective geometry (specs/behaviors/geometry.md § Effective geometry). */
+const sheetGeometry = {
+  anyOf: [
+    { type: 'null' },
+    {
+      type: 'object',
+      required: ['form', 'field'],
+      properties: { form: { type: 'string', enum: ['field'] }, field: { type: 'string' }, format: { type: 'string' } },
+    },
+    {
+      type: 'object',
+      required: ['form', 'latitude', 'longitude'],
+      properties: { form: { type: 'string', enum: ['pair'] }, latitude: { type: 'string' }, longitude: { type: 'string' } },
+    },
+  ],
 } as const;
 
 const sheetListing = {
@@ -105,6 +121,7 @@ const sheetListing = {
     format: { type: 'string' },
     schema: { anyOf: [{ type: 'null' }, openObject] },
     implements: { type: 'array', items: { type: 'string' } },
+    geometry: sheetGeometry,
     policy,
     error: {
       type: 'object',

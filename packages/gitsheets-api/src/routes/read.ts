@@ -3,7 +3,7 @@
 import { Readable } from 'node:stream';
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ConfigError, NotFoundError, RefError, Template } from 'gitsheets';
+import { ConfigError, noGeometryMessage, NotFoundError, RefError, Template, type GeometryDeclaration } from 'gitsheets';
 
 import { NO_STORE, isImmutableRef, readEtag, readHeaders } from '../caching.js';
 import { ApiError, toJson } from '../errors.js';
@@ -211,16 +211,16 @@ export async function readRoutes(app: FastifyInstance, deps: ReadDeps): Promise<
       const commit = await resolveRead(backend, reply, q.ref);
       const listing = await findSheet(backend, commit, sheet);
 
-      let geometry = null;
+      // GeoJSON needs the sheet's effective geometry, known before any record
+      // is read (specs/behaviors/geometry.md § GeoJSON). A malformed policy
+      // table does not hide it; a config that did not open does.
+      let geometry: GeometryDeclaration | null = null;
       if (format === 'geojson') {
-        if (!('policy' in listing) || listing.policy === undefined) {
-          // The config, or its policy tables, did not open: the hint is unknowable.
+        if (listing.geometry === undefined) {
           throw new ConfigError('config_invalid', listing.error?.message ?? `${sheet}: config is invalid`);
         }
-        geometry = listing.policy.geometry;
-        if (geometry === null) {
-          throw new ApiError('request_invalid', `format=geojson needs a [gitsheet.geometry] table on ${sheet}.`);
-        }
+        geometry = listing.geometry;
+        if (geometry === null) throw new ConfigError('geometry_undeclared', noGeometryMessage(sheet));
       }
 
       const known = knownFields(listing);

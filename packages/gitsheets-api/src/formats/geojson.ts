@@ -1,35 +1,33 @@
-// `format=geojson`: an RFC 7946 FeatureCollection, geometry from the sheet's
-// `[gitsheet.geometry]` point hint. See specs/api/http.md § [gitsheet.geometry].
+// `format=geojson`: an RFC 7946 FeatureCollection from the library's encoder,
+// under the sheet's effective geometry. See specs/api/http.md § Formats and
+// specs/behaviors/geometry.md § GeoJSON.
+//
+// The route has already filtered, sorted and paged the records, and holds
+// each record's path beside it, so each is encoded with the library's
+// `toGeoJSONFeature` (id: the path). The collection is framed exactly as the
+// library's `encodeGeoJSON` frames it (one feature per line), ends with a
+// newline as `git sheet query --format=geojson` does, and is written
+// with the API's `toJson`, so an integer beyond 2^53 (a BigInt from the
+// binding) is written exactly instead of failing the response.
 
 import type { Readable } from 'node:stream';
 
+import { toGeoJSONFeature, type GeometryDeclaration } from 'gitsheets';
+
 import { toJson } from '../errors.js';
-import type { GeometryPolicy } from '../wire.js';
 import { linesStream, type Entry } from './lines.js';
 
-function coordinate(v: unknown, limit: number): number | null {
-  const n = typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : NaN;
-  return Number.isFinite(n) && n >= -limit && n <= limit ? n : null;
-}
-
-/** A record's Point, or `null` when either coordinate is missing, not a number, or out of range. */
-export function pointOf(record: Record<string, unknown>, geometry: GeometryPolicy): { type: 'Point'; coordinates: [number, number] } | null {
-  const lat = coordinate(record[geometry.point.latitude], 90);
-  const lng = coordinate(record[geometry.point.longitude], 180);
-  return lat !== null && lng !== null ? { type: 'Point', coordinates: [lng, lat] } : null;
-}
-
-export function geojson(entries: readonly Entry[], geometry: GeometryPolicy): Readable {
+export function geojson(entries: readonly Entry[], geometry: GeometryDeclaration): Readable {
   return linesStream(
     (function* () {
       yield '{"type":"FeatureCollection","features":[';
-      let first = true;
+      let count = 0;
       for (const e of entries) {
-        const feature = { type: 'Feature', id: e.path, geometry: pointOf(e.record, geometry), properties: e.record };
-        yield `${first ? '' : ','}${toJson(feature)}`;
-        first = false;
+        const feature = toGeoJSONFeature(e.record, geometry, { id: e.path });
+        yield `${count === 0 ? '\n' : ',\n'}${toJson(feature)}`;
+        count++;
       }
-      yield ']}\n';
+      yield count === 0 ? ']}\n' : '\n]}\n';
     })(),
   );
 }

@@ -18,6 +18,7 @@ export type {
   SheetError,
   SheetInfo,
   SheetListing,
+  SheetGeometry,
   SheetPolicy,
   Submission,
   SubmissionDetail,

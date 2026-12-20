@@ -1,7 +1,8 @@
-// The three policy tables under [gitsheet] are the API's: the library, `git
-// sheet` and gitsheets-axi read a sheet that carries them exactly as one that
-// does not (specs/api/http.md § Sheet policy config). Two branches differ
-// only in that table set; every reader must give the same answers on both.
+// The policy tables under [gitsheet] are the API's: the library, `git sheet`
+// and gitsheets-axi read a sheet that carries them, and a leftover
+// [gitsheet.geometry] table, exactly as one that does not (specs/api/http.md
+// § Sheet policy config). Two branches differ only in that table set; every
+// reader must give the same answers on both.
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -31,7 +32,7 @@ afterAll(async () => {
   await fx?.cleanup();
 });
 
-describe('a sheet carrying [gitsheet.submissions], [gitsheet.attachments] and [gitsheet.geometry]', () => {
+describe('a sheet carrying [gitsheet.submissions], [gitsheet.attachments] and a leftover [gitsheet.geometry]', () => {
   it('opens and reads in the library exactly as without them', async () => {
     const read = async (branch: string) => {
       const repo = await openRepo({ gitDir: fx.gitDir, branch });

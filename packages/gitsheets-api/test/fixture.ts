@@ -49,9 +49,11 @@ type = 'boolean'
 
 [gitsheet.schema.properties.lat]
 type = 'number'
+x-gitsheets-role = 'latitude'
 
 [gitsheet.schema.properties.lng]
 type = 'number'
+x-gitsheets-role = 'longitude'
 
 [gitsheet.schema.properties.tags]
 type = 'array'
@@ -65,17 +67,25 @@ maxSize = 1_048_576
 types = ['image/jpeg', 'image/png']
 maxCount = 3
 
+# Left over from before geometry was the library's: ignored, though it names other fields.
 [gitsheet.geometry]
-point = { latitude = 'lat', longitude = 'lng' }
+point = { latitude = 'rank', longitude = 'rank' }
 `;
 
-/** No schema, no policy: every field accepted, geojson refused. */
+/**
+ * No schema, no policy: every field accepted, geojson refused (no geometry
+ * marked). Its leftover `[gitsheet.geometry]` table, malformed by the old
+ * rules, is ignored.
+ */
 export const NOTES_CONFIG = `[gitsheet]
 root = 'notes'
 path = '\${{ id }}'
+
+[gitsheet.geometry]
+point = { latitude = 'lat' }
 `;
 
-/** A config that opens, with a malformed policy table. */
+/** A config that opens, with a malformed policy table, and geometry marked. */
 export const ODD_CONFIG = `[gitsheet]
 root = 'odd'
 path = '\${{ id }}'
@@ -87,9 +97,38 @@ required = ['id']
 [gitsheet.schema.properties.id]
 type = 'string'
 
-[gitsheet.geometry]
-point = { latitude = 'lat' }
+[gitsheet.schema.properties.y]
+type = 'number'
+x-gitsheets-role = 'latitude'
+
+[gitsheet.schema.properties.x]
+type = 'number'
+x-gitsheets-role = 'longitude'
+
+[gitsheet.submissions]
+mode = 'sometimes'
 `;
+
+/** The field form: one property holds a GeoJSON geometry. */
+export const ZONES_CONFIG = `[gitsheet]
+root = 'zones'
+path = '\${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id']
+
+[gitsheet.schema.properties.id]
+type = 'string'
+
+[gitsheet.schema.properties.area]
+type = 'object'
+format = 'geometry-polygon'
+x-ogc-role = 'primary-geometry'
+`;
+
+/** An integer beyond 2^53, which the binding surfaces as a BigInt. */
+export const BIG = 9_007_199_254_740_993n;
 
 /** A config the library refuses: an unknown schema keyword (strict mode). */
 export const BROKEN_CONFIG = `[gitsheet]
@@ -126,6 +165,7 @@ export async function makeFixture(opts: FixtureOptions = {}): Promise<Fixture> {
     tx.writeFile('.gitsheets/places.toml', PLACES_CONFIG);
     tx.writeFile('.gitsheets/notes.toml', NOTES_CONFIG);
     tx.writeFile('.gitsheets/odd.toml', ODD_CONFIG);
+    tx.writeFile('.gitsheets/zones.toml', ZONES_CONFIG);
     if (opts.broken === true) tx.writeFile('.gitsheets/broken.toml', BROKEN_CONFIG);
     const places = await tx.sheet('places');
     await places.upsert({ slug: 'w1', kind: 'water', name: `Fountain ${label}`, rank: 2, open: true, lat: 39.95, lng: -75.16, tags: ['a'] });
@@ -135,6 +175,14 @@ export async function makeFixture(opts: FixtureOptions = {}): Promise<Fixture> {
     await notes.upsert({ id: 'n1', text: 'hello, "world"', at: new Date('2026-01-02T03:04:05Z'), nested: { a: [1, 2] } });
     const odd = await tx.sheet('odd');
     await odd.upsert({ id: 'o1' });
+    const zones = await tx.sheet('zones');
+    await zones.upsert({
+      id: 'z1',
+      area: { type: 'Polygon', coordinates: [[[-75.2, 39.9], [-75.1, 39.9], [-75.1, 40], [-75.2, 39.9]]] },
+      population: BIG,
+    });
+    await zones.upsert({ id: 'z2', area: { type: 'Circle', radius: 3 } });
+    await zones.upsert({ id: 'z3' });
   });
   await git('tag', 'v1', first.commitHash!);
 

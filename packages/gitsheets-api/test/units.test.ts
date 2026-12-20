@@ -76,19 +76,23 @@ describe('sorting', () => {
 });
 
 describe('readPolicy', () => {
-  it('reads the three tables, with the allow default', () => {
+  it('reads the two tables, with the allow default', () => {
     expect(
       readPolicy('.gitsheets/x.toml', {
         submissions: { mode: 'direct' },
         attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1 },
-        geometry: { point: { latitude: 'y', longitude: 'x' } },
       }),
     ).toEqual({
       submissions: { mode: 'direct', allow: ['create', 'update'] },
       attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1 },
-      geometry: { point: { latitude: 'y', longitude: 'x' } },
     });
-    expect(readPolicy('.gitsheets/x.toml', {})).toEqual({ submissions: null, attachments: null, geometry: null });
+    expect(readPolicy('.gitsheets/x.toml', {})).toEqual({ submissions: null, attachments: null });
+  });
+
+  it('ignores a leftover [gitsheet.geometry] table, well-formed or not', () => {
+    for (const geometry of [{ point: { latitude: 'y', longitude: 'x' } }, { point: { latitude: 'y' } }, 'nonsense']) {
+      expect(readPolicy('.gitsheets/x.toml', { geometry })).toEqual({ submissions: null, attachments: null });
+    }
   });
 
   it('refuses a wrong type, an unknown key and a missing required key with config_invalid naming the key', () => {
@@ -101,8 +105,6 @@ describe('readPolicy', () => {
       [{ attachments: { maxSize: 1, types: ['image/gif'], maxCount: 1 } }, /attachments\.types/],
       [{ attachments: { maxSize: 1, types: [], maxCount: 1 } }, /attachments\.types/],
       [{ attachments: { maxSize: 0, types: ['image/png'], maxCount: 1 } }, /attachments\.maxSize/],
-      [{ geometry: { point: { latitude: 'y' } } }, /geometry\.point\.longitude/],
-      [{ geometry: { line: {} } }, /geometry\.line/],
     ];
     for (const [table, key] of cases) {
       let err: unknown;

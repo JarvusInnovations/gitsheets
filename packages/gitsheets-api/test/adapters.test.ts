@@ -331,7 +331,8 @@ describe('the client', () => {
     expect(await api.ref('v1')).toEqual({ ref: 'v1', commit: fx.first });
     const sheets = await api.sheets({ ref: 'v1' });
     expect(sheets.commit).toBe(fx.first);
-    expect(sheets.sheets.map((s) => s.name)).toEqual(['notes', 'odd', 'places']);
+    expect(sheets.sheets.map((s) => s.name)).toEqual(['notes', 'odd', 'places', 'zones']);
+    expect(sheets.sheets.find((s) => s.name === 'places')?.geometry).toEqual({ form: 'pair', latitude: 'lat', longitude: 'lng' });
 
     const page = await api.records<{ name: string }>('places', { filter: ['kind=water'], sort: '-rank', perPage: 1 });
     expect(page).toMatchObject({ total: 2, perPage: 1, records: [{ path: 'water/w2', record: { name: 'Spring A' } }] });
@@ -344,6 +345,7 @@ describe('the client', () => {
     const geo = await api.recordsGeojson('places', { ref: 'v1' });
     expect(geo.type).toBe('FeatureCollection');
     expect(geo.features).toHaveLength(3);
+    expect(geo.features.find((f) => f.id === 'food/f1')?.geometry).toEqual({ type: 'Point', coordinates: [-75.2, 39.96] });
     expect(geo.commit).toBe(fx.first);
 
     const one = await api.record('places', 'water/w1');

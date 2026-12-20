@@ -24,24 +24,42 @@ export interface AttachmentsPolicy {
   maxCount: number;
 }
 
-export interface GeometryPolicy {
-  point: { latitude: string; longitude: string };
-}
-
-/** The three policy tables under `[gitsheet]`, each `null` when absent (§ Sheet policy config). */
+/** The policy tables under `[gitsheet]`, each `null` when absent (§ Sheet policy config). */
 export interface SheetPolicy {
   submissions: SubmissionsPolicy | null;
   attachments: AttachmentsPolicy | null;
-  geometry: GeometryPolicy | null;
 }
+
+/**
+ * A sheet's effective geometry, as the library's `sheet.geometry()` reports
+ * it (specs/behaviors/geometry.md § Effective geometry). The same shape as
+ * the library's `GeometryDeclaration`, spelled here so the browser client
+ * does not import the library's types.
+ */
+export type SheetGeometry =
+  | { form: 'field'; field: string; format?: string }
+  | { form: 'pair'; latitude: string; longitude: string };
+
+/** `[longitude, latitude]` or `[longitude, latitude, altitude]`, WGS 84 degrees. */
+export type GeoJSONPosition = [number, number] | [number, number, number];
+
+/** An RFC 7946 geometry, as the library's encoder writes it (`type` first). */
+export type GeoJSONGeometry =
+  | { type: 'Point'; coordinates: GeoJSONPosition }
+  | { type: 'MultiPoint'; coordinates: GeoJSONPosition[] }
+  | { type: 'LineString'; coordinates: GeoJSONPosition[] }
+  | { type: 'MultiLineString'; coordinates: GeoJSONPosition[][] }
+  | { type: 'Polygon'; coordinates: GeoJSONPosition[][] }
+  | { type: 'MultiPolygon'; coordinates: GeoJSONPosition[][][] }
+  | { type: 'GeometryCollection'; geometries: GeoJSONGeometry[] };
 
 /**
  * One sheet at a commit, as `GET /v0/sheets` lists it.
  *
- * A sheet whose config fails to open carries `error` in place of `schema`
- * and `policy`, with whatever of `root`, `path`, `format` and `implements`
- * its raw config gave. A sheet whose config opens but one of whose policy
- * tables is malformed carries `error` in place of `policy` only.
+ * A sheet whose config fails to open carries `error` in place of `schema`,
+ * `geometry` and `policy`, with whatever of `root`, `path`, `format` and
+ * `implements` its raw config gave. A sheet whose config opens but one of
+ * whose policy tables is malformed carries `error` in place of `policy` only.
  */
 export interface SheetInfo {
   name: string;
@@ -58,6 +76,8 @@ export interface SheetInfo {
   schema: object | null;
   /** Declared contract names (behaviors/contracts.md). */
   implements: string[];
+  /** The library's effective geometry (`sheet.geometry()`); `null` when nothing is marked. */
+  geometry: SheetGeometry | null;
   policy: SheetPolicy;
   error?: never;
 }
@@ -70,6 +90,8 @@ export interface SheetError {
   implements?: string[];
   /** Present when the config itself opened and only a policy table failed. */
   schema?: object | null;
+  /** Present when the config itself opened and only a policy table failed. */
+  geometry?: SheetGeometry | null;
   error: { code: string; message: string };
 }
 

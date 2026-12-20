@@ -19,7 +19,15 @@ import { ApiError } from '../errors.js';
 import { readPolicy } from '../policy.js';
 import { compareCodePoints } from '../query.js';
 import { bundleSchema, composeSchema } from '../schema.js';
-import type { Attachment, AttachmentInfo, Backend, LocalBackendOptions, RecordEntry, SheetInfo, SheetListing } from '../types.js';
+import type {
+  Attachment,
+  AttachmentInfo,
+  Backend,
+  LocalBackendOptions,
+  RecordEntry,
+  SheetInfo,
+  SheetListing,
+} from '../types.js';
 
 /**
  * A branch, tag or commit id as `git check-ref-format` would accept a name
@@ -175,7 +183,8 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
         format: config.format.type as SheetInfo['format'],
         schema: composeSchema(ownSchema, contracts) as object | null,
         implements: partial.implements,
-        policy: { submissions: null, attachments: null, geometry: null },
+        geometry: await sheet.geometry(),
+        policy: { submissions: null, attachments: null },
       };
     } catch (err) {
       return { ...partial, error: errorOf(err) };

@@ -3,6 +3,7 @@
 // See specs/api/http.md § Exports.
 
 import type {
+  GeoJSONGeometry,
   HealthBody,
   Problem,
   RecordBody,
@@ -57,7 +58,7 @@ export interface FeatureCollection<R = Record<string, unknown>> {
   features: Array<{
     type: 'Feature';
     id: string;
-    geometry: { type: 'Point'; coordinates: [number, number] } | null;
+    geometry: GeoJSONGeometry | null;
     properties: R;
   }>;
 }
