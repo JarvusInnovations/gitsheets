@@ -133,7 +133,7 @@ GitHub backend and everything else in `specs/deferred.md`.
       `inject()`; a host body parser mounted ahead of the adapter is the
       documented failure, not a silent one. The client's read methods
       round-trip every read route.
-- [ ] The package runs under Bun ≥ 1 as well as Node ≥ 20, the runtimes
+- [x] The package runs under Bun ≥ 1 as well as Node ≥ 20, the runtimes
       `specs/architecture.md` states; no existing test or CI job runs the
       native addon under Bun, so this is checked here, not assumed.
 - [ ] `npm run build`, `npm run type-check` and `npm test` pass for the
@@ -185,8 +185,12 @@ GitHub backend and everything else in `specs/deferred.md`.
   `…/records/{path}` and `…/records/{path}/attachments/{name}`; the document
   adds the second path by hand beside the generated first. It is OpenAPI
   3.1 (nullable types as type arrays).
-- **Unchecked: Bun.** Not run here: the host has no Bun, and installing it was
-  out of bounds for this build. Still open.
+- **Bun, checked on 2026-12-20 with Bun 1.5.0.** The built `gitsheets-api
+  serve` ran under `bun` against a bare clone of a 1,029-record repository:
+  health, the sheet listing, the full NDJSON and GeoJSON reads and a filtered
+  read all answered as under Node, and it shut down with exit 0. The package's
+  120 tests also pass with `bun --bun x vitest run`. No CI job runs under Bun
+  yet, so this is a one-time check, not a standing one.
 - **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
   `npm test` pass for the whole workspace (674 library, 195 axi, 120 api
   tests, napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
