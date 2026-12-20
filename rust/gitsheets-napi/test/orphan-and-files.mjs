@@ -184,6 +184,60 @@ test('mergeSheets field-merges a record changed on both sides and writes it cano
   }
 });
 
+test('mergeSheets: fastForward false writes a merge commit with trailers; a dangling reference is refused', () => {
+  const { dir, gitDir } = setupRepo();
+  try {
+    const seed = CoreTransaction.begin(gitDir, opts('orgs'));
+    seed.writeFile('.gitsheets/orgs.toml', "[gitsheet]\npath = '${{ slug }}'\nroot = 'orgs'\n");
+    seed.writeFile('.gitsheets/members.toml', "[gitsheet]\npath = '${{ slug }}'\nroot = 'members'\n\n[gitsheet.fields.org]\nreference = { sheet = 'orgs' }\n");
+    seed.writeFile('orgs/city.toml', 'slug = "city"\n');
+    const base = seed.finalize().commitHash;
+    const t = CoreTransaction.begin(gitDir, opts('theirs', { parent: base, branch: 'import' }));
+    t.writeFile('members/jane.toml', 'org = "city"\nslug = "jane"\n');
+    const theirs = t.finalize().commitHash;
+    const trailers = [
+      { key: 'Action', value: 'submission.accept' },
+      { key: 'Subject-Id', value: 'jane' },
+      { key: 'Subject-Id', value: 'bob' },
+    ];
+    const base_opts = { ours: 'main', theirs: 'import', timeSeconds: 1_700_000_000, offsetMinutes: 0, author: { name: 'M', email: 'm@x.org' } };
+
+    const dry = mergeSheets(gitDir, { ...base_opts, fastForward: false, commit: false });
+    assert.equal(dry.outcome, 'dry-run');
+    assert.deepEqual(dry.issues, []);
+    const r = mergeSheets(gitDir, { ...base_opts, fastForward: false, message: 'Accept', trailers });
+    assert.equal(r.outcome, 'merged');
+    assert.deepEqual(git(dir, 'rev-list', '--parents', '-n', '1', r.commit).trim().split(/\s+/).slice(1), [base, theirs]);
+    assert.equal(git(dir, 'log', '-1', '--format=%B', r.commit), 'Accept\n\nAction: submission.accept\nSubject-Id: jane\nSubject-Id: bob\n\n');
+    assert.equal(git(dir, 'rev-parse', 'main').trim(), r.commit);
+
+    // A raw commit outside the pass: bob names an org that does not exist.
+    const raw = CoreTransaction.begin(gitDir, opts('raw', { parent: 'import' }));
+    raw.writeFile('members/bob.toml', 'org = "nobody"\nslug = "bob"\n');
+    assert.throws(() => raw.finalize(), (err) => err.code === 'reference_unresolved');
+    const blob = writeBlob(gitDir, Buffer.from('org = "nobody"\nslug = "bob"\n'));
+    const env = { ...process.env, GIT_INDEX_FILE: join(gitDir, 'raw-index') };
+    const plumb = (...args) => execFileSync('git', ['-C', dir, ...args], { env }).toString().trim();
+    plumb('read-tree', 'import');
+    plumb('update-index', '--add', '--cacheinfo', `100644,${blob},members/bob.toml`);
+    const dangling = plumb('commit-tree', plumb('write-tree'), '-p', 'import', '-m', 'raw bob');
+    execFileSync('git', ['-C', dir, 'update-ref', 'refs/heads/import', dangling]);
+    const before = git(dir, 'rev-parse', 'main').trim();
+    assert.throws(
+      () => mergeSheets(gitDir, base_opts),
+      (err) => err.code === 'reference_unresolved' && err.issues[0].record === 'bob' && err.issues[0].value === 'nobody',
+    );
+    assert.equal(git(dir, 'rev-parse', 'main').trim(), before);
+    const report = mergeSheets(gitDir, { ...base_opts, commit: false });
+    assert.equal(report.outcome, 'dry-run');
+    assert.equal(report.issues.length, 1);
+    assert.equal(report.issues[0].source, 'reference');
+    assert.throws(() => mergeSheets(gitDir, { ...base_opts, trailers: [{ key: 'bad key', value: 'v' }] }), (err) => err.code === 'trailer_invalid');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('readFile sees a file staged earlier in the transaction', () => {
   const { dir, gitDir } = setupRepo();
   try {

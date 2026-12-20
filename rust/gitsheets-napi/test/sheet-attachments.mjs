@@ -313,3 +313,54 @@ test('diffRecords detects a moved record as renamed, matching git diff-tree -M',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── attachment policy (specs/behaviors/attachments.md "Attachment policy") ──
+
+test('a sheet policy refuses a mistyped, oversized or surplus attachment at the boundary', () => {
+  const { dir, gitDir } = setupRepo();
+  try {
+    writeFileSync(
+      join(dir, '.gitsheets/users.toml'),
+      `${CONFIG}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\n`,
+    );
+    execFileSync('git', ['-C', dir, 'commit', '-q', '-am', 'policy']);
+    const png = writeBlob(gitDir, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const big = writeBlob(gitDir, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9)]));
+    const tx = CoreTransaction.begin(gitDir, defaultOpts('policy'));
+    try {
+      tx.openSheet('users', '.gitsheets/users.toml', '.', '');
+      tx.prepareUpsert('users', { slug: 'jane' });
+      tx.stageUpsert('users');
+      const refused = (fn) => {
+        try {
+          fn();
+        } catch (err) {
+          return err;
+        }
+        throw new Error('expected a refusal');
+      };
+      let err = refused(() => tx.setAttachment('users', 'jane', 'a.gif', png));
+      assert.equal(err.code, 'attachment_type_refused');
+      assert.equal(err.status, 415);
+      assert.equal(err.gitsheetsClass, 'ValidationError');
+      assert.deepEqual(err.issues, [
+        { path: ['a.gif'], message: 'a.gif: its extension gives no allowed type (allowed: image/png)', source: 'attachment', code: 'types', record: 'jane' },
+      ]);
+      err = refused(() => tx.setAttachment('users', 'jane', 'big.png', big));
+      assert.equal(err.code, 'attachment_too_large');
+      assert.equal(err.status, 413);
+      tx.setAttachment('users', 'jane', 'a.png', png);
+      err = refused(() => tx.setAttachments('users', 'jane', { 'b.png': png }));
+      assert.equal(err.code, 'attachment_count_exceeded');
+      assert.equal(err.status, 422);
+      tx.setAttachment('users', 'jane', 'a.png', png); // replacing never fails the count
+      assert.deepEqual(tx.getAttachments('users', 'jane').map((e) => e.name), ['a.png']);
+      tx.finalize();
+    } catch (err) {
+      tx.discard();
+      throw err;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
