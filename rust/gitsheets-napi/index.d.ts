@@ -454,6 +454,16 @@ export interface JsAttachmentEntry {
   name: string
   hash: string
 }
+/**
+ * One attachment as `CoreTransaction.setAttachments` stored it: the blob
+ * placed (the stripped bytes when the sheet's policy stripped them) and its
+ * size (specs/behaviors/attachments.md "What a write stores and reports").
+ */
+export interface JsStoredAttachment {
+  name: string
+  hash: string
+  size: number
+}
 /** `materialize()`'s result: the rollup record paths written and deleted. */
 export interface JsMaterializeOutcome {
   recomputed: Array<string>
@@ -800,11 +810,16 @@ export declare class CoreTransaction {
    * Stage attachments for a record *(mutating)*: place each `name → blobHash`
    * at `<recordPath>/<name>` in this transaction's live tree, so the record
    * and its attachments commit atomically. Write the blob first with the
-   * top-level `writeBlob`. Marks the transaction mutated.
+   * top-level `writeBlob`. Marks the transaction mutated. Returns what was
+   * stored per name — under a policy that strips metadata, the stripped
+   * blob, whose hash differs from the one given.
    */
-  setAttachments(name: string, recordPath: string, attachments: Record<string, string>): void
-  /** Stage a single attachment *(mutating)* — sugar over [`Self::set_attachments`]. */
-  setAttachment(name: string, recordPath: string, attachmentName: string, blobHash: string): void
+  setAttachments(name: string, recordPath: string, attachments: Record<string, string>): Array<JsStoredAttachment>
+  /**
+   * Stage a single attachment *(mutating)* — sugar over [`Self::set_attachments`].
+   * Returns the stored blob.
+   */
+  setAttachment(name: string, recordPath: string, attachmentName: string, blobHash: string): JsStoredAttachment
   /**
    * Stage a raw file at `path` in this transaction's private tree
    * *(mutating)* — the public `tx.writeFile` (specs/api/transaction.md
