@@ -162,6 +162,7 @@ Notes:
 - `$data` references (a schema referencing another field's runtime value) are **disabled** — a `[gitsheet.schema]` containing `$data` fails to compile with `ConfigError('config_invalid')`.
 - Reads don't validate. Only writes.
 - Default values from `default:` apply on write if the field is unset.
+- **Geometry**: `x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }` (two `type = 'number'` properties) or `{ field = 'shape' }` (a `type = 'object'` property holding a GeoJSON geometry) at the root of `[gitsheet.schema]` or a contract. Asserts coordinate ranges on write (fields stay optional), and enables `query --format=geojson` / `sheet.queryGeoJSON()`. The only non-Draft-07 keyword strict mode accepts, and only at the root.
 
 ## `[gitsheet.fields.<name>]`
 

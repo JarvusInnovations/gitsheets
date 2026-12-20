@@ -202,6 +202,13 @@ Provenance (where a contract was adopted from) lives in
 `.gitsheets/contracts/sources.toml` — tool-managed, non-load-bearing; validation
 and identity depend only on the vendored bytes.
 
+## Geometry
+
+A contract may declare where its records' coordinates are with
+`x-gitsheets-geometry` at its root ([Geometry and GeoJSON](geometry.md)). The
+declaration is part of the contract's bytes, so every sheet implementing the
+contract validates coordinates the same way and can be read as GeoJSON.
+
 ## Reference
 
 - CLI: [`gitsheets contracts`](cli.md#git-sheet-contracts-subcommand)

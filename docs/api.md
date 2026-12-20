@@ -132,6 +132,8 @@ const store = await openStore(repo, {
 | `sheet.refresh()` | Rebind this sheet's read snapshot to the default branch's current tree (out-of-band movement; own commits auto-refresh) |
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
 | `sheet.checkRecords()` | `Promise<ValidationIssue[]>` — every schema failure and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing |
+| `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` — the sheet's `x-gitsheets-geometry` declaration, from its schema or contracts ([Geometry and GeoJSON](geometry.md)) |
+| `sheet.queryGeoJSON(filter?, opts?)` | `AsyncGenerator<string>` — the matching records as one GeoJSON `FeatureCollection`, in text chunks; `opts` adds `fields`, `limit` and `onInvalidGeometry` to `query`'s. `ConfigError('geometry_undeclared')` when the sheet declares no geometry |
 | `sheet.normalizeRecord(record)` | `Promise<T>` — canonical form, no write: the core's normalization of the marshalled record (array order and key order exactly as a write commits them; `null` keys dropped; unrepresentable values throw `ValidationError`) |
 
 ### Writing

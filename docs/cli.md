@@ -155,6 +155,7 @@ gitsheets query users --filter status=active --filter project_id=p1
 gitsheets query users --fields slug email --limit 100
 gitsheets query users --format=csv --fields slug email
 gitsheets query users --format=toml > users.toml
+gitsheets query places --format=geojson > places.geojson
 ```
 
 Flags:
@@ -162,11 +163,13 @@ Flags:
 - `--filter <field>=<value>` (repeatable) — equality filter. `field>=value`, `field<=value`, `field>value`, `field<value` build a range entry on the field (several bounds on one field merge into one range). Values are strings; an ISO 8601 value compares chronologically against datetime fields, and a range on a date-bucket path field prunes the tree walk — e.g. `--filter 'publishedAt>=2026-01-01' --filter 'publishedAt<2026-04-01'`.
 - `--fields <name>...` — output column subset (order preserved)
 - `--limit <n>`
-- `--format <json|csv|tsv|toml>` — output format. Default `json` (newline-delimited).
+- `--format <json|csv|tsv|toml|geojson>` — output format. Default `json` (newline-delimited).
 - `--headers` / `--no-headers` — emit a header row for CSV/TSV. Default `true`.
 - `--body` / `--no-body` — for content-typed (markdown/mdx) sheets, include or suppress the body field in the output. Default `true`. Use `--no-body` for bulk metadata pipelines on large bodies. No effect on TOML sheets.
 
 TOML output emits a `[[records]]` array of tables, round-trippable through `upsert --format=toml`.
+
+GeoJSON output is one RFC 7946 `FeatureCollection` for a sheet whose schema or contract declares its geometry ([Geometry and GeoJSON](geometry.md)); `--fields` projects each feature's `properties`. A sheet with no declaration exits 64 (`geometry_undeclared`).
 
 ### `gitsheets aggregate <sheet>`
 
