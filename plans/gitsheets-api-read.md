@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [gitsheets-api-spec]
 specs:
   - specs/api/http.md
