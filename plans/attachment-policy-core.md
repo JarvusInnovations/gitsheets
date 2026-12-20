@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/attachments.md
@@ -11,6 +11,7 @@ specs:
   - specs/api/axi.md
   - specs/api/python-binding.md
 issues: [356]
+pr: 407
 ---
 
 # Plan: attachment policy enforced by the library

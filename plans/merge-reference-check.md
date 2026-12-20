@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/references.md
@@ -10,6 +10,7 @@ specs:
   - specs/api/python-binding.md
   - specs/deferred.md
 issues: [356]
+pr: 407
 ---
 
 # Plan: the reference pass on repo.merge

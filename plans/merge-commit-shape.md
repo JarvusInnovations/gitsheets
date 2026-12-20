@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/merge.md
@@ -8,6 +8,7 @@ specs:
   - specs/api/cli.md
   - specs/api/python-binding.md
 issues: [356]
+pr: 407
 ---
 
 # Plan: merge commits with trailers and without fast-forward

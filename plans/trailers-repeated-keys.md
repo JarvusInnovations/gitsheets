@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/transactions.md
@@ -9,6 +9,7 @@ specs:
   - specs/api/axi.md
   - specs/api/python-binding.md
 issues: [356]
+pr: 407
 ---
 
 # Plan: repeated trailer keys in transact
@@ -113,7 +114,7 @@ lock); the core re-checks.
       included, and `readCommit` returns the same array.
 - [x] `git interpret-trailers --parse` on the written message lists the same
       pairs in the same order.
-- [ ] The record form writes what it wrote before, byte for byte (an existing
+- [x] The record form writes what it wrote before, byte for byte (an existing
       single-value trailer test passes unchanged, and a commit hash pinned
       before the change is reproduced).
 - [x] A malformed key or value in either form, a non-object array entry, and a
