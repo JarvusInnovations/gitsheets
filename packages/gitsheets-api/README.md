@@ -16,7 +16,7 @@ It is released in lockstep with `gitsheets` (the same version number). Pre-relea
 npm install gitsheets-api fastify
 ```
 
-`fastify` (`^5`) is a peer dependency: your application owns the Fastify instance. `vite` (`>=6`) is an optional peer, needed only for `gitsheets-api/vite`. Node.js 20 or later, or Bun 1 or later.
+`fastify` (`^5`) is a peer dependency: your application owns the Fastify instance. `vite` (`>=6`) is an optional peer, needed only for `gitsheets-api/vite`. Node.js 22 or later, or Bun 1 or later.
 
 ## Use it
 

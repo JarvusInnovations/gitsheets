@@ -182,8 +182,8 @@ export const GENERIC_DETAIL = 'The server could not complete the request. Its lo
 
 /**
  * JSON with BigInt integers written as JSON numbers, exactly, on every
- * supported runtime. `JSON.rawJSON` would do it, but Node 20 lacks it, so
- * one path serves everywhere: each BigInt becomes a placeholder string
+ * supported runtime. `JSON.rawJSON` would do it where the runtime has it;
+ * one path that needs no newer built-in serves everywhere: each BigInt becomes a placeholder string
  * holding a random marker and its digits, and each quoted placeholder in the
  * output is swapped for the bare digits. A placeholder is replaced only when
  * the output holds exactly as many markers as BigInts were written; a
