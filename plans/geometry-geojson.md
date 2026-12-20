@@ -267,16 +267,27 @@ Core work (Rust; see "Status of this branch"):
 
 ## Status of this branch
 
-This branch was prepared on a host with no Rust toolchain, so nothing in
-`rust/` could be built or tested, and none of it is changed. The workspace's
-Node tests run against the published `@gitsheets/core-napi` 0.13.0 binaries,
-whose strict walk rejects `x-gitsheets-geometry` (`config_invalid`). So this
-branch carries the spec, this plan, and the TypeScript side; the core work
-above is not started, and the plan stays `in-progress` until it lands on this
-branch. Until then a sheet or contract carrying the keyword fails to open in
-every binding, and the TypeScript side is exercised against sheets without the
-keyword (the declaration supplied by stubbing `Sheet.geometry()`), plus pure
-unit tests of the encoder and the declaration reader.
+**Paused for a design review (2026-12-20).** The core half was built with a
+Rust toolchain on a later pass: the strict walk accepts `x-gitsheets-geometry`
+at a document root only, a `geometry` module checks the declaration and asserts
+it on records, composition enforces rule 4, `Sheet::geometry` feeds
+`sheetGeometry` (napi), `CoreTransaction.geometry` and `sheet_geometry`
+(Python), `Sheet.geometry()` reads from the core, and `contracts adopt` /
+`verify` validate each effective document at its own root. Core unit tests,
+the napi geometry test and the Node geometry, CLI, contract-journey and axi
+tests pass against a locally built addon; the full suites, clippy and the
+Python tests were not run before the pause.
+
+The review: the current JSON Schema core draft makes `x-`-prefixed keywords
+annotations that must not affect evaluation, and OGC API Features Part 5
+marks a geometry property on the property itself (`x-ogc-role:
+primary-geometry`, `format: geometry-point`). Under that reading the keyword
+should only say where the geometry is, and ranges and geometry shape should be
+ordinary schema. If the author settles there, the assertion half of the core
+work (`geometry::record_problems` and the issues `CompiledSchema::validate`
+appends) goes, the root-only exception becomes "any `x-` keyword is an
+annotation", and the spec's Validation section is rewritten; the declaration
+reader, the accessors, the encoder and the CLI/axi surfaces carry over.
 
 ## Validation
 
