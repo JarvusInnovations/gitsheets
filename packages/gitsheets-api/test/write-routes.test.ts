@@ -919,7 +919,131 @@ describe('authorization on the write routes', () => {
   });
 });
 
+describe('what authorize resolves to', () => {
+  /** A backend that counts every call, over the real one. */
+  const counted = (): { backend: Backend; calls: string[] } => {
+    const calls: string[] = [];
+    const real = localBackend({ gitDir: fx.gitDir });
+    const backend = new Proxy(real, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? (...args: unknown[]) => (calls.push(String(prop)), (v as (...a: unknown[]) => unknown).apply(target, args)) : v;
+      },
+    });
+    return { backend, calls };
+  };
+
+  /** One request per action, each with a body where the route takes one. */
+  const requests = (on: FastifyInstance, id: string) => ({
+    read: () => get('/v0/sheets', on),
+    readSubmissions: () => get('/v0/submissions', on),
+    readSubmission: () => get(`/v0/submissions/${id}`, on),
+    write: () => post('/v0/records', { changes: [{ op: 'upsert', sheet: 'areas', record: { id: 'z' } }] }, {}, on),
+    submit: () => post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 'z' } }] }, {}, on),
+    accept: () => post(`/v0/submissions/${id}/accept`, {}, {}, on),
+    reject: () => post(`/v0/submissions/${id}/reject`, {}, {}, on),
+  });
+
+  it('anything but a well-formed actor is refused for every action: 500, the cause in the log, no backend call, nothing moved', async () => {
+    const open = json(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] })).submission;
+    const tip = await fx.tip();
+    const refs = await fx.refs();
+    const malformed: Array<[unknown, RegExp]> = [
+      [undefined, /: undefined\.$/],
+      [null, /: null\.$/],
+      [true, /: boolean\.$/],
+      ['jane', /: string\.$/],
+      [[], /: an array\.$/],
+      [{}, /: no kind\.$/],
+      [{ kind: 'admin', slug: 'jane' }, /: an unknown kind\.$/],
+      [{ kind: 'person' }, /: a person needs a valid slug\.$/],
+      [{ kind: 'person', slug: '' }, /: a person needs a valid slug\.$/],
+      [{ kind: 'person', slug: 'a b' }, /: a person needs a valid slug\.$/],
+      [{ kind: 'person', slug: 'jane\nAction: forged' }, /: a person needs a valid slug\.$/],
+      [{ kind: 'person', slug: 'jane', grantId: 'g' }, /: a person has no grantId\.$/],
+      [{ kind: 'agent', slug: 'bot', grantId: 'x y' }, /: an invalid grantId\.$/],
+      [{ kind: 'anonymous', slug: 'jane' }, /: an anonymous actor has no slug or grantId\.$/],
+    ];
+    for (const [actor, cause] of malformed) {
+      const { backend, calls } = counted();
+      let log = '';
+      const a = Fastify({ logger: { level: 'error', stream: { write: (line: string) => void (log += line) } } });
+      await a.register(gitsheetsApi, { backend, authorize: async () => actor as never, exposeErrors: true });
+      await a.ready();
+      for (const [action, send] of Object.entries(requests(a, open.id))) {
+        const body = expectProblem(await send(), 500, 'internal_error');
+        expect(body.detail, `${JSON.stringify(actor)} ${action}`).toMatch(cause);
+      }
+      // The log names the cause, never the value.
+      expect(log).toMatch(/authorize returned an invalid actor: /);
+      if (typeof actor === 'string') expect(log).not.toContain('"jane"');
+      expect(calls, JSON.stringify(actor)).toEqual([]);
+      await a.close();
+    }
+    // Without exposeErrors the detail stays generic, as for every 5xx.
+    const quiet = await makeApp({ authorize: async () => undefined as never });
+    expect(expectProblem(await get('/v0/sheets', quiet), 500, 'internal_error').detail).not.toMatch(/actor/);
+    await quiet.close();
+    expect(await fx.tip()).toBe(tip);
+    expect(await fx.refs()).toEqual(refs);
+  });
+
+  it('an anonymous actor may read and submit, never accept or reject: 403 before the body is read or the backend called', async () => {
+    const open = json(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] })).submission;
+    const { backend, calls } = counted();
+    const anon = await makeApp({ backend, authorize: async () => ({ kind: 'anonymous' }) });
+    const r = requests(anon, open.id);
+    const tip = await fx.tip();
+    for (const action of ['accept', 'reject'] as const) {
+      const body = expectProblem(await r[action](), 403, 'not_authorized');
+      expect(body.detail).toBe(`An anonymous actor cannot ${action} a submission.`);
+      // Refused before the body is read: a large body is never parsed.
+      const big = await anon.inject({
+        method: 'POST',
+        url: `/v0/submissions/${open.id}/${action}`,
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: JSON.stringify({ message: 'm'.repeat(1_000_000) }),
+      });
+      expectProblem(big, 403, 'not_authorized');
+    }
+    expect(calls).toEqual([]);
+    expect(await fx.tip()).toBe(tip);
+    expect(json(await get(`/v0/submissions/${open.id}`))).toMatchObject({ status: 'open' });
+    // What an anonymous actor may do still works.
+    expect((await r.read()).statusCode).toBe(200);
+    expect((await r.readSubmissions()).statusCode).toBe(200);
+    expect((await r.readSubmission()).statusCode).toBe(200);
+    expect((await r.submit()).statusCode).toBe(201);
+    // A direct write stays refused by policy (rule 3), after the body is read.
+    expectProblem(await r.write(), 403, 'not_authorized');
+    await anon.close();
+  });
+
+  it('a host authorize that answers anonymous for some requests: its reviewers still accept, under their own name', async () => {
+    const open = json(await post('/v0/submissions', { changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] })).submission;
+    const host = await makeApp({
+      authorize: async (request) => (request.headers['x-reviewer'] === 'kat' ? { kind: 'person', slug: 'kat' } : { kind: 'anonymous' }),
+    });
+    expectProblem(await post(`/v0/submissions/${open.id}/accept`, {}, {}, host), 403, 'not_authorized');
+    const res = await post(`/v0/submissions/${open.id}/accept`, {}, { 'x-reviewer': 'kat' }, host);
+    expect(res.statusCode, res.body).toBe(200);
+    const merged = (await fx.repo.readCommit(json(res).commit))!;
+    expect(merged.author).toMatchObject({ name: 'kat', email: 'kat@noreply.invalid' });
+    expect(merged.trailers).toContainEqual({ key: 'Actor-Slug', value: 'kat' });
+    await host.close();
+  });
+});
+
 describe('the OpenAPI document', () => {
+  it('names 403 on accept and reject', async () => {
+    const doc = json(await get('/v0/openapi.json'));
+    for (const action of ['accept', 'reject']) {
+      const responses = doc.paths[`/v0/submissions/{id}/${action}`].post.responses;
+      expect(responses['403'].description, action).toMatch(/anonymous/);
+      expect(Object.keys(responses)).toEqual(expect.arrayContaining(['200', '403', '4XX', '5XX']));
+    }
+  });
+
   it('describes the write routes, with the envelope as the body', async () => {
     const doc = json(await get('/v0/openapi.json'));
     const write = doc.paths['/v0/records'].post;

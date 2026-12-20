@@ -114,6 +114,27 @@ describe('the write half over each adapter', () => {
     }
   });
 
+  it('createNodeHandler: an anonymous actor submits but cannot accept or reject; a malformed actor is refused', async () => {
+    const handler = await createNodeHandler({
+      prefix: PREFIX,
+      backend: localBackend({ gitDir: fx.gitDir }),
+      authorize: async (request) => (request.headers['x-actor'] === 'none' ? (undefined as never) : { kind: 'anonymous' }),
+    });
+    const server = createServer((req, res) => handler(req, res));
+    try {
+      const api = createClient({ baseUrl: `${await listen(server)}${PREFIX}` });
+      const sub = (await api.submit({ changes: [{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }] })).submission!;
+      for (const refused of [api.accept(sub.id), api.reject(sub.id)]) {
+        await expect(refused).rejects.toMatchObject({ status: 403, code: 'not_authorized' });
+      }
+      await expect(api.submissions({ headers: { 'x-actor': 'none' } })).rejects.toMatchObject({ status: 500, code: 'internal_error' });
+      expect((await api.submission(sub.id)).status).toBe('open');
+    } finally {
+      await stop(server);
+      await handler.close();
+    }
+  });
+
   it('createNodeHandler in Express, ahead of express.json()', async () => {
     const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
     const app = express();

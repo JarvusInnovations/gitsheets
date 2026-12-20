@@ -24,35 +24,47 @@ declare module 'fastify' {
   }
 }
 
-/** Throws `internal_error` when the hook returned something that is not an actor. */
+/**
+ * Throws `internal_error` when the hook returned something that is not a
+ * well-formed actor: never read as anonymous, nor as allowed. The message
+ * names the cause, never the value (specs/api/http.md § Authorize and Actor).
+ */
 export function checkActor(actor: unknown): Actor {
-  const fail = (): never => {
-    throw new ApiError('internal_error', 'authorize returned an invalid actor.');
+  const fail = (cause: string): never => {
+    throw new ApiError('internal_error', `authorize returned an invalid actor: ${cause}.`);
   };
-  if (actor === null || typeof actor !== 'object') return fail();
+  if (actor === null || typeof actor !== 'object' || Array.isArray(actor)) {
+    return fail(actor === null ? 'null' : Array.isArray(actor) ? 'an array' : typeof actor);
+  }
   const { kind, slug, grantId } = actor as Record<string, unknown>;
   const okString = (v: unknown): boolean => typeof v === 'string' && SLUG_RE.test(v);
   if (kind === 'anonymous') {
-    if (slug !== undefined || grantId !== undefined) return fail();
+    if (slug !== undefined || grantId !== undefined) return fail('an anonymous actor has no slug or grantId');
     return { kind };
   }
   if (kind === 'person') {
-    if (!okString(slug) || grantId !== undefined) return fail();
+    if (!okString(slug)) return fail('a person needs a valid slug');
+    if (grantId !== undefined) return fail('a person has no grantId');
     return { kind, slug: slug as string };
   }
   if (kind === 'agent') {
-    if (!okString(slug) || (grantId !== undefined && !okString(grantId))) return fail();
+    if (!okString(slug)) return fail('an agent needs a valid slug');
+    if (grantId !== undefined && !okString(grantId)) return fail('an invalid grantId');
     return grantId === undefined ? { kind, slug: slug as string } : { kind, slug: slug as string, grantId: grantId as string };
   }
-  return fail();
+  return fail(kind === undefined ? 'no kind' : 'an unknown kind');
 }
+
+/** The actions that change or destroy a submission: never by an anonymous actor. */
+const MODERATION: ReadonlySet<string> = new Set(['accept', 'reject']);
 
 /**
  * The `onRequest` gateway. Callback style: `done()` runs only on the allow
  * path, so a refusal can never be followed by the handler. A route with no
  * declared action is refused (deny by default). A request that matched no
  * route is authorized as a `read`, so the local authorize's Host check
- * answers before the not-found handler does.
+ * answers before the not-found handler does. What `authorize` resolves to
+ * must be a well-formed actor, and an anonymous one may not accept or reject.
  */
 export function gateway(authorize: Authorize, onRefused: (request: FastifyRequest, reply: FastifyReply, err: unknown) => void): onRequestHookHandler {
   return function gitsheetsGateway(request, reply, done) {
@@ -74,6 +86,11 @@ export function gateway(authorize: Authorize, onRefused: (request: FastifyReques
           checked = checkActor(actor);
         } catch (err) {
           onRefused(request, reply, err);
+          return;
+        }
+        if (checked.kind === 'anonymous' && MODERATION.has(declared)) {
+          // An accept is recorded under the actor's name; a reject destroys a submission.
+          onRefused(request, reply, new ApiError('not_authorized', `An anonymous actor cannot ${declared} a submission.`));
           return;
         }
         request.gitsheetsActor = checked;

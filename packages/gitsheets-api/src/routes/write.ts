@@ -15,6 +15,7 @@ import {
   acceptBody,
   acceptResult,
   idParams,
+  moderationResponses,
   rejectBody,
   rejectResult,
   submissionDetailBody,
@@ -370,7 +371,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     '/v0/submissions/:id/accept',
     {
       config: { gitsheetsAction: 'accept', gitsheetsBody: { schema: acceptBody, description: 'Optional.' } },
-      schema: { summary: 'Accept a submission: a merge commit on the target', params: idParams, response: { 200: acceptResult, ...writeResponses } },
+      schema: { summary: 'Accept a submission: a merge commit on the target', params: idParams, response: { 200: acceptResult, ...moderationResponses } },
     },
     async (request, reply) => {
       const actor = request.gitsheetsActor!;
@@ -391,7 +392,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     '/v0/submissions/:id/reject',
     {
       config: { gitsheetsAction: 'reject', gitsheetsBody: { schema: rejectBody, description: 'Optional.' } },
-      schema: { summary: 'Reject a submission: its branch is deleted', params: idParams, response: { 200: rejectResult, ...writeResponses } },
+      schema: { summary: 'Reject a submission: its branch is deleted', params: idParams, response: { 200: rejectResult, ...moderationResponses } },
     },
     async (request, reply) => {
       const actor = request.gitsheetsActor!;

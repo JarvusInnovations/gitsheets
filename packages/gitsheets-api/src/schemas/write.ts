@@ -190,3 +190,12 @@ export const writeResponses = {
   '4xx': problemSchema,
   '5xx': problemSchema,
 } as const;
+
+/** Accept's and reject's responses: `403` named, since an anonymous actor never moderates. */
+export const moderationResponses = {
+  403: {
+    ...problemSchema,
+    description: 'not_authorized: authorize refused, or the actor is anonymous (an anonymous actor never accepts or rejects).',
+  },
+  ...writeResponses,
+} as const;
