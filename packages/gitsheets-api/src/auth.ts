@@ -203,9 +203,10 @@ export const LOCAL_AUTHORIZE_NOTICE =
  * `Host`); a non-read that carries an `Origin` other than `Host` is refused,
  * closing DNS rebinding and cross-site posts against a developer's machine.
  * Refuses with `403` otherwise. Pass it as `authorize` to opt in; `serve`
- * and the Vite plugin use it when given none.
+ * and the Vite plugin use it when given none. Its target is optional, so an
+ * `authorize` can call it with `(request, action)`.
  */
-export const localAuthorize: Authorize = async (request, action) => {
+export const localAuthorize: (request: FastifyRequest, action: Action, target?: AuthorizeTarget) => Promise<Actor> = async (request, action) => {
   const facts: RequestFacts = {
     remoteAddress: request.socket?.remoteAddress,
     host: header(request.headers.host),
