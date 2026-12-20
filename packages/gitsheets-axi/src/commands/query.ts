@@ -1,4 +1,5 @@
 import { AxiError } from 'axi-sdk-js';
+import { ConfigError, type GeometryDeclaration } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -14,12 +15,12 @@ import {
   fieldsWithExtras,
 } from '../output/sheet-schema.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
-import { exportRecords, type ExportFormat } from '../util/export-file.js';
+import { exportGeoJSON, exportRecords, type ExportFormat } from '../util/export-file.js';
 import { bucketFieldsOf, buildPredicate, needsBodies, pushdownFilter } from '../util/filter.js';
 import { facetCounts, sortRecords } from '../util/aggregate.js';
 
-export const QUERY_HELP = `usage: gitsheets-axi query <sheet> [--filter expr ...] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--json-out[=path]] [--ndjson-out[=path]] [--csv-out[=path]]
-flags[9]:
+export const QUERY_HELP = `usage: gitsheets-axi query <sheet> [--filter expr ...] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--json-out[=path]] [--ndjson-out[=path]] [--csv-out[=path]] [--geojson-out[=path]]
+flags[10]:
   --filter <expr>      Filter clause (repeatable): k=v · k!=v · k<v · k>v ·
                        k<=v · k>=v · k~regex · "k in (a,b)" · k:present · k:empty
   --fields <list>      Extra columns beyond the default schema (comma-separated)
@@ -31,6 +32,8 @@ flags[9]:
   --json-out[=path]    Also write the FULL matched result to a JSON array file
   --ndjson-out[=path]  Also write the FULL matched result to an NDJSON file
   --csv-out[=path]     Also write the FULL matched result to a CSV file (flat)
+  --geojson-out[=path] Also write the FULL matched result as a GeoJSON
+                       FeatureCollection (needs x-gitsheets-geometry)
 examples:
   gitsheets-axi query repos --filter status=unclassified
   gitsheets-axi query repos --filter 'pushed_at<2022-01-01' --sort pushed_at
@@ -40,9 +43,11 @@ output:
   Default schema is format-aware (TOML: path fields + first scalars, cap 4;
   Markdown: path fields + title + body_size). --fields appends columns.
   --group-by emits {value,count} facets (biggest first) over the filtered set.
-export (--json-out / --ndjson-out / --csv-out):
+export (--json-out / --ndjson-out / --csv-out / --geojson-out):
   stdout stays the TOON preview; the file carries EVERY matched record (ignores
   --limit). JSON/NDJSON verbatim (round-trip into upsert); CSV flat + lossy.
+  GeoJSON: one Feature per record, id = record path, geometry from the
+  sheet's x-gitsheets-geometry declaration (null when absent or invalid).
 `;
 
 interface QueryFlags {
@@ -80,7 +85,7 @@ function parseQueryFlags(args: string[]): { sheetName: string; flags: QueryFlags
   const setExport = (format: ExportFormat, arg: string): void => {
     if (flags.exportFormat) {
       throw new AxiError('Only one export flag is allowed per invocation', 'VALIDATION_ERROR', [
-        'Pass one of --json-out / --ndjson-out / --csv-out',
+        'Pass one of --json-out / --ndjson-out / --csv-out / --geojson-out',
       ]);
     }
     flags.exportFormat = format;
@@ -110,6 +115,10 @@ function parseQueryFlags(args: string[]): { sheetName: string; flags: QueryFlags
     }
     if (arg === '--csv-out' || arg.startsWith('--csv-out=')) {
       setExport('csv', arg);
+      continue;
+    }
+    if (arg === '--geojson-out' || arg.startsWith('--geojson-out=')) {
+      setExport('geojson', arg);
       continue;
     }
 
@@ -175,6 +184,24 @@ export async function queryCommand(
   );
 
   const config = await sheet.readConfig();
+  // GeoJSON needs the sheet's geometry declaration: refuse before reading.
+  let geometry: GeometryDeclaration | null = null;
+  if (flags.exportFormat === 'geojson') {
+    try {
+      geometry = await sheet.geometry();
+    } catch (error) {
+      throw translateError(error);
+    }
+    if (geometry === null) {
+      throw translateError(
+        new ConfigError(
+          'geometry_undeclared',
+          `sheet ${sheetName} declares no geometry: GeoJSON needs x-gitsheets-geometry in its [gitsheet.schema] or an implemented contract`,
+        ),
+      );
+    }
+  }
+
   // Body-less unless a filter / --fields / an export needs bodies — the TOON
   // preview never shows them, and body-less reads skip the heavy half of a
   // content-typed sheet.
@@ -210,7 +237,7 @@ export async function queryCommand(
       schema: [field('value'), field('count')],
       emptyMessage: `no records match in ${sheetName}`,
     });
-    return maybeExport(groupBlock, matched, flags, sheetName);
+    return maybeExport(groupBlock, matched, flags, sheetName, geometry);
   }
 
   const ordered = flags.sort ? sortRecords(matched, flags.sort, flags.desc) : matched;
@@ -246,20 +273,44 @@ export async function queryCommand(
     emptyMessage: `no records in ${sheetName}`,
   });
 
-  return maybeExport(listResponse, ordered, flags, sheetName);
+  return maybeExport(listResponse, ordered, flags, sheetName, geometry);
 }
 
 /**
  * Append the side-channel export block when an export flag was passed. The file
  * carries the full matched (and, for the record path, sorted) set, verbatim.
  */
-function maybeExport(
+async function maybeExport(
   stdoutBlock: string,
   records: Array<Record<string, unknown>>,
   flags: QueryFlags,
   sheetName: string,
-): string {
+  geometry: GeometryDeclaration | null,
+): Promise<string> {
   if (!flags.exportFormat) return stdoutBlock;
+  if (flags.exportFormat === 'geojson') {
+    // queryCommand refused a sheet with no declaration before reading.
+    const exp = await exportGeoJSON(records, geometry!, flags.exportPath, sheetName);
+    const firstCol = exp.columns[0] ?? '';
+    const hints = [`Run \`jq '.features[] | .properties.${firstCol}' ${exp.path}\` to process all ${exp.rows} features`];
+    if (exp.invalidGeometry > 0) {
+      hints.push(
+        `${exp.invalidGeometry} records hold invalid geometry (written as null); run \`gitsheets-axi check ${sheetName}\` to see them`,
+      );
+    }
+    return joinBlocks(
+      stdoutBlock,
+      renderObject({
+        wrote: exp.path,
+        rows: exp.rows,
+        cols: exp.cols,
+        with_geometry: exp.withGeometry,
+        invalid_geometry: exp.invalidGeometry,
+      }),
+      renderObject({ columns: exp.columns }),
+      renderHelp(hints),
+    );
+  }
   const exp = exportRecords(records, flags.exportFormat, flags.exportPath, sheetName);
   const firstCol = exp.columns[0] ?? '';
   const hint =
