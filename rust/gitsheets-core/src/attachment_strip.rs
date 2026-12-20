@@ -167,38 +167,28 @@ fn strip_jpeg(b: &[u8]) -> Result<Vec<u8>, Malformed> {
         let segment = &b[start..end];
         let payload = &b[p + 3..end];
         match m {
-            0xE0 => {
-                if payload.starts_with(b"JFIF\0") {
-                    if payload.len() >= 14 {
-                        out.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]);
-                        out.extend_from_slice(&payload[..12]);
-                        out.extend_from_slice(&[0, 0]);
-                    } else {
-                        out.extend_from_slice(segment);
-                    }
-                }
-            }
-            0xE1 => {
-                if !exif_seen && payload.starts_with(b"Exif\0\0") {
-                    exif_seen = true;
-                    if let Some(v) = exif_orientation(&payload[6..]) {
-                        out.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x22]);
-                        out.extend_from_slice(b"Exif\0\0");
-                        out.extend_from_slice(&minimal_exif(v));
-                    }
-                }
-            }
-            0xE2 => {
-                if payload.starts_with(b"ICC_PROFILE\0") {
+            // APPn kept only when identified; every other APPn and COM is
+            // dropped by the arm after these.
+            0xE0 if payload.starts_with(b"JFIF\0") => {
+                if payload.len() >= 14 {
+                    out.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]);
+                    out.extend_from_slice(&payload[..12]);
+                    out.extend_from_slice(&[0, 0]);
+                } else {
                     out.extend_from_slice(segment);
                 }
             }
-            0xEE => {
-                if payload.starts_with(b"Adobe") {
-                    out.extend_from_slice(segment);
+            0xE1 if !exif_seen && payload.starts_with(b"Exif\0\0") => {
+                exif_seen = true;
+                if let Some(v) = exif_orientation(&payload[6..]) {
+                    out.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x22]);
+                    out.extend_from_slice(b"Exif\0\0");
+                    out.extend_from_slice(&minimal_exif(v));
                 }
             }
-            0xE3..=0xED | 0xEF | 0xFE => {}
+            0xE2 if payload.starts_with(b"ICC_PROFILE\0") => out.extend_from_slice(segment),
+            0xEE if payload.starts_with(b"Adobe") => out.extend_from_slice(segment),
+            0xE0..=0xEF | 0xFE => {}
             0xDA => {
                 out.extend_from_slice(segment);
                 // Entropy-coded data: up to the first FF that is not stuffing
@@ -278,18 +268,16 @@ fn strip_png(b: &[u8]) -> Result<Vec<u8>, Malformed> {
                 return Ok(out);
             }
             t if PNG_KEEP.contains(&t) => out.extend_from_slice(chunk),
-            b"eXIf" => {
-                if !exif_seen {
-                    exif_seen = true;
-                    if let Some(v) = exif_orientation(data) {
-                        let exif = minimal_exif(v);
-                        out.extend_from_slice(&(exif.len() as u32).to_be_bytes());
-                        let crc_from = out.len();
-                        out.extend_from_slice(b"eXIf");
-                        out.extend_from_slice(&exif);
-                        let crc = crc32(&out[crc_from..]);
-                        out.extend_from_slice(&crc.to_be_bytes());
-                    }
+            b"eXIf" if !exif_seen => {
+                exif_seen = true;
+                if let Some(v) = exif_orientation(data) {
+                    let exif = minimal_exif(v);
+                    out.extend_from_slice(&(exif.len() as u32).to_be_bytes());
+                    let crc_from = out.len();
+                    out.extend_from_slice(b"eXIf");
+                    out.extend_from_slice(&exif);
+                    let crc = crc32(&out[crc_from..]);
+                    out.extend_from_slice(&crc.to_be_bytes());
                 }
             }
             t if t[0].is_ascii_uppercase() => {
@@ -401,17 +389,15 @@ fn strip_webp(b: &[u8]) -> Result<Vec<u8>, Malformed> {
                         body.extend_from_slice(chunk.whole)
                     }
                     b"ANMF" => strip_anmf(chunk, offset, &mut body)?,
-                    b"EXIF" => {
-                        if !exif_seen {
-                            exif_seen = true;
-                            let tiff = chunk
-                                .payload
-                                .strip_prefix(b"Exif\0\0")
-                                .unwrap_or(chunk.payload);
-                            if let Some(v) = exif_orientation(tiff) {
-                                push_chunk(&mut body, b"EXIF", &minimal_exif(v));
-                                exif_written = true;
-                            }
+                    b"EXIF" if !exif_seen => {
+                        exif_seen = true;
+                        let tiff = chunk
+                            .payload
+                            .strip_prefix(b"Exif\0\0")
+                            .unwrap_or(chunk.payload);
+                        if let Some(v) = exif_orientation(tiff) {
+                            push_chunk(&mut body, b"EXIF", &minimal_exif(v));
+                            exif_written = true;
                         }
                     }
                     _ => {}
