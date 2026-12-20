@@ -285,6 +285,41 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   0 on `SIGTERM`; `npm pack --dry-run -w gitsheets-api` lists `dist`,
   `LICENSE`, `README.md` and the bin; every README snippet type-checks
   against the built package.
+- **Moderation and the actor** (2026-12-20). The author asked: "can we make
+  it to moderation requests are denied by default unless an authorize
+  function is provided and returns an explicit value?" Then, on what the
+  default should be: "I feel like they [writes and moderation] should be
+  treated the same, but now I'm wondering if we've opened a whole can of
+  worms like why should reads be any different and then per sheet... what's
+  a good balance?" The default is open, so this pass builds only what holds
+  under any default (spec first, `docs(specs)`):
+  - *An explicit value.* `authorize` must resolve to a well-formed actor;
+    `undefined`, `null`, `true`, `{}`, an unknown `kind` or an invalid
+    `slug` is refused for every action. The spec already made this a `500`
+    `internal_error` ("the hook's bug"), and that stays: it fails closed as
+    a `403` would, but does not pass for a refusal the host meant, and it
+    reaches the host's error log. The log now names the cause, never the
+    value.
+  - *An anonymous actor never moderates.* `accept` and `reject` by
+    `{ kind: 'anonymous' }` are `403` `not_authorized` in the gateway,
+    whichever `authorize` returned it, so an accept's merge commit always
+    has a named author. Before, an anonymous accept would have merged
+    under `Anonymous <anonymous@…>` with no `Actor-Slug`.
+  - *Open: the default itself.* Whether a host with no `authorize` may
+    moderate, write directly, or read, and whether that is per sheet; one
+    option on the table is to make `authorize` required in the plugin and
+    `createNodeHandler` and have `serve` and the Vite plugin pass
+    `localAuthorize` themselves and say so.
+  - *Reading open submissions.* `GET /v0/submissions` and
+    `GET /v0/submissions/{id}` are `read` routes: whoever may read sees
+    every open submission, its records, attachments and submitting actor,
+    before review. A host that must hide them refuses those two routes in
+    its own `authorize` (it sees the URL). A separate `review` action
+    would let the plugin name the split instead, at the cost of a sixth
+    action every `authorize` must answer: a hook that admits by name
+    (`read`, `submit`) would refuse it, breaking review screens until
+    updated, and one that refuses only `accept` and `reject` would let it
+    through. For the author to decide; not built.
 - **Closeout** waits for the PR to be marked ready, with
   [`gitsheets-api-read`](gitsheets-api-read.md), in one closeout per plan at
   the branch tip.
