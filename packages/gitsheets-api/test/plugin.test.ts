@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { gateway, localAuthorize } from '../src/auth.js';
+import { gateway, isLocalRequest, isLoopbackAddress, isLoopbackHost, isSameOrigin, localAuthorize, parseHost } from '../src/auth.js';
 import { gitsheetsApi, localBackend, type Actor, type Authorize, type Backend } from '../src/index.js';
 import { makeFixture, type Fixture } from './fixture.js';
 
@@ -135,7 +135,8 @@ describe('authorize', () => {
 });
 
 describe('the local authorize', () => {
-  const request = (headers: Record<string, string>): FastifyRequest => ({ headers }) as unknown as FastifyRequest;
+  const request = (headers: Record<string, string>, remoteAddress: string | undefined = '127.0.0.1'): FastifyRequest =>
+    ({ headers, socket: { remoteAddress } }) as unknown as FastifyRequest;
 
   it('is one trusted local person on a loopback Host', async () => {
     for (const host of ['localhost', 'localhost:5173', '127.0.0.1', '127.0.0.1:8484', '[::1]', '[::1]:80', 'LOCALHOST']) {
@@ -155,6 +156,47 @@ describe('the local authorize', () => {
     expect(JSON.parse(res.body).code).toBe('not_authorized');
     expect((await app.inject({ url: '/v0/health', headers: { host: 'localhost:8484' } })).statusCode).toBe(200);
     await app.close();
+  });
+
+  it('refuses a peer that is not on this machine, whatever Host it sends', async () => {
+    for (const peer of ['192.168.1.20', '10.0.0.1', '::ffff:192.168.1.20', 'fe80::1', '128.0.0.1']) {
+      await expect(localAuthorize(request({ host: 'localhost' }, peer), 'read'), peer).rejects.toThrow(/this machine/);
+    }
+    const noPeer = { headers: { host: 'localhost' }, socket: {} } as unknown as FastifyRequest;
+    await expect(localAuthorize(noPeer, 'read')).rejects.toThrow(/this machine/);
+    for (const peer of ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1']) {
+      await expect(localAuthorize(request({ host: 'localhost' }, peer), 'write'), peer).resolves.toMatchObject({ slug: 'local' });
+    }
+    // Through the plugin: inject() from another address with a loopback Host.
+    const app = Fastify();
+    await app.register(gitsheetsApi, { backend: localBackend({ gitDir: a.gitDir }) });
+    const res = await app.inject({ url: '/v0/health', headers: { host: 'localhost' }, remoteAddress: '192.168.1.20' });
+    expect(res.statusCode).toBe(403);
+    expect(JSON.parse(res.body)).toMatchObject({ code: 'not_authorized' });
+    expect((await app.inject({ url: '/v0/health', headers: { host: 'localhost' } })).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('exports its checks over plain facts', () => {
+    expect(parseHost('LocalHost:5173')).toEqual({ name: 'localhost', port: '5173' });
+    expect(parseHost('[::1]')).toEqual({ name: '[::1]', port: '' });
+    expect(parseHost('a:b:c')).toBeNull();
+    expect(isLoopbackHost('127.0.0.1:8484')).toBe(true);
+    expect(isLoopbackHost('example.org')).toBe(false);
+    expect(isLoopbackHost(undefined)).toBe(false);
+    expect(isLoopbackAddress('127.0.0.1')).toBe(true);
+    expect(isLoopbackAddress('::ffff:127.0.0.1')).toBe(true);
+    expect(isLoopbackAddress('127.0.0.256')).toBe(false);
+    expect(isLoopbackAddress('192.168.0.1')).toBe(false);
+    expect(isSameOrigin('http://localhost:5173', 'localhost:5173')).toBe(true);
+    expect(isSameOrigin('http://localhost', 'localhost')).toBe(true);
+    expect(isSameOrigin('https://localhost', 'localhost')).toBe(false);
+    expect(isSameOrigin('null', 'localhost')).toBe(false);
+    const local = { remoteAddress: '127.0.0.1', host: 'localhost:5173' };
+    expect(isLocalRequest(local, 'accept')).toBe(true);
+    expect(isLocalRequest({ ...local, origin: 'https://evil.example' }, 'accept')).toBe(false);
+    expect(isLocalRequest({ ...local, origin: 'https://evil.example' }, 'read')).toBe(true);
+    expect(isLocalRequest({ ...local, remoteAddress: '192.168.1.20' }, 'read')).toBe(false);
   });
 
   it('refuses a cross-origin non-read, and allows a same-origin one and any read', async () => {

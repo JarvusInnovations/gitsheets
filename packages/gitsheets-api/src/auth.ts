@@ -90,41 +90,99 @@ export function gateway(authorize: Authorize, onRefused: (request: FastifyReques
 
 const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** Split a Host header (or an Origin's host) into name and port. */
-function splitHost(host: string): { name: string; port: string } | null {
+/** What the local authorize reads from a request (specs/api/http.md § The local authorize). */
+export interface RequestFacts {
+  /** The connection's peer address (`request.socket.remoteAddress`). */
+  remoteAddress?: string | undefined;
+  /** The `Host` header. */
+  host?: string | undefined;
+  /** The `Origin` header. */
+  origin?: string | undefined;
+}
+
+/**
+ * Split a `Host` header value into its name (lowercased; an IPv6 literal
+ * keeps its brackets) and port (`''` when absent). `null` when it does not
+ * parse.
+ */
+export function parseHost(host: string): { name: string; port: string } | null {
   const m = /^(\[[0-9A-Fa-f:.]+\]|[^:[\]]+)(?::(\d+))?$/.exec(host.trim());
   if (!m) return null;
   return { name: m[1]!.toLowerCase(), port: m[2] ?? '' };
 }
 
+/** `127.0.0.0/8`, `::1`, or `127.0.0.0/8` mapped into IPv6 (`::ffff:127.0.0.1`). */
+export function isLoopbackAddress(address: string | undefined): boolean {
+  if (typeof address !== 'string') return false;
+  const a = address.toLowerCase();
+  if (a === '::1' || a === '0:0:0:0:0:0:0:1') return true;
+  const v4 = a.startsWith('::ffff:') ? a.slice('::ffff:'.length) : a;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v4);
+  return m !== null && m[1] === '127' && m.slice(2).every((o) => Number(o) <= 255);
+}
+
+/** A `Host` header whose name is `localhost`, `127.0.0.1` or `[::1]`, with any port. */
+export function isLoopbackHost(host: string | undefined): boolean {
+  const h = typeof host === 'string' ? parseHost(host) : null;
+  return h !== null && LOOPBACK_NAMES.has(h.name);
+}
+
+/**
+ * An `Origin` that names the same host and port as `host` (a `Host` header
+ * value). A missing port is the scheme's default; `Host`'s is `80`.
+ */
+export function isSameOrigin(origin: string, host: string): boolean {
+  const h = parseHost(host);
+  if (h === null) return false;
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  const defaultPort = url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '';
+  return url.hostname.toLowerCase() === h.name && (url.port || defaultPort) === (h.port || '80');
+}
+
+/**
+ * The local authorize's three checks over plain facts: a loopback peer, a
+ * loopback `Host`, and, for anything but a read, an `Origin` (when sent)
+ * that is the `Host`.
+ */
+export function isLocalRequest(facts: RequestFacts, action: Action): boolean {
+  if (!isLoopbackAddress(facts.remoteAddress)) return false;
+  if (!isLoopbackHost(facts.host)) return false;
+  if (action !== 'read' && typeof facts.origin === 'string' && facts.origin !== '') {
+    return isSameOrigin(facts.origin, facts.host!);
+  }
+  return true;
+}
+
+function header(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 /**
  * The default authorize: one trusted local person, `{ kind: 'person', slug:
- * 'local' }`, for requests whose `Host` is a loopback name; a non-read that
- * carries an `Origin` other than `Host` is refused, closing DNS rebinding and
- * cross-site posts against a developer's machine.
+ * 'local' }`, for a request from this machine (a loopback peer address and
+ * `Host`); a non-read that carries an `Origin` other than `Host` is refused,
+ * closing DNS rebinding and cross-site posts against a developer's machine.
+ * Refuses with `403` otherwise.
  */
 export const localAuthorize: Authorize = async (request, action) => {
-  const hostHeader = request.headers.host;
-  const host = typeof hostHeader === 'string' ? splitHost(hostHeader) : null;
-  if (!host || !LOOPBACK_NAMES.has(host.name)) {
+  const facts: RequestFacts = {
+    remoteAddress: request.socket?.remoteAddress,
+    host: header(request.headers.host),
+    origin: header(request.headers.origin),
+  };
+  if (!isLoopbackAddress(facts.remoteAddress)) {
+    throw new Error('The local authorize serves requests from this machine only.');
+  }
+  if (!isLoopbackHost(facts.host)) {
     throw new Error('The local authorize serves loopback hosts only.');
   }
-  if (action !== 'read') {
-    const origin = request.headers.origin;
-    if (typeof origin === 'string' && origin !== '') {
-      let originHost: { name: string; port: string } | null = null;
-      try {
-        const url = new URL(origin);
-        const defaultPort = url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '';
-        originHost = { name: url.hostname.toLowerCase(), port: url.port || defaultPort };
-      } catch {
-        originHost = null;
-      }
-      const hostPort = host.port || '80';
-      if (!originHost || originHost.name !== host.name || originHost.port !== hostPort) {
-        throw new Error('Cross-origin writes are refused by the local authorize.');
-      }
-    }
+  if (!isLocalRequest(facts, action)) {
+    throw new Error('Cross-origin writes are refused by the local authorize.');
   }
   return { kind: 'person', slug: 'local' };
 };

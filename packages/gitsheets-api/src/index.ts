@@ -2,6 +2,7 @@
 
 export { gitsheetsApi } from './plugin.js';
 export { localBackend } from './backend/local.js';
+export { isLocalRequest, isLoopbackAddress, isLoopbackHost, isSameOrigin, localAuthorize, parseHost, type RequestFacts } from './auth.js';
 export type {
   Action,
   Actor,

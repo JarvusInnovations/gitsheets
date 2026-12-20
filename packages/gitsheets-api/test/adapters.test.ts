@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import express from 'express';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -336,6 +336,91 @@ describe('gitsheetsApiVite and exposeErrors', () => {
     expect(await detailIn('configurePreviewServer')).not.toContain('no-such-repo.git');
     expect(await detailIn('configureServer', false)).not.toContain('no-such-repo.git');
     expect(await detailIn('configurePreviewServer', true)).toContain('no-such-repo.git');
+  });
+});
+
+describe('what authorize sees: the peer address, in every adapter', () => {
+  type Seen = { remoteAddress: string | undefined; ip: string };
+  const watcher = () => {
+    const seen: Seen[] = [];
+    const authorize = async (request: FastifyRequest) => {
+      seen.push({ remoteAddress: request.socket.remoteAddress, ip: request.ip });
+      return { kind: 'anonymous' as const };
+    };
+    return { seen, authorize };
+  };
+  const expectLoopback = (seen: Seen[]) => {
+    expect(seen.length).toBeGreaterThan(0);
+    for (const s of seen) {
+      expect(s.remoteAddress).toMatch(/^(?:::ffff:)?127\.0\.0\.1$/);
+      expect(s.ip).toBe(s.remoteAddress);
+    }
+  };
+
+  it('the plugin in a host Fastify listening on a socket', async () => {
+    const w = watcher();
+    const app = Fastify();
+    await app.register(gitsheetsApi, { prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }), authorize: w.authorize });
+    const url = await app.listen({ port: 0, host: '127.0.0.1' });
+    try {
+      expect((await fetch(`${url}${PREFIX}/v0/health`)).status).toBe(200);
+      expectLoopback(w.seen);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('createNodeHandler under node:http and in Express', async () => {
+    const w = watcher();
+    const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }), authorize: w.authorize });
+    const plain = createServer((req, res) => handler(req, res));
+    const app = express();
+    app.use('/api', handler);
+    const viaExpress = createServer(app);
+    try {
+      expect((await fetch(`${await listen(plain)}${PREFIX}/v0/health`)).status).toBe(200);
+      expect((await fetch(`${await listen(viaExpress)}${PREFIX}/v0/health`)).status).toBe(200);
+      expect(w.seen).toHaveLength(2);
+      expectLoopback(w.seen);
+    } finally {
+      await stop(plain);
+      await stop(viaExpress);
+      await handler.close();
+    }
+  });
+
+  it('the Vite plugin in the dev and preview servers', async () => {
+    const scratch = await mkdtemp(join(tmpdir(), 'gitsheets-api-peer-'));
+    await writeFile(join(scratch, 'index.html'), '<!doctype html><title>t</title>\n');
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(join(scratch, 'dist'));
+    await writeFile(join(scratch, 'dist', 'index.html'), '<!doctype html><title>t</title>\n');
+    const w = watcher();
+    const config = {
+      configFile: false as const,
+      root: scratch,
+      cacheDir: join(scratch, '.vite'),
+      logLevel: 'silent' as const,
+      server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+      preview: { host: '127.0.0.1', port: 0 },
+      plugins: [gitsheetsApiVite({ prefix: PREFIX, gitDir: fx.gitDir, authorize: w.authorize })],
+    };
+    const dev = await createViteServer(config);
+    await dev.listen();
+    const { preview } = await import('vite');
+    const prev = await preview(config);
+    try {
+      const devPort = (dev.httpServer!.address() as AddressInfo).port;
+      const prevPort = (prev.httpServer.address() as AddressInfo).port;
+      expect((await fetch(`http://localhost:${devPort}${PREFIX}/v0/health`)).status).toBe(200);
+      expect((await fetch(`http://localhost:${prevPort}${PREFIX}/v0/health`)).status).toBe(200);
+      expect(w.seen).toHaveLength(2);
+      expectLoopback(w.seen);
+    } finally {
+      await dev.close();
+      await new Promise<void>((r) => prev.httpServer.close(() => r()));
+      await rm(scratch, { recursive: true, force: true });
+    }
   });
 });
 
