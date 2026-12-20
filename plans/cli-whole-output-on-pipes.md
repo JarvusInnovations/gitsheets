@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/api/cli.md
 issues: [403]
+pr: 405
 ---
 
 # Plan: CLI output is whole through a pipe (#403)
@@ -48,17 +49,17 @@ not depend on it; file an issue if it matters.
 
 ## Validation
 
-- [ ] Reproduced first: piped `query` output is short for json, geojson, csv,
+- [x] Reproduced first: piped `query` output is short for json, geojson, csv,
       tsv and toml with a slow reader, and the new tests fail against the
       unfixed binary.
-- [ ] Piped output equals the file output, byte for byte, for every query
+- [x] Piped output equals the file output, byte for byte, for every query
       format, with a slow and a fast reader.
-- [ ] An error after streamed output: stdout whole, the error on stderr, the
+- [x] An error after streamed output: stdout whole, the error on stderr, the
       error's exit code.
-- [ ] A reader that closes early: `query` exits 0 with nothing on stderr but
+- [x] A reader that closes early: `query` exits 0 with nothing on stderr but
       its own notes; `upsert` still commits and exits 0.
-- [ ] gitsheets-axi checked through a pipe and with a reader that closes early.
-- [ ] `npm run build`, `npm run type-check`, `npm test` pass; the pipe tests
+- [x] gitsheets-axi checked through a pipe and with a reader that closes early.
+- [x] `npm run build`, `npm run type-check`, `npm test` pass; the pipe tests
       pass 20 runs in a row.
 
 ## Risks / unknowns
