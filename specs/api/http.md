@@ -32,7 +32,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `Submission`, `SubmissionDetail`, `Problem` |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `Submission`, `SubmissionDetail`, `Problem` |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
 | `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
@@ -147,17 +147,22 @@ interface SheetInfo {
   format: 'toml' | 'markdown' | 'mdx';
   schema: object | null;           // the effective schema, below; null with neither a schema nor a contract
   implements: string[];            // declared contract names (behaviors/contracts.md)
+  geometry: SheetGeometry | null;  // the library's effective geometry (sheet.geometry()); null when nothing is marked
   policy: {
     submissions: { mode: 'submission' | 'direct'; allow: Array<'create' | 'update' | 'delete'> } | null;
     attachments: { maxSize: number; types: string[]; maxCount: number } | null;
-    geometry: { point: { latitude: string; longitude: string } } | null;
   };
 }
+
+type SheetGeometry =               // behaviors/geometry.md § Effective geometry
+  | { form: 'field'; field: string; format?: string }
+  | { form: 'pair'; latitude: string; longitude: string };
 
 interface SheetError {             // a sheet that fails to open, or whose policy does (GET /v0/sheets)
   name: string;
   root?: string; path?: string; format?: string; implements?: string[];  // as far as the raw config gives them
   schema?: object | null;          // present when only a policy table failed
+  geometry?: SheetGeometry | null; // likewise
   error: { code: string; message: string };
 }
 
@@ -180,6 +185,8 @@ interface CommitMeta {
 ```
 
 **The effective schema.** `SheetInfo.schema` is the schema a write is checked against: the sheet's `[gitsheet.schema]` composed with its declared contracts as [behaviors/contracts.md § Composition and enforcement](../behaviors/contracts.md#composition-and-enforcement) states (`allOf`, every contract and then the sheet's own schema), as one self-contained JSON Schema document. Schema files the sheet's schema references ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)) and the vendored contract documents are bundled under its `definitions`, each contract with its `$id` and `$schema` dropped and its local `$ref`s rewritten to its place in the bundle. A sheet with contracts and no schema of its own reports the composed contracts; a sheet with neither reports `null`.
+
+**Geometry.** `SheetInfo.geometry` is the sheet's effective geometry as the library reports it (`sheet.geometry()`, [behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)): where its schema and contracts mark a record's geometry, with `x-ogc-role = 'primary-geometry'` on one field or `x-gitsheets-role = 'latitude'` / `'longitude'` on two. The API reads no geometry setting of its own.
 
 `Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The plugin owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
 
@@ -279,7 +286,7 @@ The OpenAPI 3 document for the routes under this prefix, generated from the rout
 
 #### `GET /v0/sheets?ref=`
 
-`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema` and `policy`, with whatever `root`, `path`, `format` and `implements` its raw config gives, so one broken config does not hide the rest. A sheet whose config opens but whose policy tables are malformed is listed with its schema and with `error` in place of `policy` ([Sheet policy config](#sheet-policy-config)).
+`{ "commit": "…", "sheets": [SheetInfo, …] }`, sorted by name: every sheet configured under `.gitsheets/` at the commit, with its schema, declared contracts, [geometry](#the-backend) (`null` when nothing is marked) and [policy](#sheet-policy-config) (each policy table `null` when absent). A sheet whose config fails to open is listed with `"error": { "code", "message" }` in place of `schema`, `geometry` and `policy`, with whatever `root`, `path`, `format` and `implements` its raw config gives, so one broken config does not hide the rest. A sheet whose config opens but whose policy tables are malformed is listed with its schema and geometry and with `error` in place of `policy` ([Sheet policy config](#sheet-policy-config)).
 
 #### `GET /v0/sheets/{sheet}/records?…`
 
@@ -300,9 +307,11 @@ The records of `{sheet}` at the commit. An unknown sheet is `404` `sheet_not_fou
 | `json` | `application/json` | `{ "commit", "sheet", "page", "perPage", "total", "records": [{ "path", "record" }] }` |
 | `ndjson` | `application/x-ndjson` | One verbatim record per line, no injected fields, so it round-trips into a write ([principles.md](../principles.md#records-carry-their-own-path): the record renders its own path) |
 | `csv` | `text/csv; charset=utf-8; header=present` | A header row of the union of the records' top-level fields, sorted by code point, then one row per record; nested values JSON-encoded. Flat and lossy, as `gitsheets-axi query --csv-out` ([api/axi.md § query](axi.md#query)) |
-| `geojson` | `application/geo+json` | An RFC 7946 `FeatureCollection`: one `Feature` per record with `id` the record path, `properties` the record, and `geometry` a `Point` from the sheet's [`[gitsheet.geometry]`](#gitsheetgeometry) hint, or `null` when the record lacks a usable coordinate |
+| `geojson` | `application/geo+json` | An RFC 7946 `FeatureCollection` from the library's encoder ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)): one `Feature` per record, one per line, with `id` the record path, `geometry` from the sheet's geometry marks (`null` when the record holds no usable geometry), and `properties` the record (less the field form's geometry field) |
 
-`geojson` on a sheet with no `[gitsheet.geometry]` table, or an unknown `format`, is `400` `request_invalid`. `geojson` on a sheet whose policy tables are malformed is `500` `config_invalid`: the hint cannot be read. The other formats read such a sheet as usual.
+The filters, `sort` and paging above select and order the records, and each is encoded with the library's `toGeoJSONFeature` under the sheet's effective geometry, framed as the library's encoder frames a collection. So the body is byte for byte what `git sheet query --format=geojson` writes for the same records in the same order, final newline included. Integers beyond 2^53 are written exactly, as in the other formats; the library's own encoder cannot write them today.
+
+`geojson` on a sheet that marks no geometry is `400` `geometry_undeclared`, the library's error, before any record is read. `geojson` on a sheet whose config fails to open is `500` `config_invalid`. A malformed policy table does not affect it. An unknown `format` is `400` `request_invalid`.
 
 #### `GET /v0/sheets/{sheet}/records/{path}?ref=`
 
@@ -544,20 +553,9 @@ The types `/v0` accepts, all re-encoded:
 
 A type outside this table in `types` is a malformed table (`config_invalid`).
 
-#### `[gitsheet.geometry]`
+#### Geometry is not policy
 
-```toml
-[gitsheet.geometry]
-point = { latitude = 'lat', longitude = 'lng' }
-```
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `point` | table of `latitude` and `longitude`, each a top-level field name | required | The fields that hold a record's WGS 84 coordinates, in decimal degrees |
-
-**Provisional.** This table is expected to give way to geometry declared with the sheet's schema or contract ([#398](https://github.com/JarvusInnovations/gitsheets/issues/398)): which fields hold a record's coordinates is part of its shape, not a repository's policy.
-
-A record's geometry is `{ "type": "Point", "coordinates": [<longitude>, <latitude>] }` when both fields hold numbers with latitude in [-90, 90] and longitude in [-180, 180]; otherwise its feature has `"geometry": null`. **Absent: `format=geojson` is refused** for the sheet.
+Which fields hold a record's geometry is part of the record's shape, so it is marked in the sheet's schema or contract ([behaviors/geometry.md](../behaviors/geometry.md)), not in a policy table. The API has no geometry table of its own. A `[gitsheet.geometry]` table, which an earlier draft of this spec defined, is ignored like any other key under `[gitsheet]` the API does not read: it is never an error, and it never affects `SheetInfo.geometry` or `format=geojson`.
 
 ## Errors
 
@@ -584,6 +582,7 @@ Every failure is a problem document (RFC 9457), `Content-Type: application/probl
 | `index_unique_conflict` | 409 | a unique index would be violated |
 | `path_render_failed`, `path_invalid_chars` | 422 | a record's path cannot be rendered |
 | `config_invalid` | 500 | a sheet config, or one of its policy tables, is malformed |
+| `geometry_undeclared` | 400 | `format=geojson` on a sheet that marks no geometry |
 
 Any other `GitsheetsError` surfaces with its own code and status. One exception: an unknown sheet name in a URL or a change is `404` `sheet_not_found`, not the library's `500` `config_missing`, because the caller named it.
 
@@ -694,7 +693,8 @@ $ curl -s -F changes='{"changes":[{"op":"upsert","sheet":"resources","record":{"
 - [architecture.md](../architecture.md) — the third package; the library ships no HTTP layer
 - [behaviors/distribution.md](../behaviors/distribution.md) — lockstep publishing on `v*`
 - [api/repository.md](repository.md) — `openRepo` bindings, `transact`, `merge`, `readBlob`, `readCommit`
-- [api/sheet.md](sheet.md) — `query`, `get`, `checkRecords`, `diffFrom`, attachments
+- [api/sheet.md](sheet.md) — `query`, `get`, `checkRecords`, `diffFrom`, attachments, `geometry`
+- [behaviors/geometry.md](../behaviors/geometry.md) — geometry marks, the effective geometry and the GeoJSON encoder that `SheetInfo.geometry` and `format=geojson` use
 - [api/errors.md](errors.md) — the library codes this API keeps
 - [api/cli.md](cli.md) — the repository-binding flags and the filter grammar `serve` and the records route reuse
 - [behaviors/attachments.md](../behaviors/attachments.md), [behaviors/references.md](../behaviors/references.md), [behaviors/merge.md](../behaviors/merge.md), [behaviors/transactions.md](../behaviors/transactions.md), [behaviors/default-branch.md](../behaviors/default-branch.md)

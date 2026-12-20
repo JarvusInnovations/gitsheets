@@ -34,6 +34,7 @@ coordinate reference system.
 - [api/cli.md](../api/cli.md) — `query --format=geojson`
 - [api/axi.md](../api/axi.md) — `query --geojson-out`
 - [api/python-binding.md](../api/python-binding.md) — `sheet_geometry`
+- [api/http.md](../api/http.md) — `gitsheets-api`: `SheetInfo.geometry`, `format=geojson`
 - [api/errors.md](../api/errors.md) — `geometry_undeclared`
 
 ## Concepts
@@ -152,7 +153,8 @@ an HTTP layer, a map — reads one answer without parsing the schema itself.
 
 One encoder, in the library, turns records into an RFC 7946
 `FeatureCollection`. Every surface uses it: `sheet.queryGeoJSON()`,
-`git sheet query --format=geojson`, and `gitsheets-axi query --geojson-out`.
+`git sheet query --format=geojson`, `gitsheets-axi query --geojson-out`, and
+`gitsheets-api`'s `format=geojson` ([api/http.md](../api/http.md)).
 
 ```json
 {"type":"FeatureCollection","features":[
