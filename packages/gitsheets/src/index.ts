@@ -40,6 +40,7 @@ export type {
   AggregatesSpec,
   AggregateOptions,
   RollupConfig,
+  AttachmentPolicy,
   MaterializeResult,
   RollupStatusEntry,
   DiffStatus,
