@@ -192,7 +192,10 @@ export async function makeFixture(opts: FixtureOptions = {}): Promise<Fixture> {
     await places.upsert({ slug: 'f2', kind: 'food', name: `Garden ${label}`, rank: 5, lat: 40, lng: -75 });
     await places.upsert({ slug: 'w1', kind: 'water', name: `Fountain ${label} (fixed)`, rank: 2, open: true, lat: 39.95, lng: -75.16, tags: ['a'] });
     await places.setAttachment('water/w1', 'photo.jpg', PHOTO);
-    await places.setAttachment('water/w1', 'readme.txt', 'not an image\n');
+    // A file the sheet's attachment policy would refuse, placed the way the
+    // policy does not check (a plain tree write, as an older commit or plain
+    // git could have left it): reads still serve it.
+    tx.writeFile('places/water/w1/readme.txt', 'not an image\n');
   });
 
   return {

@@ -76,40 +76,38 @@ describe('sorting', () => {
 });
 
 describe('readPolicy', () => {
-  it('reads the two tables, with the allow default', () => {
+  it('reads [gitsheet.submissions] with the allow default, and takes the attachment policy as the library parsed it', () => {
     expect(
-      readPolicy('.gitsheets/x.toml', {
-        submissions: { mode: 'direct' },
-        attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1 },
-      }),
+      readPolicy(
+        '.gitsheets/x.toml',
+        // The raw table is not read for attachments: the library's parse is.
+        { submissions: { mode: 'direct' }, attachments: 'ignored here' },
+        { maxSize: 10, types: ['image/webp'], maxCount: 1 },
+      ),
     ).toEqual({
       submissions: { mode: 'direct', allow: ['create', 'update'] },
       attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1 },
     });
-    expect(readPolicy('.gitsheets/x.toml', {})).toEqual({ submissions: null, attachments: null });
+    expect(readPolicy('.gitsheets/x.toml', {}, undefined)).toEqual({ submissions: null, attachments: null });
   });
 
   it('ignores a leftover [gitsheet.geometry] table, well-formed or not', () => {
     for (const geometry of [{ point: { latitude: 'y', longitude: 'x' } }, { point: { latitude: 'y' } }, 'nonsense']) {
-      expect(readPolicy('.gitsheets/x.toml', { geometry })).toEqual({ submissions: null, attachments: null });
+      expect(readPolicy('.gitsheets/x.toml', { geometry }, undefined)).toEqual({ submissions: null, attachments: null });
     }
   });
 
-  it('refuses a wrong type, an unknown key and a missing required key with config_invalid naming the key', () => {
+  it('refuses a malformed [gitsheet.submissions] with config_invalid naming the key', () => {
     const cases: Array<[Record<string, unknown>, RegExp]> = [
       [{ submissions: { mode: 'open' } }, /submissions\.mode/],
       [{ submissions: { mode: 'direct', allow: ['create', 'publish'] } }, /submissions\.allow/],
       [{ submissions: { mode: 'direct', extra: 1 } }, /submissions\.extra/],
       [{ submissions: 'direct' }, /gitsheet\.submissions/],
-      [{ attachments: { types: ['image/png'], maxCount: 1 } }, /attachments\.maxSize/],
-      [{ attachments: { maxSize: 1, types: ['image/gif'], maxCount: 1 } }, /attachments\.types/],
-      [{ attachments: { maxSize: 1, types: [], maxCount: 1 } }, /attachments\.types/],
-      [{ attachments: { maxSize: 0, types: ['image/png'], maxCount: 1 } }, /attachments\.maxSize/],
     ];
     for (const [table, key] of cases) {
       let err: unknown;
       try {
-        readPolicy('.gitsheets/x.toml', table);
+        readPolicy('.gitsheets/x.toml', table, undefined);
       } catch (e) {
         err = e;
       }

@@ -210,6 +210,28 @@ describe('GET /v0/sheets', () => {
   it('geojson on a sheet whose config does not open is config_invalid', async () => {
     expectProblem(await get('/v0/sheets/broken/records?format=geojson'), 500, 'config_invalid');
   });
+
+  it('a malformed [gitsheet.attachments] fails the sheet open, as any config that fails to open', async () => {
+    // The library's attachment policy: a malformed table is config_invalid
+    // naming the key, raised when the sheet opens (reads included).
+    const cfg = await fx.repo.readBlob(fx.second, '.gitsheets/places.toml');
+    const text = (await cfg.read()).toString('utf8').replace("types = ['image/jpeg', 'image/png']", "types = ['image/gif']");
+    const bad = await fx.repo.transact({ message: 'bad attachment policy', parent: fx.second, branch: 'bad-attachments' }, async (tx) => {
+      tx.writeFile('.gitsheets/places.toml', text);
+    });
+    const ref = bad.commitHash!;
+    const body = json(await get(`/v0/sheets?ref=${ref}`));
+    const places = body.sheets.find((s: { name: string }) => s.name === 'places');
+    expect(places.error.code).toBe('config_invalid');
+    expect(places.error.message).toMatch(/attachments\.types/);
+    expect(places).not.toHaveProperty('schema');
+    expect(places).not.toHaveProperty('geometry');
+    expect(places).not.toHaveProperty('policy');
+    expect(places).toMatchObject({ root: 'places' });
+    // The other sheets still list.
+    expect(body.sheets.find((s: { name: string }) => s.name === 'zones').schema).toBeTruthy();
+    expectProblem(await get(`/v0/sheets/places/records?ref=${ref}`), 500, 'config_invalid');
+  });
 });
 
 describe('GET /v0/sheets/{sheet}/records', () => {

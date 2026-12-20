@@ -9,6 +9,7 @@ import {
   parseConfigToml,
   parseToml,
   RECORD_PATH_KEY,
+  type AttachmentPolicy,
   type OpenRepoOptions,
   type QueryFilter,
   type Repository,
@@ -150,9 +151,10 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
     const partial: { name: string; root?: string; path?: string; format?: string; implements?: string[] } = { name };
     let gitsheet: Record<string, unknown>;
     let info: SheetInfo;
+    let attachmentPolicy: AttachmentPolicy | undefined;
     try {
       // The raw config first: what it says even when the library refuses it,
-      // and the policy tables the library does not read.
+      // and the [gitsheet.submissions] table the library does not read.
       const text = await readText(commit, configPath);
       if (text === null) throw new ApiError('internal_error', `${configPath} is missing at ${commit}`);
       const raw = parseConfigToml(text, configPath);
@@ -167,6 +169,7 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
       // Then the library's own open, which runs the core's checks (schema
       // files, strict keywords, contracts present, template coherence).
       const config = await sheet.readConfig();
+      attachmentPolicy = config.attachments;
       const ownSchema =
         config.schema === null ? null : await bundleSchema(config.schema, configPath, (p) => readText(commit, p));
       const contracts: Array<{ name: string; doc: unknown }> = [];
@@ -190,10 +193,10 @@ export function localBackend(opts: LocalBackendOptions = {}): Backend {
       return { ...partial, error: errorOf(err) };
     }
     try {
-      info.policy = readPolicy(configPath, gitsheet);
+      info.policy = readPolicy(configPath, gitsheet, attachmentPolicy);
       return info;
     } catch (err) {
-      // The sheet reads; only its policy is unusable (writes refuse it).
+      // The sheet reads; only its [gitsheet.submissions] is unusable (writes refuse it).
       const { policy: _policy, ...rest } = info;
       return { ...rest, error: errorOf(err) };
     }

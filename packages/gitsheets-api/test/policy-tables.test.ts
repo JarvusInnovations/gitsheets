@@ -1,8 +1,10 @@
-// The policy tables under [gitsheet] are the API's: the library, `git sheet`
-// and gitsheets-axi read a sheet that carries them, and a leftover
+// [gitsheet.submissions] is the API's own table: the library, `git sheet` and
+// gitsheets-axi read a sheet that carries it, and a leftover
 // [gitsheet.geometry] table, exactly as one that does not (specs/api/http.md
-// § Sheet policy config). Two branches differ only in that table set; every
-// reader must give the same answers on both.
+// § Sheet policy config). [gitsheet.attachments] is the library's attachment
+// policy since #407: it reads it (SheetConfig.attachments), and reads of
+// records and attachments are unchanged by it. Two branches differ only in
+// the API's tables; every reader must give the same answers on both.
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -16,14 +18,18 @@ import { makeFixture, PLACES_CONFIG, type Fixture } from './fixture.js';
 
 const exec = promisify(execFile);
 
-const PLAIN_CONFIG = PLACES_CONFIG.slice(0, PLACES_CONFIG.indexOf('[gitsheet.submissions]'));
+/** PLACES_CONFIG without [gitsheet.submissions] and the leftover [gitsheet.geometry]; the attachment policy stays. */
+const PLAIN_CONFIG =
+  PLACES_CONFIG.slice(0, PLACES_CONFIG.indexOf('[gitsheet.submissions]')) +
+  PLACES_CONFIG.slice(PLACES_CONFIG.indexOf('[gitsheet.attachments]'), PLACES_CONFIG.indexOf('# Left over'));
 
 let fx: Fixture;
 
 beforeAll(async () => {
   fx = await makeFixture();
-  expect(PLAIN_CONFIG).not.toMatch(/submissions|attachments|geometry/);
-  await fx.repo.transact({ message: 'drop the policy tables', branch: 'plain', parent: fx.second }, async (tx) => {
+  expect(PLAIN_CONFIG).not.toMatch(/submissions|geometry/);
+  expect(PLAIN_CONFIG).toMatch(/\[gitsheet\.attachments\]/);
+  await fx.repo.transact({ message: 'drop the API tables', branch: 'plain', parent: fx.second }, async (tx) => {
     tx.writeFile('.gitsheets/places.toml', PLAIN_CONFIG);
   });
 });
@@ -32,7 +38,7 @@ afterAll(async () => {
   await fx?.cleanup();
 });
 
-describe('a sheet carrying [gitsheet.submissions], [gitsheet.attachments] and a leftover [gitsheet.geometry]', () => {
+describe('a sheet carrying [gitsheet.submissions] and a leftover [gitsheet.geometry]', () => {
   it('opens and reads in the library exactly as without them', async () => {
     const read = async (branch: string) => {
       const repo = await openRepo({ gitDir: fx.gitDir, branch });
@@ -52,6 +58,8 @@ describe('a sheet carrying [gitsheet.submissions], [gitsheet.attachments] and a 
     const without = await read('plain');
     expect(withTables).toEqual(without);
     expect(withTables.records).toHaveLength(5);
+    // The attachment policy is the library's, read on both branches.
+    expect(withTables.config.attachments).toEqual({ maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3 });
   });
 
   const GIT_SHEET = fileURLToPath(new URL('../../gitsheets/bin/gitsheets', import.meta.url));

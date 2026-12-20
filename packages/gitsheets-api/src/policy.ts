@@ -1,17 +1,30 @@
-// The per-sheet policy tables under [gitsheet], read from the raw config.
-// The library ignores them; the API reads them.
-// See specs/api/http.md § Sheet policy config.
+// The per-sheet policy tables under [gitsheet]. `[gitsheet.submissions]` is
+// the API's own, read from the raw config (the library ignores it);
+// `[gitsheet.attachments]` is the library's attachment policy, taken as the
+// library parsed it. See specs/api/http.md § Sheet policy config.
 
-import { ConfigError } from 'gitsheets';
+import { ConfigError, type AttachmentPolicy } from 'gitsheets';
 
-import type { AttachmentsPolicy, SheetPolicy, SubmissionsPolicy } from './types.js';
+import type { SheetPolicy, SubmissionsPolicy } from './types.js';
 
-/** The types `/v0` accepts, their extensions and first bytes (§ [gitsheet.attachments]). */
+/**
+ * The types `/v0` accepts and their extensions: the library's type table
+ * (specs/behaviors/attachments.md § Attachment types).
+ */
 export const ATTACHMENT_TYPES: Readonly<Record<string, readonly string[]>> = {
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/png': ['.png'],
   'image/webp': ['.webp'],
 };
+
+/** The type a name's extension gives (case-insensitive), or `null`. */
+export function typeOfName(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const ext = name.slice(dot).toLowerCase();
+  for (const [type, exts] of Object.entries(ATTACHMENT_TYPES)) if (exts.includes(ext)) return type;
+  return null;
+}
 
 const ACTIONS = ['create', 'update', 'delete'] as const;
 
@@ -27,11 +40,6 @@ function unknownKeys(configPath: string, key: string, table: Record<string, unkn
   for (const k of Object.keys(table)) {
     if (!allowed.includes(k)) throw invalid(configPath, `${key}.${k}`, 'is not a known key');
   }
-}
-
-function positiveInteger(v: unknown): boolean {
-  if (typeof v === 'bigint') return v > 0n;
-  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 }
 
 function readSubmissions(configPath: string, raw: unknown): SubmissionsPolicy | null {
@@ -52,33 +60,25 @@ function readSubmissions(configPath: string, raw: unknown): SubmissionsPolicy | 
   return { mode, allow: actions };
 }
 
-function readAttachments(configPath: string, raw: unknown): AttachmentsPolicy | null {
-  if (raw === undefined) return null;
-  if (!isTable(raw)) throw invalid(configPath, 'attachments', 'must be a table');
-  unknownKeys(configPath, 'attachments', raw, ['maxSize', 'types', 'maxCount']);
-  const { maxSize, types, maxCount } = raw;
-  if (!positiveInteger(maxSize)) throw invalid(configPath, 'attachments.maxSize', 'must be a positive integer');
-  if (!positiveInteger(maxCount)) throw invalid(configPath, 'attachments.maxCount', 'must be a positive integer');
-  if (!Array.isArray(types) || types.length === 0) {
-    throw invalid(configPath, 'attachments.types', 'must be a non-empty array');
-  }
-  for (const t of types) {
-    if (typeof t !== 'string' || !(t in ATTACHMENT_TYPES)) {
-      throw invalid(configPath, 'attachments.types', `holds ${JSON.stringify(t)}, not one of ${Object.keys(ATTACHMENT_TYPES).join(', ')}`);
-    }
-  }
-  return { maxSize: Number(maxSize), types: [...new Set(types as string[])], maxCount: Number(maxCount) };
-}
-
 /**
- * Read the policy tables from a config's raw `[gitsheet]` table. A malformed
- * table is `ConfigError` (`config_invalid`) naming the key. Every other key
- * is ignored, a leftover `[gitsheet.geometry]` table included: geometry is
- * the library's (specs/api/http.md § Geometry is not policy).
+ * The policy tables of a sheet: `[gitsheet.submissions]` from the config's
+ * raw `[gitsheet]` table, `[gitsheet.attachments]` as the library parsed it
+ * (`SheetConfig.attachments`; a malformed one already failed the sheet's
+ * open). A malformed `[gitsheet.submissions]` is `ConfigError`
+ * (`config_invalid`) naming the key. Every other key is ignored, a leftover
+ * `[gitsheet.geometry]` table included: geometry is the library's
+ * (specs/api/http.md § Geometry is not policy).
  */
-export function readPolicy(configPath: string, gitsheet: Record<string, unknown>): SheetPolicy {
+export function readPolicy(
+  configPath: string,
+  gitsheet: Record<string, unknown>,
+  attachments: AttachmentPolicy | undefined,
+): SheetPolicy {
   return {
     submissions: readSubmissions(configPath, gitsheet['submissions']),
-    attachments: readAttachments(configPath, gitsheet['attachments']),
+    attachments:
+      attachments === undefined
+        ? null
+        : { maxSize: attachments.maxSize, types: [...attachments.types], maxCount: attachments.maxCount },
   };
 }
