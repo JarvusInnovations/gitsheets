@@ -95,7 +95,7 @@ const result = await repo.transact(
     author?: { name: string, email: string }, // default: git config
     committer?: { name: string, email: string }, // default: author
     message: string,                 // commit subject + body
-    trailers?: Record<string, string>, // appended per `git interpret-trailers` rules
+    trailers?: Record<string, string> | Array<{ key: string, value: string }>, // appended per `git interpret-trailers` rules, in order; the array form may repeat a key (behaviors/transactions.md#repeated-keys-and-order)
     branch?: string,                  // ref to update on success (created if absent); default: the parent ref if it was a branch (so, the default branch when `parent` is omitted)
     alsoParents?: string[],           // additional parents after the first; each must resolve to a commit (behaviors/transactions.md#additional-parents)
     replace?: string,                 // replace the branch tip, which must be this commit (behaviors/transactions.md#replacing-the-tip)

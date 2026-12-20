@@ -84,6 +84,25 @@ Another-Trailer: another-value
 
 Trailer keys use HTTP-header style: first letter capitalized, multi-word hyphenated, rest lowercase (`Subject-Id`, `User-Agent`, `Action`). A malformed key or value is `TransactionError` (`trailer_invalid`) before any tree work.
 
+`trailers` is a record (`{ Action: 'tag.merge' }`, one value per key) or an ordered array of `{ key, value }` pairs, which may repeat a key. Either is written in its own order, unchanged ([behaviors/transactions.md § Repeated keys and order](../behaviors/transactions.md#repeated-keys-and-order)):
+
+```typescript
+await repo.transact(
+  {
+    message: '2 changes to people, events',
+    trailers: [
+      { key: 'Action', value: 'record.write' },
+      { key: 'Subject-Type', value: 'people' },
+      { key: 'Subject-Id', value: 'jane' },
+      { key: 'Subject-Type', value: 'events' },
+      { key: 'Subject-Id', value: '2026/meetup' },
+    ],
+  },
+  async (tx) => { /* … */ },
+);
+// (await repo.readCommit()).trailers deep-equals the array above
+```
+
 ## Commit shape: additional parents, replace, empty
 
 Three options shape the commit itself rather than its tree. Each is off by default, and a transaction that sets none of them behaves exactly as described above. The rules live in [behaviors/transactions.md](../behaviors/transactions.md); this is the surface.
