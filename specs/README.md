@@ -41,6 +41,7 @@ specs/
 │   ├── errors.md
 │   ├── cli.md
 │   ├── axi.md            # gitsheets-axi, the agent-facing CLI
+│   ├── http.md           # gitsheets-api, the HTTP API
 │   └── python-binding.md
 └── behaviors/            # Cross-cutting rules referenced from multiple APIs
     ├── path-templates.md
