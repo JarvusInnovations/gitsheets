@@ -2,7 +2,7 @@
 // objects; the write envelope is described for the OpenAPI document and
 // checked by the plugin (src/write/envelope.ts).
 
-import { DEFAULT_PER_PAGE, MAX_PER_PAGE, problemSchema } from './index.js';
+import { DEFAULT_PER_PAGE, MAX_PER_PAGE, mergeConflictSchema, problemSchema, validationIssueSchema } from './index.js';
 
 const openObject = { type: 'object', additionalProperties: true } as const;
 const nullableObject = { anyOf: [{ type: 'null' }, openObject] } as const;
@@ -147,8 +147,8 @@ export const submissionDetailBody = {
           properties: {
             target: { type: 'string' },
             ok: { type: 'boolean' },
-            conflicts: { type: 'array', items: openObject },
-            issues: { type: 'array', items: openObject },
+            conflicts: { type: 'array', items: mergeConflictSchema },
+            issues: { type: 'array', items: validationIssueSchema },
           },
         },
       ],

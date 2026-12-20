@@ -14,7 +14,9 @@ export type {
   CommitMeta,
   GitsheetsApiOptions,
   LocalBackendOptions,
+  MergeConflict,
   Problem,
+  ProblemDocument,
   RecordEntry,
   SheetError,
   SheetInfo,
@@ -23,6 +25,7 @@ export type {
   SheetPolicy,
   Submission,
   SubmissionDetail,
+  ValidationIssue,
   WriteBody,
   WriteInput,
 } from './types.js';

@@ -10,6 +10,34 @@ const MAX_PAGE = 2_147_483_647;
 const openObject = { type: 'object', additionalProperties: true } as const;
 const commitId = { type: 'string', description: 'A full commit id.' } as const;
 
+/** One validation issue (specs/api/http.md § Validation issues). */
+export const validationIssueSchema = {
+  type: 'object',
+  required: ['path', 'message', 'source'],
+  properties: {
+    path: { type: 'array', items: { type: 'string' }, description: 'JSON Pointer segments, every one a string; [] is the record.' },
+    message: { type: 'string', description: 'Human-readable; never parse it.' },
+    source: { type: 'string', enum: ['json-schema', 'standard-schema', 'reference', 'attachment'] },
+    schemaPath: { type: 'string' },
+    code: { type: 'string', description: 'The JSON Schema keyword, reference, or the attachment policy key.' },
+    contract: { type: 'string' },
+    sheet: { type: 'string', description: 'The sheet of the record the issue is about.' },
+    record: { type: 'string', description: "That record's path." },
+    target: { type: 'string' },
+    value: { type: 'string' },
+    change: { type: 'integer', minimum: 0, description: "A write's issues: the index in changes of the change it belongs to." },
+  },
+  additionalProperties: true,
+} as const;
+
+/** One conflict of a record-level merge. */
+export const mergeConflictSchema = {
+  type: 'object',
+  required: ['path', 'kind'],
+  properties: { path: { type: 'string' }, kind: { type: 'string' }, field: { type: 'string' } },
+  additionalProperties: true,
+} as const;
+
 export const problemSchema = {
   type: 'object',
   description: 'An RFC 9457 problem document (application/problem+json).',
@@ -20,8 +48,8 @@ export const problemSchema = {
     status: { type: 'integer' },
     code: { type: 'string' },
     detail: { type: 'string' },
-    issues: { type: 'array', items: openObject },
-    conflicts: { type: 'array', items: openObject },
+    issues: { type: 'array', items: validationIssueSchema },
+    conflicts: { type: 'array', items: mergeConflictSchema },
   },
   additionalProperties: true,
 } as const;

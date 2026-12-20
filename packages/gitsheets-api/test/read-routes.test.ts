@@ -584,4 +584,19 @@ describe('GET /v0/openapi.json', () => {
       expect.arrayContaining([expect.objectContaining({ name: 'ref', in: 'path', required: true })]),
     );
   });
+
+  it('describes a problem\'s issues and conflicts with their members', async () => {
+    const doc = json(await get('/v0/openapi.json'));
+    const problem = doc.paths['/v0/records'].post.responses['4XX'].content['application/json'].schema;
+    const issue = problem.properties.issues.items;
+    expect(issue.required).toEqual(['path', 'message', 'source']);
+    expect(issue.properties.path).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(issue.properties.change).toMatchObject({ type: 'integer' });
+    expect(Object.keys(issue.properties)).toEqual(
+      expect.arrayContaining(['schemaPath', 'code', 'contract', 'sheet', 'record', 'target', 'value']),
+    );
+    expect(problem.properties.conflicts.items.required).toEqual(['path', 'kind']);
+    const detail = doc.paths['/v0/submissions/{id}'].get.responses['200'].content['application/json'].schema;
+    expect(JSON.stringify(detail)).toContain('"change"');
+  });
 });

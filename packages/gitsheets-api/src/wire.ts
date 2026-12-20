@@ -148,8 +148,8 @@ export interface SubmissionDetail extends Submission {
   check: {
     target: string;
     ok: boolean;
-    conflicts: Array<{ path: string; kind: string; field?: string }>;
-    issues: unknown[];
+    conflicts: MergeConflict[];
+    issues: ValidationIssue[];
   } | null;
 }
 
@@ -195,15 +195,68 @@ export interface RejectResult {
   status: 'rejected';
 }
 
-/** An RFC 9457 problem document (specs/api/http.md § Errors). */
-export interface Problem {
+/**
+ * One validation issue: the library's `ValidationIssue` as JSON, plus
+ * `change` (specs/api/http.md § Validation issues).
+ */
+export interface ValidationIssue {
+  /**
+   * Where in the record: JSON Pointer segments, every one a string (an array
+   * index is `"0"`); `[]` is the record itself. For `required`,
+   * `additionalProperties` and `dependencies`, the object that lacks (or
+   * has) the property: the property is named only in `message` today.
+   */
+  path: string[];
+  /** Human-readable. Never parse it. */
+  message: string;
+  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  /** `json-schema`: the failing keyword's location in the schema (`#/required`). */
+  schemaPath?: string;
+  /** `json-schema`: the keyword (`required`, `type`, …); `reference`; or the attachment policy key. */
+  code?: string;
+  /** The declared contract whose branch failed. */
+  contract?: string;
+  /** The sheet of the record the issue is about. */
+  sheet?: string;
+  /** That record's path. */
+  record?: string;
+  /** Reference issues: the sheet referred to. */
+  target?: string;
+  /** Reference issues: the unresolved value, as a string. */
+  value?: string;
+  /** A write's issues: the index in `changes` of the change the issue belongs to. */
+  change?: number;
+}
+
+/** One conflict a record-level merge reports (`merge_conflict`, `check.conflicts`). */
+export interface MergeConflict {
+  /** The record file's path in the repository. */
+  path: string;
+  kind: string;
+  /** The field, for a field conflict. */
+  field?: string;
+}
+
+/**
+ * An RFC 9457 problem document (specs/api/http.md § Errors). Switch on
+ * `code`; `issues` and `conflicts` appear when the error carries them.
+ */
+export interface ProblemDocument {
+  /** `urn:gitsheets:problem:<code>` (`about:blank` for a response that was not a problem document). */
   type: string;
   title: string;
   status: number;
+  /** The stable switch. */
   code: string;
+  /** For people; never switch on it. */
   detail: string;
+  issues?: ValidationIssue[];
+  conflicts?: MergeConflict[];
   [member: string]: unknown;
 }
+
+/** The earlier name of {@link ProblemDocument}. */
+export type Problem = ProblemDocument;
 
 /** `GET /v0/health` */
 export interface HealthBody {

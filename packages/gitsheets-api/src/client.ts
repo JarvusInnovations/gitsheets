@@ -6,7 +6,7 @@ import type {
   AcceptResult,
   GeoJSONGeometry,
   HealthBody,
-  Problem,
+  ProblemDocument,
   RecordBody,
   RecordsBody,
   RefBody,
@@ -30,13 +30,17 @@ export interface ClientOptions {
   headers?: Record<string, string>;
 }
 
-/** A problem response, thrown by every method. Switch on `code`. */
+/**
+ * A problem response, thrown by every method. Switch on `code`; a `422`
+ * carries `problem.issues` (`ValidationIssue[]`). A response that is not a
+ * problem document has `code` `http_error`.
+ */
 export class GitsheetsApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly problem: Problem;
+  readonly problem: ProblemDocument;
 
-  constructor(problem: Problem) {
+  constructor(problem: ProblemDocument) {
     super(problem.detail || problem.title || problem.code);
     this.name = 'GitsheetsApiError';
     this.status = problem.status;
@@ -159,9 +163,9 @@ export function createClient(opts: ClientOptions): Client {
     const res = await doFetch(`${base}${path}`, init);
     if (res.ok) return res;
     const text = await res.text();
-    let body: Problem;
+    let body: ProblemDocument;
     try {
-      body = JSON.parse(text) as Problem;
+      body = JSON.parse(text) as ProblemDocument;
       if (typeof body !== 'object' || body === null || typeof body.code !== 'string') throw new Error('not a problem');
     } catch {
       body = {
