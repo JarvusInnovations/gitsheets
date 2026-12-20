@@ -8,7 +8,7 @@ import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderListResponse, renderObject } from '../output/render.js';
 import { display, field } from '../output/schema.js';
-import { readStdin } from '../util/stdin.js';
+import { readStdinBytes } from '../util/stdin.js';
 
 export const ATTACHMENT_HELP = `usage: gitsheets-axi attachment <subcommand> [args] [flags]
 subcommands[4]:
@@ -220,13 +220,12 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
   const dataArg = dataIdx >= 0 ? rest[dataIdx + 1] : undefined;
   const message = messageIdx >= 0 ? rest[messageIdx + 1] : undefined;
 
-  // Acquire the content bytes.
-  let content: string;
+  // Acquire the content bytes: a file's and stdin's verbatim, --data as UTF-8.
+  let content: Buffer;
   if (fileArg) {
     const absPath = isAbsolute(fileArg) ? fileArg : join(process.cwd(), fileArg);
     try {
-      const buf = await readFile(absPath);
-      content = buf.toString('binary');
+      content = await readFile(absPath);
     } catch (err) {
       throw new AxiError(
         `attachment set: cannot read ${fileArg}: ${err instanceof Error ? err.message : String(err)}`,
@@ -234,10 +233,10 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
       );
     }
   } else if (dataArg) {
-    content = dataArg;
+    content = Buffer.from(dataArg, 'utf8');
   } else {
-    content = await readStdin();
-    if (!content) {
+    content = await readStdinBytes();
+    if (content.length === 0) {
       throw new AxiError(
         'attachment set needs content — pass --file <path>, --data <text>, or pipe on stdin',
         'VALIDATION_ERROR',
@@ -257,12 +256,8 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
   }
   if (existing) {
     try {
-      const existingText = await existing.read();
-      const existingStr =
-        typeof existingText === 'string'
-          ? existingText
-          : Buffer.from(existingText).toString('binary');
-      if (existingStr === content) {
+      const existingBytes = await existing.read();
+      if (Buffer.from(existingBytes).equals(content)) {
         return renderObject({
           result: 'no-op',
           sheet: sheetName,
