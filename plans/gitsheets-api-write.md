@@ -1,6 +1,6 @@
 ---
 status: planned
-depends: [gitsheets-api-read, trailers-repeated-keys, merge-commit-shape]
+depends: [gitsheets-api-read]
 specs:
   - specs/api/http.md
 issues: [356, 398]
@@ -61,8 +61,12 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 4. **Detail.** `diffFrom(base, { records: true })` on each sheet pinned at the
    head; attachment changes by comparing the record's attachment hashes at base
    and head; `check` as the accept's steps 1 and 2 against the current tip.
-5. **Accept.** In one queue slot: dry-run merge, check, then the merge commit
-   with the accept's metadata (needs [`merge-commit-shape`](merge-commit-shape.md)).
+5. **Accept.** In one queue slot: the dry-run merge
+   (`repo.merge({ commit: false, fastForward: false })`, whose `issues` are
+   the library's reference pass), `checkRecords` on the merged tree against
+   the target's existing issues, then the merge commit with the accept's
+   metadata (`repo.merge({ fastForward: false, message, trailers, author,
+   committer })`, from [`merge-commit-shape`](merge-commit-shape.md), done).
 6. **Re-encoding.** Pick an image library that decodes and re-encodes JPEG,
    PNG and WebP, applies orientation and drops metadata, and bounds decoded
    pixels. A native dependency (for example `sharp`) has to ship prebuilt for
@@ -114,13 +118,19 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 
 ## Risks / unknowns
 
-- **Library gaps.** Repeated trailer keys and the accept's commit shape are
-  library changes ([`trailers-repeated-keys`](trailers-repeated-keys.md),
-  [`merge-commit-shape`](merge-commit-shape.md)); a core change also means a
-  `core-napi-v*` release before the JS release (CLAUDE.md, Releases).
-- **Check-then-merge window.** Until `repo.merge` checks references itself
-  ([`merge-reference-check`](merge-reference-check.md)), an out-of-process
-  writer can move the target between the accept's check and its merge.
+- **Library changes, landed.** Repeated trailer keys, the accept's commit
+  shape, the reference pass on merge and the attachment policy are the
+  library's since #407 ([`trailers-repeated-keys`](trailers-repeated-keys.md),
+  [`merge-commit-shape`](merge-commit-shape.md),
+  [`merge-reference-check`](merge-reference-check.md),
+  [`attachment-policy-core`](attachment-policy-core.md), all done). The
+  published `@gitsheets/core-napi` (0.14.0) predates them, so a
+  `core-napi-v*` release must precede the JS release that carries this plan
+  (CLAUDE.md, Releases); until then tests run against the addon built from
+  the branch, as CI does.
+- **Check-then-merge window.** `repo.merge` runs the reference pass itself,
+  so only the schema half of the accept's check can be outrun by a writer
+  outside the API that moves the target inside the queue slot.
 - **Image decoding is an attack surface.** Bound pixel counts and file sizes
   before decoding; keep the decoder current.
 - **Ref name clash.** A repository with a branch named `gitsheets` cannot hold
