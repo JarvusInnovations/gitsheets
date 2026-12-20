@@ -218,7 +218,7 @@ interface CommitMeta {
 The write methods, as the plugin uses them:
 
 - **`inspect`** gives the plugin the facts its policy needs, read at `commit` (the target's tip) and writing nothing: for each change, its record path and whether a record is there, and whether its sheet is a rollup sheet. An upsert's path is the one its record renders to; a patch's is the path given, after the backend has checked that a record is there (`404` `record_not_found`) and that the patched record renders to the same path (`400` `request_invalid`); a delete's is the path given, with a record there. An unknown sheet is `sheet_not_found`, and the library's own errors (a record whose path cannot be rendered) keep their codes.
-- **`write`** makes one commit on `input.target` from `input.parent`, and **`submit`** one commit on the new branch of submission `id` from `input.parent`. Each writes exactly `input.changes`, `input.files` and `input.commit`. When the target is not at `input.parent` as the write opens or as it commits, `write` refuses with the library's `parent_moved` and writes nothing, so the facts and checks the plugin ran still describe the commit that lands. `submit` with an `id` whose branch already exists returns that submission with `created: false`, without writing. A no-op returns `commit: null` / `submission: null`. The plugin derives `id` ([`POST /v0/submissions`](#post-v0submissions)); the backend only names the branch with it.
+- **`write`** makes one commit on `input.target` from `input.parent`, and **`submit`** one commit on the new branch of submission `id` from `input.parent`. Each writes exactly `input.changes`, `input.files` and `input.commit`. When the target is not at `input.parent` as the write opens or as it commits, `write` refuses with the library's `parent_moved` and writes nothing, so the facts and checks the plugin ran still describe the commit that lands. `submit` with an `id` whose branch already exists returns that submission with `created: false`, without writing. A no-op returns `commit: null` / `submission: null`. A `ValidationError` raised while one change is applied (its record's schema and contracts, its attachments) carries that change's index as `change` on each of its issues; the plugin adds `sheet` and `record` ([Validation issues](#validation-issues)). The plugin derives `id` ([`POST /v0/submissions`](#post-v0submissions)); the backend only names the branch with it.
 - **`lookup`** finds a submission by id, open or accepted, without the review detail; **`submission`** adds it. `accept` and `reject` refuse an unknown id (`submission_not_found`) and an accepted submission (`submission_not_open`) themselves too, since the plugin's lookup and the backend's write are separate calls.
 
 **`localBackend(opts?)`** opens a repository with `openRepo` and implements every method with the library. Its options are `openRepo`'s binding options, with the same resolution: `gitDir`, `branch`, `submodule`, `stagePointer` ([api/repository.md § Construction](repository.md#construction), [behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution)). The bound default branch is the **target**: the only branch the API writes and the one submissions are made against. It is never stored in the repository ([Sheet policy config](#sheet-policy-config)). A `github` backend, the same interface over GitHub's API, is future work ([Hosted mapping](#hosted-mapping-informative)).
@@ -410,7 +410,7 @@ A write that fails a check makes **no commit and no branch**. In order:
 
 1. Shape and policy, above.
 2. Attachment policy and re-encoding ([below](#attachments-through-the-api)).
-3. The writes run in one `repo.transact` whose parent is the target's tip that steps 1 and 2 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+3. The writes run in one `repo.transact` whose parent is the target's tip that steps 1 and 2 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
 
 No consumer validator runs: the API checks what the repository itself declares.
 
@@ -612,11 +612,43 @@ Every failure is a problem document (RFC 9457), `Content-Type: application/probl
 ```json
 { "type": "urn:gitsheets:problem:validation_failed", "title": "Record failed validation",
   "status": 422, "code": "validation_failed",
-  "detail": "resources/water/def456: name: must have required property 'name'",
-  "issues": [{ "path": ["name"], "message": "…", "source": "json-schema", "record": "water/def456" }] }
+  "detail": "changes[1]: resources/water/def456: \"name\" is a required property (and 1 more)",
+  "issues": [
+    { "path": [], "message": "\"name\" is a required property", "source": "json-schema",
+      "schemaPath": "#/required", "code": "required",
+      "change": 1, "sheet": "resources", "record": "water/def456" },
+    { "path": ["tags", "0"], "message": "7 is not of type \"string\"", "source": "json-schema",
+      "schemaPath": "#/properties/tags/items/type", "code": "type",
+      "change": 1, "sheet": "resources", "record": "water/def456" } ] }
 ```
 
-`code` is the stable switch, as in the library ([api/errors.md](errors.md)): never switch on `detail` or `title`. `issues` (validation) and `conflicts` (merge) appear when the error carries them, in the library's shapes ([api/errors.md § ValidationIssue](errors.md#validationissue), [api/repository.md § merge](repository.md#repomergeopts)).
+`code` is the stable switch, as in the library ([api/errors.md](errors.md)): never switch on `detail` or `title`. `issues` (validation) and `conflicts` (merge) appear when the error carries them, in the library's shapes ([api/errors.md § ValidationIssue](errors.md#validationissue), [api/repository.md § merge](repository.md#repomergeopts)), with the members below added.
+
+### Validation issues
+
+An issue is the library's `ValidationIssue`, as JSON, plus `change`:
+
+```typescript
+interface ValidationIssue {
+  path: string[];        // where in the record: JSON Pointer segments, every one a string
+  message: string;       // human-readable; never parse it
+  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  schemaPath?: string;   // json-schema: the failing keyword's location in the schema
+  code?: string;         // json-schema: the keyword ('required', 'type', …); 'reference'; or the attachment policy key
+  contract?: string;     // the declared contract whose branch failed
+  sheet?: string;        // the sheet of the record the issue is about
+  record?: string;       // that record's path
+  target?: string;       // reference issues: the sheet referred to
+  value?: string;        // reference issues: the unresolved value
+  change?: number;       // a write's issues: the index in `changes` of the change it belongs to
+}
+```
+
+- **`path`** is the instance location as JSON Pointer segments, so an array index is a string: `["tags", "0"]`, never `["tags", 0]`. `[]` is the record itself. An attachment issue's `path` is `[<attachment name>]`.
+- **A missing required property is not in `path`.** For the `required` keyword the library reports the location of the object that lacks the property (`[]` for a top-level field) with `code: 'required'`, and names the property only in `message`. The same holds for `additionalProperties` (the extra property) and `dependencies`. No structured member carries the property today, and the API does not recover it from `message`, which is prose and may change: a client that places such an issue beside a field has no stable way to do so until the library adds one (an open library issue).
+- **A write's issues name their change and record.** For `POST /v0/records` and `POST /v0/submissions`, every issue that belongs to one change carries `change` (its index in `changes`, from `0`), `sheet` (the change's sheet) and `record` (the change's record path: as given for a patch or a delete, as rendered for an upsert). That covers the schema and contract issues of a record, the attachment issues of a change's files, and a reference issue whose referring record is one the write wrote. A reference issue about a record the write did not touch (a delete that leaves another record's reference dangling) carries that record's `sheet` and `record` and no `change`.
+- **An accept's issues** (its `422` and `check.issues` of [`GET /v0/submissions/{id}`](#get-v0submissionsid)) carry `sheet` and `record`, and no `change`.
+- **`detail` of a `422` with issues** names the first issue: `changes[<i>]: ` when it has a change, then `<sheet>/<record>: `, then its `path` joined with `.` and `: ` when the path is not empty, then its message, then ` (and <n> more)` when there are more. It is for people; `issues` is for programs.
 
 **Library errors keep their code and status** ([api/errors.md § Code table](errors.md#code-table)). Those a route can reach:
 
