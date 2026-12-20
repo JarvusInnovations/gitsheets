@@ -292,6 +292,8 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
   });
   ```
 
+- **An explicit actor, or a refusal.** `authorize` must return a well-formed actor: `{ kind: 'person', slug }`, `{ kind: 'agent', slug, grantId? }` or `{ kind: 'anonymous' }`. Anything else (`undefined` from a forgotten `return`, `null`, `true`, `{}`, an unknown `kind`, a slug with spaces) is never taken as anonymous or as allowed: the request is a `500 internal_error`, with the cause in the server log, before its body is read.
+- **Anonymous callers never moderate.** An anonymous actor may read and submit, but `accept` and `reject` are `403 not_authorized` for it, whatever your `authorize` says: an accept's merge commit is always authored by a named person or agent.
 - **Server errors say little.** A `5xx` response's `detail` is a generic sentence (its `code` is exact), and the full error goes to the server log, since a library message can name a path on disk. `exposeErrors: true` puts the message in the response, for development; the Vite plugin turns it on in the dev server.
 - No CORS handling is registered: add it in your own scope if another origin calls the API.
 
@@ -326,7 +328,7 @@ The first pre-release served reads only. Since then:
 
 - **GeoJSON geometry is the full RFC 7946 union.** `recordsGeojson()` features' `geometry` is `GeoJSONGeometry | null`: `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` or `GeometryCollection`, not only `Point`. Narrow on `geometry.type` before reading `coordinates`.
 - **Geometry is the library's.** `SheetInfo.geometry` (`{ form: 'pair', latitude, longitude }` or `{ form: 'field', field, format? }`) replaces `policy.geometry`, and a sheet marks its geometry in its schema (`x-gitsheets-role`, `x-ogc-role`). A `[gitsheet.geometry]` table is ignored.
-- **Writes and submissions**, with their policy tables, `beforeSubmit`, and typed `ValidationIssue`s on a `422`.
+- **Writes and submissions**, with their policy tables, `beforeSubmit`, and typed `ValidationIssue`s on a `422`. An `authorize` must return a well-formed actor (anything else is a `500`), and an anonymous actor cannot accept or reject.
 - **The local authorize also requires a loopback peer address**, and is exported with its checks.
 - **The client** takes `headers` and `signal` per call, and `submission<R>()` returns `SubmissionDetail<R>`. `Problem` is now `ProblemDocument` (the old name remains).
 - **Node.js 22 or later**, as for `gitsheets`.
