@@ -32,7 +32,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `RequestFacts`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
 | `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
 | `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document (`problem`, a `ProblemDocument` whose `issues` are `ValidationIssue`s). The client exports the same types as the main entry, without importing Fastify or the library. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions`, `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
@@ -101,12 +101,33 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 **How it runs.** Every route declares its action in its route `config` ([Routes](#routes)). One `onRequest` hook in the plugin's scope calls `authorize(request, action)` and attaches the actor to the request. It runs once per request, before the body is read and before any backend call, so a refused upload is never parsed.
 
 - **Deny by default.** A route that declares no action is refused (`403`), never treated as open.
-- **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read` before the not-found handler answers it (`404`, or `405`), so the local authorize's `Host` check comes first there too.
+- **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read` before the not-found handler answers it (`404`, or `405`), so the local authorize's checks come first there too.
 - **Callback-style.** The hook takes `(request, reply, done)` and calls `done()` only when the request is allowed. A refusal sends the problem and does not call `done()`, so the handler cannot run after it.
 
 `authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)). `slug` and `grantId` must be non-empty single-line strings of letters, digits, `.`, `_` and `-`; an actor that breaks this is `500` `internal_error`, since it is the hook's bug.
 
-**The local authorize** (the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it refuses (`403`) any request whose `Host` header is not a loopback name (`localhost`, `127.0.0.1`, `[::1]`, with any port), and any non-`read` request that carries an `Origin` header whose host and port differ from `Host`'s. That closes DNS rebinding and cross-site form posts against a developer's machine. It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. An application that serves anyone else supplies its own.
+**What `authorize` sees.** The Fastify request, before its body is read: the method, URL and headers, and the connection's peer. `request.socket.remoteAddress` is the peer's address in every adapter (the plugin in a host's Fastify, `createNodeHandler` under `node:http`, Express or Connect, the Vite plugin in the dev and preview servers, and `serve`), because each hands Fastify the host's own Node request; `request.ip` is the same address unless the Fastify instance sets `trustProxy`, when it is the client a proxy forwarded. The plugin's host sets `trustProxy` on its own instance; `createNodeHandler` takes it in its `fastify` option; the Vite plugin and `serve` never set it.
+
+#### The local authorize
+
+**The local authorize** (`localAuthorize`, the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it answers only a request from the machine it runs on, by three checks together, and refuses (`403`) any other:
+
+1. The peer address (`request.socket.remoteAddress`, never a forwarded header) is a loopback address: `127.0.0.0/8`, `::1`, or `127.0.0.0/8` mapped into IPv6 (`::ffff:127.0.0.1`). This refuses another machine on the network that sends a loopback `Host` itself.
+2. The `Host` header is a loopback name: `localhost`, `127.0.0.1` or `[::1]`, with any port. This refuses a web page that reaches the server through DNS rebinding.
+3. A non-`read` request that carries an `Origin` header names the same host and port as `Host` (a missing port is the scheme's default; `Host`'s is `80`). This refuses cross-site form posts from a page the developer has open.
+
+It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. Behind a proxy on the same machine every peer is loopback, so check 1 passes for everyone the proxy admits: such a deployment needs its own `authorize`. An application that serves anyone else supplies its own.
+
+The checks are exported, so an `authorize` can reuse them instead of copying them: `isLocalRequest(facts, action)` is the three checks over plain request facts (`RequestFacts`: `{ remoteAddress?, host?, origin? }`), `isLoopbackAddress(address)` check 1, `isLoopbackHost(host)` check 2, `isSameOrigin(origin, host)` check 3, and `parseHost(host)` splits a `Host` value into `{ name, port }` (name lowercased; `null` when it does not parse). For example, a host that admits anyone to read and submit and only the person at the machine to review:
+
+```typescript
+import { isLocalRequest, localAuthorize, type Authorize } from 'gitsheets-api';
+
+const authorize: Authorize = async (request, action) => {
+  if (action === 'read' || action === 'submit') return { kind: 'anonymous' };
+  return localAuthorize(request, action); // refuses with 403 unless the request is local
+};
+```
 
 **Trying an app from another device during development** (a phone on the same network) therefore needs an explicit `authorize`; the default is not loosened for it. The dev server listens on the network (Vite's `server.host: true`, or `vite --host`), and the plugin is given an `authorize` that admits what the developer means to allow from there, for example reads only:
 
@@ -120,7 +141,7 @@ gitsheetsApiVite({
 });
 ```
 
-Such an `authorize` drops the local authorize's `Host` check, so anyone on the network, and a web page the developer visits by DNS rebinding, can read through it while the dev server runs; it belongs in development configuration only. `serve` cannot do this: it always uses the local authorize, so `--allow-remote` lets it listen on the network but it still refuses every non-loopback `Host`.
+Such an `authorize` drops the local authorize's checks, so anyone on the network, and a web page the developer visits by DNS rebinding, can read through it while the dev server runs; it belongs in development configuration only. `serve` cannot do this: it always uses the local authorize, so `--allow-remote` lets it listen on the network but it still refuses every request from another machine.
 
 ### Mounting outside Fastify
 
@@ -248,7 +269,7 @@ A standalone Fastify server: `Fastify()`, `register(gitsheetsApi, { prefix, back
 | `--port <n>` | `8484` | TCP port; `0` picks a free one |
 | `--host <addr>` | `127.0.0.1` | Listen address |
 | `--prefix <path>` | none | The plugin's `prefix` |
-| `--allow-remote` | off | Required to listen on a non-loopback address. Without it `serve` refuses to start there (exit 2), because the local authorize trusts every caller; with it, the local authorize still refuses non-loopback `Host` headers, so remote use needs a mounting application with its own `authorize` |
+| `--allow-remote` | off | Required to listen on a non-loopback address. Without it `serve` refuses to start there (exit 2), because the local authorize trusts every caller; with it, the local authorize still refuses every request that is not from this machine (a non-loopback peer or `Host`), so remote use needs a mounting application with its own `authorize` |
 | `--git-dir`, `--branch`, `--no-branch`, `--submodule`, `--no-submodule`, `--stage-pointer`, `--no-stage-pointer` | as the CLI | The repository binding, exactly as [api/cli.md § Global flags](cli.md#global-flags) defines them, with the same environment and git config tiers ([principles.md](../principles.md#behave-like-a-first-party-git-extension)) |
 
 `--at` and `--ref` are not accepted: the API serves live refs and takes the ref per request. Exit `0` on `SIGINT` / `SIGTERM` after in-flight writes finish; `2` for a usage error; `1` when the repository cannot be opened or the port cannot be bound.
