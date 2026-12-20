@@ -185,13 +185,13 @@ pub fn load_contract(
     Ok(json)
 }
 
-/// A contract document's root geometry declaration, checked against the
-/// document (`specs/behaviors/geometry.md` rules 2 and 3); a broken rule is
+/// The geometry a contract document marks on its top-level properties
+/// (`specs/behaviors/geometry.md`); a mark gitsheets cannot use is
 /// [`Error::ContractInvalid`]. Contracts are self-contained, so the document
 /// is its own root.
 fn contract_geometry(name: &str, json: &Json) -> Result<Option<Declaration>> {
-    geometry::declaration_of(json, Some(json)).map_err(|why| Error::ContractInvalid {
-        message: format!("contract {name:?}: {why}"),
+    geometry::declaration_of(Some(json)).map_err(|why| Error::ContractInvalid {
+        message: format!("contract {name:?}: geometry: {why}"),
         contract: name.to_string(),
     })
 }
@@ -368,14 +368,15 @@ pub(crate) fn compile_effective_schema(
         }
         None => SchemaFiles::default(),
     };
-    // The local schema's geometry declaration (specs/behaviors/geometry.md
-    // rules 2 and 3), its fields read through a root `$ref` chain.
+    // The geometry the local schema marks (specs/behaviors/geometry.md), read
+    // from the record's root schema through a root `$ref` chain.
     let local_source = format!("{config_path} [gitsheet.schema]");
     let local_geometry = match &local_json {
-        Some(json) => geometry::declaration_of(json, schema_refs::root_document(json, &files))
-            .map_err(|why| Error::ConfigInvalid {
-                message: format!("{local_source}: {why}"),
-            })?,
+        Some(json) => geometry::declaration_of(schema_refs::root_document(json, &files)).map_err(
+            |why| Error::ConfigInvalid {
+                message: format!("{local_source}: geometry: {why}"),
+            },
+        )?,
         None => None,
     };
     if implements.is_empty() {
@@ -383,6 +384,7 @@ pub(crate) fn compile_effective_schema(
             (Some(s), Some(json)) => Ok(Some(EffectiveSchema {
                 compiled: CompiledSchema::compile_with_files(s, &files)?,
                 required: schema_refs::root_required(json, &files),
+                geometry: local_geometry,
             })),
             _ => Ok(None),
         };
@@ -390,34 +392,35 @@ pub(crate) fn compile_effective_schema(
 
     let mut required: Vec<String> = Vec::new();
     let mut all_of = Vec::with_capacity(implements.len() + 1);
-    // Each declaring branch with its source name, for rule 4 and for the
-    // per-branch assertion (`/allOf/<i>` attributes an issue to its contract).
-    let mut declared: Vec<(String, String, Declaration)> = Vec::new();
-    for (i, name) in implements.iter().enumerate() {
+    // Every document that marks geometry, with its source, for the agreement
+    // rule (specs/behaviors/geometry.md "Config errors").
+    let mut declared: Vec<(String, Declaration)> = Vec::new();
+    for name in implements {
         let doc = load_contract(ctx, tree, open_root, name)?;
         if let Some(d) = contract_geometry(name, &doc)? {
-            declared.push((format!("/allOf/{i}"), format!("contract {name:?}"), d));
+            declared.push((format!("contract {name:?}"), d));
         }
         required.extend(top_level_required(&doc));
         all_of.push(doc);
     }
     if let Some(d) = local_geometry {
-        declared.push((format!("/allOf/{}", implements.len()), local_source, d));
+        declared.push((local_source, d));
     }
-    // Rule 4: every declaring document agrees.
-    if let Some((_, first_source, first)) = declared.first() {
-        if let Some((_, other_source, other)) = declared.iter().find(|(_, _, d)| d != first) {
+    if let Some((first_source, first)) = declared.first() {
+        if let Some((other_source, other)) =
+            declared.iter().find(|(_, d)| !d.same_geometry(first))
+        {
             return Err(Error::ConfigInvalid {
                 message: format!(
-                    "{} differs between {first_source} ({}) and {other_source} ({}); a sheet's \
-                     documents must declare the same geometry",
-                    validation::GEOMETRY_KEYWORD,
+                    "geometry differs between {first_source} ({}) and {other_source} ({}); a \
+                     sheet's documents must mark the same geometry",
                     first.describe(),
                     other.describe()
                 ),
             });
         }
     }
+    let geometry = declared.into_iter().next().map(|(_, d)| d);
     let local_json = match local_json {
         Some(json) => json,
         // No local schema declared: an always-pass schema so `allOf` reduces
@@ -429,23 +432,24 @@ pub(crate) fn compile_effective_schema(
 
     let mut composed = serde_json::Map::new();
     composed.insert("allOf".to_string(), Json::Array(all_of));
-    let geometry = declared.into_iter().map(|(prefix, _, d)| (prefix, d)).collect();
-    let compiled = CompiledSchema::compile_composed(
-        Json::Object(composed),
-        implements.to_vec(),
-        &files,
-        geometry,
-    )?;
+    let compiled =
+        CompiledSchema::compile_composed(Json::Object(composed), implements.to_vec(), &files)?;
     required.sort();
     required.dedup();
-    Ok(Some(EffectiveSchema { compiled, required }))
+    Ok(Some(EffectiveSchema {
+        compiled,
+        required,
+        geometry,
+    }))
 }
 
-/// The effective schema of a sheet: the compiled validator plus the union of
-/// the top-level `required` lists of the documents composing it.
+/// The effective schema of a sheet: the compiled validator, the union of the
+/// top-level `required` lists of the documents composing it, and the geometry
+/// they mark (all agreeing).
 pub(crate) struct EffectiveSchema {
     pub compiled: CompiledSchema,
     pub required: Vec<String>,
+    pub geometry: Option<Declaration>,
 }
 
 /// The string entries of a schema document's top-level `required` keyword

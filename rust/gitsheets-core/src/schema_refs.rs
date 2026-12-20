@@ -24,7 +24,7 @@ use serde_json::Value as Json;
 
 use crate::error::{Error, Result};
 use crate::record;
-use crate::validation::{reject_unknown_keywords_in_file, walk_schema};
+use crate::validation::{reject_unknown_keywords, walk_schema};
 
 /// The URI scheme schema documents are addressed by while compiling: a tree
 /// path `a/b.json` is `gitsheets-tree:///a/b.json`. Never fetched — the
@@ -263,7 +263,7 @@ fn read_schema_file(
             ),
         });
     }
-    reject_unknown_keywords_in_file(&doc).map_err(|e| Error::ConfigInvalid {
+    reject_unknown_keywords(&doc).map_err(|e| Error::ConfigInvalid {
         message: format!("{config_path}: schema file {path}: {}", e.message()),
     })?;
     Ok(doc)

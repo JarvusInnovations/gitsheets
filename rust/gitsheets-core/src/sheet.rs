@@ -124,6 +124,8 @@ pub struct Sheet {
     pub(crate) base: String,
     pub(crate) template: Template,
     pub(crate) schema: Option<CompiledSchema>,
+    /// The geometry the effective schema marks (`specs/behaviors/geometry.md`).
+    geometry: Option<crate::geometry::Declaration>,
     /// The array-field sort plan, compiled into `engine` — see [`SortPlan`].
     sort_plan: SortPlan,
     indexes: Vec<IndexDef>,
@@ -218,7 +220,10 @@ impl Sheet {
                 }
             }
         }
-        let schema = effective.map(|e| e.compiled);
+        let (schema, geometry) = match effective {
+            Some(e) => (Some(e.compiled), e.geometry),
+            None => (None, None),
+        };
 
         // A rollup sheet resolves its source here, so every rollup config
         // problem is reported at open (specs/behaviors/rollups.md).
@@ -245,6 +250,7 @@ impl Sheet {
             base,
             template,
             schema,
+            geometry,
             sort_plan,
             indexes: Vec::new(),
             index_cache: None,
@@ -277,9 +283,9 @@ impl Sheet {
     /// The sheet's effective geometry declaration — the one its
     /// `[gitsheet.schema]` and implemented contracts carry, which composition
     /// has already checked agree (`specs/behaviors/geometry.md` "Effective
-    /// geometry"). `None` when none declares one.
+    /// geometry"). `None` when none marks one.
     pub fn geometry(&self) -> Option<&crate::geometry::Declaration> {
-        self.schema.as_ref().and_then(|s| s.geometry())
+        self.geometry.as_ref()
     }
 
     /// The effective data base where this sheet's records live.
