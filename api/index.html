@@ -1923,8 +1923,8 @@
 <td>Direct entries <code>{ name, type, mode, hash }</code> of the tree at <code>&lt;ref&gt;:&lt;path&gt;</code>, or <code>null</code> — <code>git ls-tree</code> without the spawn</td>
 </tr>
 <tr>
-<td><code>repo.merge({ theirs, ours?, prefer?, commit? })</code></td>
-<td>Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow <code>prefer</code> (<code>fail</code> · <code>ours</code> · <code>theirs</code>) or are reported in the result, never thrown. Outcomes <code>up-to-date</code> · <code>fast-forward</code> · <code>merged</code> · <code>conflict</code> · <code>dry-run</code></td>
+<td><code>repo.merge({ theirs, ours?, prefer?, commit?, fastForward?, message?, trailers?, author?, committer? })</code></td>
+<td>Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow <code>prefer</code> (<code>fail</code> · <code>ours</code> · <code>theirs</code>) or are reported in the result, never thrown. Outcomes <code>up-to-date</code> · <code>fast-forward</code> · <code>merged</code> · <code>conflict</code> · <code>dry-run</code>. <code>fastForward: false</code> writes a merge commit <code>[ours, theirs]</code> even when it could fast-forward; <code>trailers</code> (as <code>transact</code> takes them) go on the merge commit. Runs the <a href="../references/">reference check</a> on the tree it would land: a dangling reference throws <code>reference_unresolved</code> and nothing moves; a dry run returns the issues in <code>result.issues</code></td>
 </tr>
 <tr>
 <td><code>repo.refresh()</code></td>
@@ -2077,20 +2077,18 @@
 <td><code>sheet.setAttachments(record, map)</code></td>
 <td>Bulk variant; values accept the same types, mixed freely</td>
 </tr>
-<tr>
-<td><code>sheet.deleteAttachment(record, name)</code></td>
-<td>Remove a single attachment; throws <code>NotFoundError</code> if missing</td>
-</tr>
-<tr>
-<td><code>sheet.deleteAttachments(record)</code></td>
-<td>Remove all attachments; idempotent no-op when no attachment dir</td>
-</tr>
-<tr>
-<td><code>sheet.attachments(record)</code></td>
-<td><code>AsyncGenerator&lt;AttachmentEntry&gt;</code> yielding <code>{name, mimeType, blob}</code> with <code>.read()</code> / <code>.stream()</code></td>
-</tr>
 </tbody>
 </table>
+<p>A sheet may limit what is attached to its records with an attachment policy in its config. Every <code>setAttachment(s)</code> is checked against it, in every binding and both CLIs, and refused whole before anything is staged:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[gitsheet.attachments]</span>
+<span class="n">maxSize</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5_242_880</span><span class="w">                               </span><span class="c1"># bytes</span>
+<span class="n">types</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s1">'image/jpeg'</span><span class="p">,</span><span class="w"> </span><span class="s1">'image/png'</span><span class="p">,</span><span class="w"> </span><span class="s1">'image/webp'</span><span class="p">]</span><span class="w"> </span><span class="c1"># by the name's extension, checked against the file's first bytes</span>
+<span class="n">maxCount</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">6</span><span class="w">                                      </span><span class="c1"># a write may not add a name past this</span>
+</code></pre></div>
+<p>Refusals are <code>ValidationError</code> with code <code>attachment_type_refused</code> (415), <code>attachment_too_large</code> (413) or <code>attachment_count_exceeded</code> (422) and one issue (<code>source: 'attachment'</code>). Without the table there are no limits; a malformed table is <code>config_invalid</code> when the sheet opens. Attachments already in the tree stay. <code>SheetConfig.attachments</code> carries the parsed policy.
+| <code>sheet.deleteAttachment(record, name)</code> | Remove a single attachment; throws <code>NotFoundError</code> if missing |
+| <code>sheet.deleteAttachments(record)</code> | Remove all attachments; idempotent no-op when no attachment dir |
+| <code>sheet.attachments(record)</code> | <code>AsyncGenerator&lt;AttachmentEntry&gt;</code> yielding <code>{name, mimeType, blob}</code> with <code>.read()</code> / <code>.stream()</code> |</p>
 <h3 id="diff">Diff<a class="headerlink" href="#diff" title="Permanent link"> ¶</a></h3>
 <table>
 <thead>
@@ -2249,7 +2247,7 @@
 </tr>
 </tbody>
 </table>
-<p><code>repo.transact</code> options: <code>parent</code> (ref or hash; default HEAD; <strong><code>null</code> for an orphan root commit</strong> — empty start, no parents, always commits, <code>branch</code> created and must not exist), <code>branch</code> (ref to advance; <strong>created if absent</strong>), <code>author</code>, <code>committer</code>, <code>message</code>, <code>trailers</code>, and three that shape the commit itself:</p>
+<p><code>repo.transact</code> options: <code>parent</code> (ref or hash; default HEAD; <strong><code>null</code> for an orphan root commit</strong> — empty start, no parents, always commits, <code>branch</code> created and must not exist), <code>branch</code> (ref to advance; <strong>created if absent</strong>), <code>author</code>, <code>committer</code>, <code>message</code>, <code>trailers</code> (a record, or an ordered array of <code>{ key, value }</code> that may repeat a key, written in order: <code>[{ key: 'Subject-Id', value: 'a' }, { key: 'Subject-Id', value: 'b' }]</code>), and three that shape the commit itself:</p>
 <ul>
 <li><code>alsoParents: string[]</code> — extra parents after the first (each must be a commit; <code>parent_not_found</code> otherwise). A later parent here records lineage, &ldquo;this truth was built on top of the world of that truth&rdquo;; gitsheets attaches no behaviour to it, and <code>sync</code> / <code>merge</code> are not for a branch that carries them.</li>
 <li><code>replace: string</code> — commit in place of the branch tip, which must be this commit (<code>tip_mismatch</code>, carrying <code>expected</code> / <code>actual</code>). Refused when a remote-tracking ref already has the tip (<code>tip_published</code>) or this repository&rsquo;s push daemon is running (<code>replace_daemon_running</code>). Starts from the tip&rsquo;s tree and keeps its parents unless <code>alsoParents</code> is given.</li>
@@ -2351,7 +2349,7 @@
 </tr>
 <tr>
 <td><code>ValidationError</code></td>
-<td><code>validation_failed</code> (carries <code>issues: ValidationIssue[]</code>); <code>reference_unresolved</code> at commit, when a <a href="../references/">reference</a> names nothing or a removed target is still referenced</td>
+<td><code>validation_failed</code> (carries <code>issues: ValidationIssue[]</code>); <code>reference_unresolved</code> at commit or on <code>repo.merge</code>, when a <a href="../references/">reference</a> names nothing or a removed target is still referenced; <code>attachment_type_refused</code> / <code>attachment_too_large</code> / <code>attachment_count_exceeded</code> when a sheet&rsquo;s attachment policy refuses an attachment</td>
 </tr>
 <tr>
 <td><code>TransactionError</code></td>

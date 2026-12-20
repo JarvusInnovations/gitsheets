@@ -1371,7 +1371,7 @@
   issue:  organization: "City of Philly" matches no organizations record (by title) (reference) [datasets/bus-routes]
 </code></pre></div>
 <p>In a <code>repo.transact</code> the error comes from the commit, after the handler returns. A permissive <code>sheet.upsert</code> / <code>delete</code> commits immediately, so it throws there.</p>
-<p><code>repo.merge</code>, <code>repo.sync</code> and plain <code>git commit</code> do not run the check.</p>
+<p><code>repo.merge</code> (and <code>git sheet merge</code>) runs the same check on the tree it would land, against the branch merged into: a branch that deletes an organization merged with one that adds a dataset naming it is refused with <code>reference_unresolved</code>, and nothing moves. A dry run (<code>commit: false</code>, <code>--dry-run</code>) reports the issues instead. <code>repo.sync</code> and plain <code>git commit</code> do not run the check.</p>
 <h2 id="checking-existing-data">Checking existing data<a class="headerlink" href="#checking-existing-data" title="Permanent link"> ¶</a></h2>
 <p><code>sheet.checkRecords()</code> reports every schema failure and dangling reference among a sheet&rsquo;s committed records, writing nothing:</p>
 <div class="highlight"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">issues</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">datasets</span><span class="p">.</span><span class="nx">checkRecords</span><span class="p">();</span>
@@ -1386,7 +1386,7 @@ gitsheets-axi<span class="w"> </span>check<span class="w"> </span>datasets<span 
 <h2 id="cost">Cost<a class="headerlink" href="#cost" title="Permanent link"> ¶</a></h2>
 <p>gitsheets is built for human-scale data, and so is this check. A commit in a repository with references reads the sheet configs. A write to a referring sheet parses the frontmatter of the records it changed, does one tree read per key reference, and reads a target&rsquo;s records once when references match on a <code>field</code>. Deleting or changing a target scans the referring sheets only when a value actually disappears.</p>
 <h2 id="not-in-v1">Not in v1<a class="headerlink" href="#not-in-v1" title="Permanent link"> ¶</a></h2>
-<p>Expanding references on read, cascade rules, references to another repository, checks at merge and sync, and per-prefix references are not supported yet. Contracts do not carry references.</p>
+<p>Expanding references on read, cascade rules, references to another repository, checks at sync, and per-prefix references are not supported yet. Contracts do not carry references.</p>
 
 
 

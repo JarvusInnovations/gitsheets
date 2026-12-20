@@ -1736,7 +1736,7 @@ operation on a <code>Repository</code> (or <code>Sheet</code>/<code>Transaction<
 <td>—</td>
 </tr>
 <tr>
-<td><code>--trailer &lt;Key&gt;=&lt;value&gt;</code> (repeatable)</td>
+<td><code>--trailer &lt;Key&gt;=&lt;value&gt;</code> (repeatable; written in order, a key may repeat)</td>
 <td>none</td>
 <td>—</td>
 </tr>
@@ -1817,7 +1817,7 @@ a <code>.jsonl</code> file.</p>
 <li><code>--format &lt;json|toml|csv&gt;</code> — input format. Default: inferred from extension (<code>*.toml</code> → TOML, <code>*.csv</code> → CSV), otherwise JSON.</li>
 <li><code>--encoding &lt;enc&gt;</code> — encoding for file/stdin input. Default <code>utf8</code>. Accepts any Node <code>BufferEncoding</code>.</li>
 <li><code>--delete-missing</code> — <strong>DESTRUCTIVE</strong>: full-replace mode. After upserting every input record, deletes any record in the sheet whose path isn&rsquo;t in the input set, in the same transaction. If validation fails on any input record, the whole transaction rolls back and the tree is unchanged.</li>
-<li><code>--attachment &lt;name&gt;=&lt;source&gt;</code> (repeatable) — attach a file alongside the (single) upserted record in the same transaction. <code>&lt;source&gt;</code> is a file path (relative to the input file&rsquo;s directory, or cwd when input is stdin) or <code>-</code> for stdin (only one <code>-</code> per command). Requires a single-record input set.</li>
+<li><code>--attachment &lt;name&gt;=&lt;source&gt;</code> (repeatable) — attach a file alongside the (single) upserted record in the same transaction. <code>&lt;source&gt;</code> is a file path (relative to the input file&rsquo;s directory, or cwd when input is stdin) or <code>-</code> for stdin (only one <code>-</code> per command). Requires a single-record input set. On a sheet with an attachment policy (<code>[gitsheet.attachments]</code>, see the <a href="../api/#attachments">API reference</a>) a refused attachment exits 22 and nothing is committed, the record included.</li>
 </ul>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>upsert<span class="w"> </span>users<span class="w"> </span><span class="s1">'{"slug":"jane"}'</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--attachment<span class="w"> </span>avatar.jpg<span class="o">=</span>./assets/jane.jpg<span class="w"> </span><span class="se">\</span>
@@ -1993,8 +1993,11 @@ gitsheets<span class="w"> </span>init<span class="w"> </span>users<span class="w
 gitsheets<span class="w"> </span>merge<span class="w"> </span>import<span class="w"> </span>--into<span class="w"> </span>published<span class="w">     </span><span class="c1"># into another branch</span>
 gitsheets<span class="w"> </span>merge<span class="w"> </span>import<span class="w"> </span>--dry-run<span class="w">            </span><span class="c1"># report the merged tree, move nothing</span>
 gitsheets<span class="w"> </span>merge<span class="w"> </span>import<span class="w"> </span>--prefer<span class="w"> </span>theirs<span class="w">      </span><span class="c1"># resolve field / delete-modify / blob conflicts for one side</span>
+gitsheets<span class="w"> </span>merge<span class="w"> </span>import<span class="w"> </span>--no-ff<span class="w"> </span>--message<span class="w"> </span><span class="s1">'Accept import'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--trailer<span class="w"> </span><span class="s1">'Action: import.accept'</span><span class="w"> </span>--trailer<span class="w"> </span><span class="s1">'Actor-Slug: jane'</span><span class="w">   </span><span class="c1"># always a merge commit, with trailers</span>
 </code></pre></div>
-<p>Without <code>--prefer</code>, any conflict is listed on stderr (<code>merge conflict: &lt;path&gt; (field &lt;name&gt; | delete-modify | blob)</code>) and the command exits 1 with nothing written. Up-to-date and fast-forward cases are reported as such.</p>
+<p>Without <code>--prefer</code>, any conflict is listed on stderr (<code>merge conflict: &lt;path&gt; (field &lt;name&gt; | delete-modify | blob)</code>) and the command exits 1 with nothing written. Up-to-date and fast-forward cases are reported as such. <code>--no-ff</code> writes a merge commit even when the merge could fast-forward; <code>--message</code>, <code>--trailer</code> and <code>--author-*</code> shape that commit and are unused when none is written. <code>--also-parent</code> and <code>--replace</code> are refused (exit 2).</p>
+<p>A merge that would leave a <a href="../references/">reference</a> dangling (one side deletes a record the other side&rsquo;s new record names) writes nothing and exits 22, listing each issue on stderr; <code>--dry-run</code> reports the same issues and exits 22 too.</p>
 <h3 id="gitsheets-merge-driver-base-ours-theirs-path"><code>gitsheets merge-driver &lt;base&gt; &lt;ours&gt; &lt;theirs&gt; &lt;path&gt;</code><a class="headerlink" href="#gitsheets-merge-driver-base-ours-theirs-path" title="Permanent link"> ¶</a></h3>
 <p>A git merge driver so a plain <code>git merge</code> / <code>rebase</code> / <code>cherry-pick</code> gets the same record-level behaviour for files changed on both sides. Register it once per clone:</p>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>merge<span class="w"> </span>--install-driver
@@ -2048,7 +2051,8 @@ gitsheets<span class="w"> </span>submodule<span class="w"> </span>init<span clas
 <h3 id="gitsheets-commit"><code>gitsheets commit</code><a class="headerlink" href="#gitsheets-commit" title="Permanent link"> ¶</a></h3>
 <p>Commit without writing a record: <code>--allow-empty</code> for an empty commit, <code>--replace &lt;tip&gt;</code> to
 commit in place of the branch tip (which must be <code>&lt;tip&gt;</code>), or both. <code>--message</code> is required.
-Every mutating command also takes <code>--trailer 'Key: value'</code> (or <code>Key=Value</code>),
+Every mutating command also takes <code>--trailer 'Key: value'</code> (or <code>Key=Value</code>; repeatable, written in
+command-line order, so a key given twice writes two lines),
 <code>--also-parent &lt;commit&gt;</code> (an extra parent; gitsheets attaches no behaviour to it), and
 <code>--replace &lt;tip&gt;</code>. These have no environment variable.</p>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>--branch<span class="w"> </span>log<span class="w"> </span>commit<span class="w"> </span>--allow-empty<span class="w"> </span>--message<span class="w"> </span><span class="s1">'cycle 1'</span><span class="w"> </span>--trailer<span class="w"> </span><span class="s1">'Cycle-Id: 1'</span>
