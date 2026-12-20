@@ -21,7 +21,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 - A review UI, the GitHub backend and the hosted service, webhooks, a forms generator, Parquet output, a persisted record index, inline spam filters: each is in [deferred.md](../deferred.md).
 - Runtimes without Node's HTTP request and response objects, such as edge workers ([deferred.md](../deferred.md#gitsheets-api-runtimes-without-node-http-objects)).
-- Client types generated per sheet from its schema or contract. The client is generic over the record type.
+- Client types generated per sheet from its schema or contract. The client is generic over the record type: `records`, `recordsNdjson`, `recordsGeojson`, `record` and `submission` take it as a type parameter (`SubmissionDetail<R>` types each change's `before` and `after` as `R | null`).
 - CORS. The plugin registers no CORS handling; an application that serves the API to another origin adds it in its own scope.
 - Renaming a record, removing an attachment, and writing sheet configs. The API writes records and attachments only, never anything under `.gitsheets/`.
 - Personal data. The API never writes an IP address, a user agent, or a request body into a commit ([Commit metadata](#commit-metadata)), and there is no per-field "public" flag: data that must not be public does not belong in the repository.
