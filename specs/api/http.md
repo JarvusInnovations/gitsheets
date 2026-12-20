@@ -108,6 +108,20 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 
 **The local authorize** (the default) treats the developer as one trusted person, `{ kind: 'person', slug: 'local' }`, so everything works with no accounts. Because it trusts everyone who can reach it, it refuses (`403`) any request whose `Host` header is not a loopback name (`localhost`, `127.0.0.1`, `[::1]`, with any port), and any non-`read` request that carries an `Origin` header whose host and port differ from `Host`'s. That closes DNS rebinding and cross-site form posts against a developer's machine. It substitutes the actor, never the enforcement: the same hook, policy and checks run as with any other `authorize`. An application that serves anyone else supplies its own.
 
+**Trying an app from another device during development** (a phone on the same network) therefore needs an explicit `authorize`; the default is not loosened for it. The dev server listens on the network (Vite's `server.host: true`, or `vite --host`), and the plugin is given an `authorize` that admits what the developer means to allow from there, for example reads only:
+
+```typescript
+gitsheetsApiVite({
+  gitDir: '.data/app-data.git',
+  authorize: async (_request, action) => {
+    if (action !== 'read') throw new Error('read-only over the LAN');
+    return { kind: 'anonymous' };
+  },
+});
+```
+
+Such an `authorize` drops the local authorize's `Host` check, so anyone on the network, and a web page the developer visits by DNS rebinding, can read through it while the dev server runs; it belongs in development configuration only. `serve` cannot do this: it always uses the local authorize, so `--allow-remote` lets it listen on the network but it still refuses every non-loopback `Host`.
+
 ### Mounting outside Fastify
 
 `createNodeHandler` and the Vite plugin hand Node's raw `req` and `res` to Fastify, which reads the body itself. **The host must not consume a request's body before the adapter does.**

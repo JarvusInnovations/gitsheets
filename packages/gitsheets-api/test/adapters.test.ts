@@ -252,6 +252,68 @@ describe('gitsheetsApiVite in the Vite dev server', () => {
   });
 });
 
+/** A GET with a given Host header (fetch will not send one). */
+function getWithHost(port: number, path: string, host: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    import('node:http').then(({ request }) => {
+      const req = request({ host: '127.0.0.1', port, path, headers: { host } }, (res) => {
+        let body = '';
+        res.on('data', (c: Buffer) => (body += c.toString()));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on('error', reject);
+      req.end();
+    }, reject);
+  });
+}
+
+describe('a phone on the LAN, in development (the README recipe)', () => {
+  let scratch: string;
+  let vite: ViteDevServer;
+  let port: number;
+
+  beforeAll(async () => {
+    scratch = await mkdtemp(join(tmpdir(), 'gitsheets-api-lan-'));
+    await writeFile(join(scratch, 'index.html'), '<!doctype html><title>t</title>\n');
+    vite = await createViteServer({
+      configFile: false,
+      root: scratch,
+      cacheDir: join(scratch, '.vite'),
+      logLevel: 'silent',
+      // The recipe says `host: true`; the test stays on loopback and sends the LAN Host header itself.
+      server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+      plugins: [
+        gitsheetsApiVite({
+          prefix: PREFIX,
+          gitDir: fx.gitDir,
+          authorize: async (_request, action) => {
+            if (action !== 'read') throw new Error('read-only over the LAN');
+            return { kind: 'anonymous' };
+          },
+        }),
+      ],
+    });
+    await vite.listen();
+    port = (vite.httpServer!.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    await vite?.close();
+    if (scratch) await rm(scratch, { recursive: true, force: true });
+  });
+
+  it('an explicit read-only authorize answers a LAN Host; the default still refuses it', async () => {
+    const lan = `192.168.1.20:${port}`;
+    const res = await getWithHost(port, `${PREFIX}/v0/sheets/places/records?format=geojson`, lan);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body).features).toHaveLength(5);
+    const handler = await createNodeHandler({ prefix: PREFIX, backend: localBackend({ gitDir: fx.gitDir }) });
+    const refused = await handler.fastify.inject({ url: `${PREFIX}/v0/health`, headers: { host: lan } });
+    expect(refused.statusCode).toBe(403);
+    await handler.close();
+  });
+});
+
 describe('gitsheetsApiVite and exposeErrors', () => {
   // The hooks called with a stand-in server, over a repository that will not open (500 config_missing).
   async function detailIn(hook: 'configureServer' | 'configurePreviewServer', exposeErrors?: boolean): Promise<string> {
