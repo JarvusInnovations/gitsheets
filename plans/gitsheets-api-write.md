@@ -19,8 +19,11 @@ In scope:
 - `POST /v0/records`, `POST /v0/submissions` (with `Idempotency-Key`),
   `GET /v0/submissions`, `GET /v0/submissions/{id}`,
   `POST /v0/submissions/{id}/accept`, `POST /v0/submissions/{id}/reject`.
-- The request parser (multipart and JSON), the policy checks, the attachment
-  checks and re-encoding.
+- The request parser: JSON through the route schema, and multipart through
+  `@fastify/multipart` registered in the plugin's scope (streamed parts, with
+  `maxBodyBytes` and per-file `maxSize` limits). The `changes` part is checked
+  against the envelope schema by the plugin. Then the policy checks, the
+  attachment checks and re-encoding.
 - The commit metadata: author rule, committer, message, trailers.
 - The accept check (dry-run merge, `checkRecords` on the merged tree against
   the target's existing issues) and the merge commit.
@@ -99,6 +102,9 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 - [ ] Concurrent writes run one at a time through the queue; a target moved by
       another process during a write is retried once and then `409`
       `parent_moved`.
+- [ ] The checks above pass through the plugin registered in a Fastify app and
+      through the Vite plugin's dev server (multipart writes included), not
+      only through `inject()`.
 - [ ] `npm run build`, `npm run type-check` and `npm test` pass.
 
 ## Risks / unknowns

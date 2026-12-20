@@ -24,7 +24,7 @@ set and is done when that PR merges with the open questions settled.
 
 In scope:
 
-- `specs/api/http.md` (new): the handler contract, the backend interface, the
+- `specs/api/http.md` (new): the Fastify plugin, its adapters, the backend interface, the
   routes, formats, caching, write and submission semantics, attachments
   through the API, the per-sheet policy tables, and the error mapping.
 - `specs/deferred.md`: the dropped `backend/server.js` entry and the
@@ -80,7 +80,23 @@ testable; each is a default to confirm or change, not a decision taken.
 
 1. **Error format.** The spec answers every failure with an RFC 9457 problem
    document (`application/problem+json`, `type` `urn:gitsheets:problem:<code>`).
-   The design recommends it; it is not yet confirmed.
+   The design recommends it; it is not yet confirmed. The author's Fastify
+   conventions (`jarvus-fastify`, `references/api-design.md`) say to pick one
+   convention per API. They offer a `{ success, data, error }` envelope as one
+   option, and "structured domain-specific bodies" as equally valid: the
+   resource itself on success, and on error a body with a branchable `error`
+   discriminator and domain fields beside it. "If a spec defines error
+   contracts like these, follow the spec." The spec's choice fits that second
+   form, with two differences to confirm:
+   - The discriminator is `code` (with the RFC 9457 members `type`, `title`,
+     `status`, `detail`) rather than `error`.
+   - Successes return the resource unwrapped, with no envelope.
+
+   Smaller differences from the same file:
+   - Paging uses `page` / `perPage` (from `codeforphilly-ng`, default 100, at
+     most 1000), not the house `page` / `limit` (default 20, at most 100).
+   - `health` answers `{ status: "ok", … }`, not the house
+     `{ status: "healthy", timestamp, service, version, environment }`.
 2. **Who owns the data-repo bootstrap?** With the layout settled (below), is the
    bootstrap part of `gitsheets-api`, meaning its Vite plugin and `serve` read
    an upstream and a ref from the environment and initialize a bare clone under
@@ -134,6 +150,16 @@ testable; each is a default to confirm or change, not a decision taken.
 
 ### Settled
 
+- **A Fastify plugin**, decided by the author on 2026-12-20, replacing the
+  framework-neutral `(Request) => Promise<Response>` handler of the design.
+  Fastify mounts in any Node or Bun server through `fastify.routing(req, res)`.
+  It rules out only runtimes without Node request objects (edge workers, which
+  the author has ruled out; the hosted service runs on Kubernetes). It earns its
+  place because contracts are JSON Schema and Fastify validates and serializes
+  from JSON Schema, OpenAPI comes from its swagger plugin, an encapsulated
+  plugin at a prefix is the mount, hooks give `authorize` a home, and it is the
+  author's house stack.
+
 - **Layout** (formerly open question 2), decided by the author on 2026-12-20:
   "for the data repo, I think `.env` controls it (upstream, ref) and the app
   handles automatically initializing a bare clone under a gitignored directory".
@@ -167,6 +193,22 @@ Flagged for review; each is easy to change before code exists.
   `internal_error`.
 - `/records/{path}/attachments/{name}` wins over a record path whose
   next-to-last segment is `attachments`.
+- The plugin is **encapsulated**, not wrapped with `fastify-plugin`, so its
+  hooks, multipart parser, error and not-found handlers and OpenAPI generator
+  stay in its scope and it can be registered twice at two prefixes.
+- `fastify` is a **peer dependency, `^5`**; the plugin's own Fastify plugins
+  (`@fastify/multipart`, `@fastify/swagger`) are ordinary dependencies.
+- An **OpenAPI route**, `GET /v0/openapi.json`, versioned with the other
+  routes, with no documentation UI. The house setup serves the document at
+  `/docs/json` beside a Swagger UI at `/docs`.
+- `authorize` runs in an **`onRequest`** hook, before the body is read, so a
+  refused upload is never parsed. The house gateway uses `preHandler`. The
+  house rules are kept: callback style with `done()` only on allow, and deny by
+  default for a route with no declared action.
+- `Authorize` takes a `FastifyRequest` instead of a Web `Request`.
+- Names: the plugin `gitsheetsApi`, the Node adapter `createNodeHandler`, the
+  Vite plugin `gitsheetsApiVite`, and `prefix` in place of the design's `base`
+  (`serve --prefix`).
 
 ### Facts checked against the code (not run)
 

@@ -19,18 +19,22 @@ the API on a laptop with no accounts.
 In scope:
 
 - `packages/gitsheets-api` as a workspace package: `package.json` (unscoped
-  `gitsheets-api`, ESM, `gitsheets` as a dependency), build, tests, and the
-  `gitsheets-api` bin.
-- `createHandler` with routing, `base`, the local `authorize`, problem
-  responses, `maxBodyBytes`, `Gitsheets-Commit`, and the caching rules.
+  `gitsheets-api`, ESM, `gitsheets` as a dependency, `fastify` `^5` as a peer
+  dependency), build, tests, and the `gitsheets-api` bin.
+- The `gitsheetsApi` Fastify plugin, encapsulated (not wrapped with
+  `fastify-plugin`): route schemas, the `onRequest` authorize hook (callback
+  style, deny by default), the local `authorize`, the scoped error and
+  not-found handlers (problem documents, `405`), `maxBodyBytes`,
+  `Gitsheets-Commit`, the caching rules, and `GET /v0/openapi.json`.
 - The `Backend` interface and `localBackend`'s read methods: `binding`,
   `resolve`, `sheets`, `records`, `record`, `attachment`.
 - Routes: health, refs, sheets, records (all four formats, filters, sort,
   paging, `filter_unknown`), one record, attachment bytes.
 - Reading the three policy tables from the raw config (reported on
   `GET /v0/sheets`; enforced by the write half).
-- `gitsheets-api/node`, `gitsheets-api/vite`, `gitsheets-api/client` (read
-  methods), and `gitsheets-api serve`.
+- `gitsheets-api/node` (`createNodeHandler` over `fastify.routing`),
+  `gitsheets-api/vite` (`gitsheetsApiVite`), `gitsheets-api/client` (read
+  methods), and `gitsheets-api serve` (a standalone Fastify server).
 - Release wiring: root scripts build and test the package; `publish-npm.yml`
   stamps and publishes it with `gitsheets` and `gitsheets-axi`.
 
@@ -39,7 +43,8 @@ GitHub backend and everything else in `specs/deferred.md`.
 
 ## Implements
 
-- `specs/api/http.md` — Signature (exports, `createHandler`, `Authorize`, the
+- `specs/api/http.md` — Signature (exports, dependencies, the plugin, its
+  schemas and error handler, `Authorize`, mounting outside Fastify, the
   backend's read methods, `localBackend`, `serve`); Semantics: Requests and
   responses, Refs and caching, the read routes, Sheet policy config (parsing
   and reporting); Errors (the read-side codes).
@@ -50,14 +55,19 @@ GitHub backend and everything else in `specs/deferred.md`.
 
 1. **Scaffold** with `npm init -w packages/gitsheets-api` and `npm install -w`
    for dependencies (generated changes in their own commit, per CLAUDE.md).
-   Layout: `src/handler.ts` (routing, errors, caching), `src/backend/local.ts`,
-   `src/routes/`, `src/formats/` (json, ndjson, csv, geojson),
-   `src/policy.ts`, `src/node.ts`, `src/vite.ts`, `src/client.ts`,
-   `src/cli.ts`.
-2. **Handler.** Parse the URL against `base`; dispatch; call `authorize` with
-   the route's action; resolve the ref once; build the response. Every thrown
-   `GitsheetsError` maps through one table to a problem document; anything else
-   is `internal_error`.
+   Layout, after the author's Fastify conventions (`jarvus-fastify`):
+   `src/plugin.ts` (the plugin: registers swagger first, then the hooks, the
+   error and not-found handlers, and the routes), `src/auth.ts` (the
+   `onRequest` gateway and the local authorize), `src/routes/`,
+   `src/schemas/` (shared route schemas), `src/backend/local.ts`,
+   `src/formats/` (json, ndjson, csv, geojson), `src/policy.ts`,
+   `src/node.ts`, `src/vite.ts`, `src/client.ts`, `src/cli.ts`.
+2. **Plugin.** Each route declares its `action` in route `config` and its
+   static schemas. The gateway hook calls `authorize` before the body is read,
+   and calls `done()` only on the allow path. `@fastify/swagger` is awaited
+   before the routes, so the document is not empty. Every thrown
+   `GitsheetsError` or Fastify error maps through one table to a problem
+   document; anything else is `internal_error`.
 3. **Local backend.** `openRepo` with the binding options; per request,
    `openSheets({ ref: commit })` (pinned, read-only). Records via
    `sheet.query` with the parsed filter (so date-bucket ranges prune), sort and
@@ -67,16 +77,32 @@ GitHub backend and everything else in `specs/deferred.md`.
    not carry them.
 4. **Formats.** JSON envelope; NDJSON and CSV streamed; GeoJSON from the
    geometry hint.
-5. **Adapters.** `toNodeMiddleware` converts `IncomingMessage` → `Request`
-   and streams the `Response` back; the Vite plugin mounts it in
-   `configureServer` and `configurePreviewServer`.
-6. **serve.** Node's `http` server, binding flags parsed like the CLI's, the
-   loopback guard, graceful shutdown.
-7. **Tests** (Vitest) against a fixture repository built in a temp dir per
-   suite: every route, format, status code and header in the spec.
+5. **Adapters.** `createNodeHandler` builds a Fastify instance, registers the
+   plugin at the prefix, awaits `ready()`, and passes requests under the
+   prefix to `fastify.routing(req, res)`. The Vite plugin mounts that handler
+   in `configureServer` and `configurePreviewServer`.
+6. **serve.** A standalone Fastify server, binding flags parsed like the CLI's,
+   the loopback guard, graceful shutdown (`app.close()` after in-flight writes).
+7. **Tests** (Vitest, the repo's runner) against a fixture repository built in
+   a temp dir per suite, through `app.inject()` for the plugin and real sockets
+   for the adapters: every route, format, status code and header in the spec.
 
 ## Validation
 
+- [ ] **Not verified yet; the falsifier for the adapter design.**
+      `fastify.routing(req, res)` works as a mounted handler inside Vite's
+      dev server under a path prefix, including a streamed `multipart/form-data`
+      write with a file part, and with Express mounted the same way. If it
+      fails, the adapters instead either proxy to a Fastify server listening on
+      a loopback port, or build the instance with `serverFactory` around the
+      host's server. Which of the two is a decision for that point.
+- [ ] The plugin registers in a host Fastify app at a prefix, and its hooks,
+      parsers, error handler and not-found handler do not affect the host's
+      own routes. Two registrations at two prefixes over two backends work
+      side by side.
+- [ ] `GET /v0/openapi.json` lists every route (not an empty `paths`).
+- [ ] A refused `authorize` stops the request: the route handler and the
+      backend are not called (asserted with a spy, not only the status code).
 - [ ] Clone, install, start, with no accounts: `gitsheets-api serve` in a
       fixture repository answers `GET /v0/health` with the bound branch (design
       acceptance check 1).
@@ -102,8 +128,14 @@ GitHub backend and everything else in `specs/deferred.md`.
       and the other sheets still list.
 - [ ] The local authorize refuses a non-loopback `Host` and a cross-origin
       write; `serve` refuses a non-loopback `--host` without `--allow-remote`.
-- [ ] The Node middleware and the Vite plugin serve the same responses as the
-      bare handler; the client's read methods round-trip every read route.
+- [ ] `createNodeHandler` under `node:http` and Express, the Vite plugin in the
+      dev server, and `serve` give the same responses as the plugin through
+      `inject()`; a host body parser mounted ahead of the adapter is the
+      documented failure, not a silent one. The client's read methods
+      round-trip every read route.
+- [ ] The package runs under Bun ≥ 1 as well as Node ≥ 20, the runtimes
+      `specs/architecture.md` states; no existing test or CI job runs the
+      native addon under Bun, so this is checked here, not assumed.
 - [ ] `npm run build`, `npm run type-check` and `npm test` pass for the
       workspace; `publish-npm.yml` stamps and publishes `gitsheets-api` in a
       dry run.
