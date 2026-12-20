@@ -305,21 +305,71 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
     whichever `authorize` returned it, so an accept's merge commit always
     has a named author. Before, an anonymous accept would have merged
     under `Anonymous <anonymous@…>` with no `Actor-Slug`.
-  - *Open: the default itself.* Whether a host with no `authorize` may
-    moderate, write directly, or read, and whether that is per sheet; one
-    option on the table is to make `authorize` required in the plugin and
-    `createNodeHandler` and have `serve` and the Vite plugin pass
-    `localAuthorize` themselves and say so.
+  - *The default itself:* decided the same day, below.
   - *Reading open submissions.* `GET /v0/submissions` and
     `GET /v0/submissions/{id}` are `read` routes: whoever may read sees
     every open submission, its records, attachments and submitting actor,
-    before review. A host that must hide them refuses those two routes in
-    its own `authorize` (it sees the URL). A separate `review` action
+    before review, and so does a read whose `?ref=` names a submission's
+    branch. A host that must hide them refuses both in its own `authorize`
+    (the route, and `target.ref`). A separate `review` action
     would let the plugin name the split instead, at the cost of a sixth
     action every `authorize` must answer: a hook that admits by name
     (`read`, `submit`) would refuse it, breaking review screens until
     updated, and one that refuses only `accept` and `reject` would let it
     through. For the author to decide; not built.
+- **`authorize` required; its target; `beforeWrite`** (2026-12-20). Offered
+  a required `authorize` with `serve` and the Vite plugin as the only local
+  defaults, the author said: "that sounds good! will the authorize callback
+  get context on the sheet/record?" Built, spec first:
+  - *Required.* `gitsheetsApi` and `createNodeHandler` throw without an
+    `authorize`, naming `localAuthorize` and the host's own function.
+    `serve` and the Vite plugin pass `localAuthorize` when given none and
+    print one line saying who is trusted and from where. `localAuthorize`
+    keeps every action for the person at the machine; its target is
+    optional, so `localAuthorize(request, action)` still type-checks inside
+    a host's own function. Twenty-two registrations in the tests now pass it
+    explicitly; README snippets do too.
+  - *The target.* `authorize(request, action, target)`: `sheet`, `path`,
+    `attachment`, `submission`, `ref`, read by each route's own declared
+    reader (the record route's handler and its target share one parser), so
+    the host parses no URL. A route that declares an action and no target
+    fails at registration; a test checks a target for every OpenAPI path.
+    The submissions list names nothing; a host tells it apart by
+    `request.routeOptions.url`. Fastify refuses a malformed percent-encoding
+    before routing (`400` `FST_ERR_BAD_URL`, its own JSON, not a problem
+    document), so `authorize` never sees one.
+  - *One hook, `beforeWrite`, replacing `beforeSubmit`.* The two would have
+    differed only in which actions call them, and a host would have had to
+    learn both; `beforeSubmit` was not released. It runs for write, submit,
+    accept and reject, **inside** the write-queue slot, after policy and the
+    record facts and before attachments, re-encoding, validation and any
+    write, so `changes` (`{ op, sheet, path, exists }`) are exactly what the
+    write will act on. The cost: it holds the queue while it runs. Accept
+    and reject get the submission and its detail's changes (computed only
+    when the hook is set; the detail also runs the merge check, so an accept
+    with a hook does that check twice). A throw is `403` `not_authorized`,
+    or its 4xx; `submission_refused` is gone, so a content refusal and an
+    authorization refusal share a code (their `detail` differs). An
+    idempotent retry returns the existing submission without running it.
+    Passing `beforeSubmit` throws with the new name.
+  - *Order of checks* on a write, as built and specified (one list in
+    `specs/api/http.md § Validation before any git write`): authorize, the
+    body as it streams, the envelope, the queue slot, the idempotent
+    lookup, sheet policy, resolve, `beforeWrite`, attachments, validate and
+    write. Tests pin the hook after envelope, policy and resolve, and before
+    attachments and validation, and that a refusal leaves refs, tip and the
+    object count unchanged.
+
+  Checks (2026-12-20, Node 22.23.4, the published `@gitsheets/core-napi`
+  0.15.0, no local addon build): the workspace's `npm run build`,
+  `npm run type-check` and `npm test` pass (776 library, 207 api, 202 axi,
+  167 napi node tests); the package's 207 tests pass under Bun 1.5.0
+  (`bun --bun x vitest run`); `gitsheets-api serve` under Node and under Bun
+  printed the `localAuthorize` line, took a multipart submission, refused
+  its accept with a non-loopback `Host` (`403`), accepted it from this
+  machine as `local` (a two-parent merge), and exited 0 on `SIGTERM`;
+  every README snippet and every new spec example type-checks against the
+  built package (13 and 7).
 - **Closeout** waits for the PR to be marked ready, with
   [`gitsheets-api-read`](gitsheets-api-read.md), in one closeout per plan at
   the branch tip.
@@ -348,6 +398,17 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   > `specs/api/errors.md § ValidationIssue`, mirror it in the Node and
   > Python bindings, and add parity tests. gitsheets-api then passes it
   > through unchanged.
+- **Masking reads per record.** `authorize` can refuse a sheet, a record or
+  an attachment, not hide some records of a list or some fields of a
+  record. If a consumer needs rows or fields hidden from some readers, that
+  is an output filter over the read routes, later work.
+- **A `review` read action** for the submissions routes and submission
+  refs (see *Reading open submissions*), for the author to decide.
+- **Fastify's own 400 for a malformed URL** is plain JSON, not a problem
+  document: the plugin's error handler does not see it. A
+  `frameworkErrors` handler on the instances `createNodeHandler` and `serve`
+  build could answer `request_invalid`; a host's own Fastify decides for
+  its own instance.
 - **Durable reject reasons** (finding 6): where a local backend could keep
   a reviewer's reason (a note on the submission's head before the branch is
   deleted, a `gitsheets/rejected/...` ref, or nothing), for the author to
