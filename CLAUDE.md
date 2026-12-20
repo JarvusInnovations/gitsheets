@@ -55,7 +55,7 @@ The active work scope is [the 1.0.0 milestone](https://github.com/JarvusInnovati
 - **Engine** — Rust `gitsheets-core` crate (`rust/gitsheets-core`), the bytes-authority: TOML parse+serialize, canonical normalization/key-sort, path templates, JSON-Schema validation (strict), the embedded boa JS engine, native ICU collation, native `dprint-plugin-markdown` normalization, record CRUD, query/index, diff/patch, attachments, and the `Sheet`/`Transaction`/`Store` state machine. Tree/blob/commit via `holo-tree` (gitoxide) inside the core.
 - **Bindings** — Node (`gitsheets` npm package, a thin marshalling shell over the `@gitsheets/core-napi` addon) and Python (`rust/gitsheets-py`, pyo3), byte-identical over the same core.
 - **Language** — TypeScript (strict). ESM-only.
-- **Runtime** — Node.js ≥ 20 or Bun ≥ 1.
+- **Runtime** — Node.js ≥ 22 or Bun ≥ 1.
 - **Retained JS deps** — `rfc6902` (public `DiffChange.patch` type + markdown `diffFrom`), `yargs`, `csv-*`. Dropped at the cutover: `@iarna/toml`, `smol-toml`, `ajv`, `ajv-formats`, `markdownlint`, `@hologit/holo-tree`. Dropped in #373: `sort-keys` and the `node:vm` snippet realm — the exported `Template` and `Sheet.normalizeRecord` run in the core.
 - **Runtime consumer-validator interface** — [Standard Schema](https://standardschema.dev) (any compliant validator: Zod, Valibot, ArkType, Effect Schema), run host-side in the binding.
 - **JSON Merge Patch** — RFC 7396, inline in `packages/gitsheets/src/patch.ts`.
