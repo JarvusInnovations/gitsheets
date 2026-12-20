@@ -103,7 +103,28 @@ try {
 }
 ```
 
-Every method takes `ref` (a branch, tag or commit id). An error response throws `GitsheetsApiError`; switch on its `code`.
+Every read method takes `ref` (a branch, tag or commit id), and every method takes `signal` and `headers` for that call only (sent over the client's own `headers`). An error response throws `GitsheetsApiError`; switch on its `code`. Its `problem` is a typed `ProblemDocument`, and a `422` carries `problem.issues`, each a `ValidationIssue`:
+
+```typescript
+import { createClient, GitsheetsApiError, type ValidationIssue } from 'gitsheets-api/client';
+
+const api = createClient({ baseUrl: '/api/gitsheets' });
+const body = { changes: [{ op: 'upsert' as const, sheet: 'places', record: { slug: 's1', kind: 'water' } }] };
+
+try {
+  await api.submit(body, { headers: { 'x-form-age': '5200' } });
+} catch (err) {
+  if (err instanceof GitsheetsApiError && err.code === 'validation_failed') {
+    const issues: ValidationIssue[] = err.problem.issues ?? [];
+    for (const issue of issues) {
+      // issue.change: which change; issue.record: its record path; issue.path: where in the record
+      console.log(issue.change, issue.record, issue.path.join('.'), issue.code, issue.message);
+    }
+  }
+}
+```
+
+An issue's `path` holds strings only (`["tags", "0"]`). A missing required field is reported at the object that lacks it (`path: []` for a top-level field) with `code: 'required'`; the field's name is only in `message` for now, so match on `code` and show `message` rather than parsing it.
 
 ## Read routes
 
@@ -196,7 +217,27 @@ else await review.reject(detail.id, { reason: 'duplicate' });
 
 - **Who may do what.** `authorize(request, action)` sees each request with its action, `read`, `write`, `submit`, `accept` or `reject`, before its body is read, and returns the actor or throws. Accepting and rejecting are the decisions that change the bound branch's history: give them only to the people who review. A public map that takes suggestions typically answers `read` and `submit` for anyone (`{ kind: 'anonymous' }`), and `accept` and `reject` for signed-in maintainers only.
 - **Which sheets take which writes**, in each sheet's `[gitsheet.submissions]` (above), committed with the data.
-- **Abuse.** The API bounds each request (`maxBodyBytes`, 32 MiB by default; each file's `maxSize`; 100 changes and 100 files) but does not rate-limit or screen content. Put rate limits and spam checks in front of `submit` in your own application.
+- **Abuse.** The API bounds each request (`maxBodyBytes`, 32 MiB by default; each file's `maxSize`; 100 changes and 100 files) but does not rate-limit or screen content itself. Your application does, in two places. `authorize` sees every request before its body is read: the headers and the peer (`request.socket.remoteAddress`), so a rate limit, a honeypot header or a minimum fill time sent as a header belongs there. `beforeSubmit` sees a submission's content after it is parsed and before anything is looked up or written: the actor, a copy of the changes with their records, and each file's part name, type and size (never its bytes). Throw from either to refuse; from `beforeSubmit` the response is `403 submission_refused`, or the `status` you throw (`429` for a rate limit):
+
+  ```typescript
+  import Fastify from 'fastify';
+  import { gitsheetsApi, localBackend } from 'gitsheets-api';
+
+  const blocked = /casino|viagra/i;
+  const app = Fastify();
+  await app.register(gitsheetsApi, {
+    prefix: '/api/data',
+    backend: localBackend(),
+    authorize: async (_request, action) => {
+      if (action === 'read' || action === 'submit') return { kind: 'anonymous' };
+      throw new Error('reviewers only');
+    },
+    beforeSubmit: async (_request, { body }) => {
+      if (blocked.test(JSON.stringify(body.changes))) throw new Error('This suggestion looks like spam.');
+    },
+  });
+  ```
+- **Rejections.** A reject deletes the submission's branch. Its `reason` is passed to the backend, and the local backend does not store it: keep your own record of who rejected what and why if you need one.
 - **Publishing.** The API commits to the repository on disk and never pushes; push with the library (`repo.push`, or its push daemon) when your application wants the commits published. A submission's files are in the repository's history from the moment it exists, whatever happens to it.
 
 ## Geometry and GeoJSON
@@ -223,7 +264,17 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
 
 ## Security defaults
 
-- **Who may call is yours to decide**, through `authorize(request, action)`: return an actor or throw to refuse. Without one, the **local authorize** treats the caller as one trusted local person, and so it answers only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]`. `serve` listens on `127.0.0.1` and refuses another address unless you pass `--allow-remote`; even then, it still answers loopback `Host` headers only.
+- **Who may call is yours to decide**, through `authorize(request, action)`: return an actor or throw to refuse. Without one, the **local authorize** treats the caller as one trusted local person, and so it answers only a request from the machine it runs on: a loopback peer address, a `Host` of `localhost`, `127.0.0.1` or `[::1]`, and, for anything but a read, an `Origin` (when sent) that is that same host. `serve` listens on `127.0.0.1` and refuses another address unless you pass `--allow-remote`; even then, it still answers requests from this machine only. Behind a proxy on the same machine every peer is loopback, so give such a deployment its own `authorize`.
+- **Reuse the local checks.** `localAuthorize` and its checks are exported (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`), so an `authorize` can let anyone read and suggest and keep review to the person at the machine:
+
+  ```typescript
+  import { localAuthorize, type Authorize } from 'gitsheets-api';
+
+  export const authorize: Authorize = async (request, action) => {
+    if (action === 'read' || action === 'submit') return { kind: 'anonymous' };
+    return localAuthorize(request, action); // 403 unless the request is from this machine
+  };
+  ```
 - An application that serves anyone else supplies its own `authorize`:
 
   ```typescript
@@ -246,7 +297,7 @@ See [Geometry and GeoJSON](https://docs.gitsheets.com/geometry/) for the marks, 
 
 ### Trying your app from a phone during development
 
-The local authorize refuses the phone's request (its `Host` is your machine's network address). Keep the default and give the dev server an explicit `authorize` for this, such as reads only:
+The local authorize refuses the phone's request (its address and its `Host` are not your machine's). Keep the default and give the dev server an explicit `authorize` for this, such as reads only:
 
 ```typescript
 // vite.config.ts, development only
@@ -268,6 +319,18 @@ export default defineConfig({
 ```
 
 Then open `http://<your machine's address>:5173` on the phone. While it runs, anyone on the network can read the data. `serve` cannot do this: it always uses the local authorize.
+
+## Upgrading from 2.18.0-rc.1
+
+The first pre-release served reads only. Since then:
+
+- **GeoJSON geometry is the full RFC 7946 union.** `recordsGeojson()` features' `geometry` is `GeoJSONGeometry | null`: `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` or `GeometryCollection`, not only `Point`. Narrow on `geometry.type` before reading `coordinates`.
+- **Geometry is the library's.** `SheetInfo.geometry` (`{ form: 'pair', latitude, longitude }` or `{ form: 'field', field, format? }`) replaces `policy.geometry`, and a sheet marks its geometry in its schema (`x-gitsheets-role`, `x-ogc-role`). A `[gitsheet.geometry]` table is ignored.
+- **Writes and submissions**, with their policy tables, `beforeSubmit`, and typed `ValidationIssue`s on a `422`.
+- **The local authorize also requires a loopback peer address**, and is exported with its checks.
+- **The client** takes `headers` and `signal` per call, and `submission<R>()` returns `SubmissionDetail<R>`. `Problem` is now `ProblemDocument` (the old name remains).
+- **Node.js 22 or later**, as for `gitsheets`.
+- **The `gitsheets` dependency** of a pre-release is pinned to the same pre-release, so it no longer installs a published `gitsheets` beside it.
 
 ## Specification
 
