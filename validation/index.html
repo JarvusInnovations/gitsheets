@@ -462,6 +462,8 @@
       
         
       
+        
+      
     
     
     
@@ -783,6 +785,34 @@
     
   
     References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
   
 
     
@@ -1471,7 +1501,7 @@ with no exemption list. See
 </ul>
 <h2 id="validation-engine">Validation engine<a class="headerlink" href="#validation-engine" title="Permanent link"> ¶</a></h2>
 <ul>
-<li><strong><code>ajv</code></strong> in <code>strict: true</code> mode. Unknown JSON Schema keywords produce a <code>ConfigError(config_invalid)</code> at sheet-open time rather than silently being ignored.</li>
+<li><strong><code>ajv</code></strong> in <code>strict: true</code> mode. Unknown JSON Schema keywords produce a <code>ConfigError(config_invalid)</code> at sheet-open time rather than silently being ignored. Keywords beginning with <code>x-</code> are annotations: accepted anywhere, never evaluated. gitsheets reads two of them to find a record&rsquo;s geometry (<a href="../geometry/">Geometry and GeoJSON</a>).</li>
 <li>All formats from <code>ajv-formats</code> are available: <code>email</code>, <code>date-time</code>, <code>uri</code>, <code>uuid</code>, <code>ipv4</code>, <code>ipv6</code>, etc.</li>
 <li><strong><code>$data</code> references are disabled</strong> in v1.0. A <code>[gitsheet.schema]</code> block containing <code>$data</code> fails to compile with <code>ConfigError(config_invalid)</code>.</li>
 </ul>

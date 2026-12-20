@@ -13,7 +13,7 @@
       
       
       
-        <link rel="prev" href="../references/">
+        <link rel="prev" href="../geometry/">
       
       
         <link rel="next" href="../api/">
@@ -462,6 +462,8 @@
       
         
       
+        
+      
     
     
     
@@ -609,6 +611,34 @@
     
   
     References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
   
 
     
@@ -1813,17 +1843,19 @@ gitsheets<span class="w"> </span>query<span class="w"> </span>users<span class="
 gitsheets<span class="w"> </span>query<span class="w"> </span>users<span class="w"> </span>--fields<span class="w"> </span>slug<span class="w"> </span>email<span class="w"> </span>--limit<span class="w"> </span><span class="m">100</span>
 gitsheets<span class="w"> </span>query<span class="w"> </span>users<span class="w"> </span>--format<span class="o">=</span>csv<span class="w"> </span>--fields<span class="w"> </span>slug<span class="w"> </span>email
 gitsheets<span class="w"> </span>query<span class="w"> </span>users<span class="w"> </span>--format<span class="o">=</span>toml<span class="w"> </span>&gt;<span class="w"> </span>users.toml
+gitsheets<span class="w"> </span>query<span class="w"> </span>places<span class="w"> </span>--format<span class="o">=</span>geojson<span class="w"> </span>&gt;<span class="w"> </span>places.geojson
 </code></pre></div>
 <p>Flags:</p>
 <ul>
 <li><code>--filter &lt;field&gt;=&lt;value&gt;</code> (repeatable) — equality filter. <code>field&gt;=value</code>, <code>field&lt;=value</code>, <code>field&gt;value</code>, <code>field&lt;value</code> build a range entry on the field (several bounds on one field merge into one range). Values are strings; an ISO 8601 value compares chronologically against datetime fields, and a range on a date-bucket path field prunes the tree walk — e.g. <code>--filter 'publishedAt&gt;=2026-01-01' --filter 'publishedAt&lt;2026-04-01'</code>.</li>
 <li><code>--fields &lt;name&gt;...</code> — output column subset (order preserved)</li>
 <li><code>--limit &lt;n&gt;</code></li>
-<li><code>--format &lt;json|csv|tsv|toml&gt;</code> — output format. Default <code>json</code> (newline-delimited).</li>
+<li><code>--format &lt;json|csv|tsv|toml|geojson&gt;</code> — output format. Default <code>json</code> (newline-delimited).</li>
 <li><code>--headers</code> / <code>--no-headers</code> — emit a header row for CSV/TSV. Default <code>true</code>.</li>
 <li><code>--body</code> / <code>--no-body</code> — for content-typed (markdown/mdx) sheets, include or suppress the body field in the output. Default <code>true</code>. Use <code>--no-body</code> for bulk metadata pipelines on large bodies. No effect on TOML sheets.</li>
 </ul>
 <p>TOML output emits a <code>[[records]]</code> array of tables, round-trippable through <code>upsert --format=toml</code>.</p>
+<p>GeoJSON output is one RFC 7946 <code>FeatureCollection</code> for a sheet whose schema or contract declares its geometry (<a href="../geometry/">Geometry and GeoJSON</a>); <code>--fields</code> projects each feature&rsquo;s <code>properties</code>. A sheet with no declaration exits 64 (<code>geometry_undeclared</code>).</p>
 <h3 id="gitsheets-aggregate-sheet"><code>gitsheets aggregate &lt;sheet&gt;</code><a class="headerlink" href="#gitsheets-aggregate-sheet" title="Permanent link"> ¶</a></h3>
 <p>Compute ad-hoc aggregates over the records matching <code>--filter</code>. Output is one object with a key per <code>--agg</code> name.</p>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>aggregate<span class="w"> </span>transactions<span class="w"> </span>--agg<span class="w"> </span><span class="nv">count</span><span class="o">=</span>count<span class="w"> </span>--agg<span class="w"> </span><span class="nv">total</span><span class="o">=</span>sum:amountCents

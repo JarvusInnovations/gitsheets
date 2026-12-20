@@ -462,6 +462,8 @@
       
         
       
+        
+      
     
     
     
@@ -609,6 +611,34 @@
     
   
     References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
   
 
     
@@ -1443,7 +1473,7 @@ gitsheets-axi<span class="w">              </span><span class="c1"># session-awa
 <tr>
 <td>Default output</td>
 <td>JSON / pretty per <code>--format</code></td>
-<td><strong>TOON</strong> (~40% fewer tokens); no <code>--format</code> flag — <code>query</code> has <code>--json-out</code> / <code>--ndjson-out</code> / <code>--csv-out</code> side-channel exports</td>
+<td><strong>TOON</strong> (~40% fewer tokens); no <code>--format</code> flag — <code>query</code> has <code>--json-out</code> / <code>--ndjson-out</code> / <code>--csv-out</code> / <code>--geojson-out</code> side-channel exports</td>
 </tr>
 <tr>
 <td>Default schema</td>
@@ -1474,7 +1504,9 @@ help[1]: Run `gitsheets-axi read users &lt;path&gt;` to view a single record
 <p>stdout is always TOON; there is no <code>--format</code> flag. A pipeline that wants
 JSON, NDJSON, or CSV uses <code>query</code>&rsquo;s side-channel exports (<code>--json-out[=path]</code>,
 <code>--ndjson-out[=path]</code>, <code>--csv-out[=path]</code>), which write the verbatim records
-while stdout keeps the TOON summary.</p>
+while stdout keeps the TOON summary. <code>--geojson-out[=path]</code> writes a GeoJSON
+<code>FeatureCollection</code> for a sheet that declares its geometry
+(<a href="../geometry/">Geometry and GeoJSON</a>).</p>
 <h2 id="idempotency">Idempotency<a class="headerlink" href="#idempotency" title="Permanent link"> ¶</a></h2>
 <p>Every mutation pre-flights against the current on-disk state. When the resulting bytes would match what&rsquo;s already there, the command exits <code>0</code> with <code>result: "no-op"</code> and <strong>produces no commit</strong>.</p>
 <div class="highlight"><pre><span></span><code>$ gitsheets-axi upsert users --data '{"slug":"jane","email":"jane@x.org"}'

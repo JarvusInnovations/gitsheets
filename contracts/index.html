@@ -462,6 +462,8 @@
       
         
       
+        
+      
     
     
     
@@ -677,6 +679,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#geometry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Geometry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -711,6 +724,34 @@
     
   
     References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
   
 
     
@@ -1214,6 +1255,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#geometry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Geometry
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1412,6 +1464,12 @@ new name. Evolution patterns:</p>
 <p>Provenance (where a contract was adopted from) lives in
 <code>.gitsheets/contracts/sources.toml</code> — tool-managed, non-load-bearing; validation
 and identity depend only on the vendored bytes.</p>
+<h2 id="geometry">Geometry<a class="headerlink" href="#geometry" title="Permanent link"> ¶</a></h2>
+<p>A contract may mark where its records&rsquo; geometry is, with <code>x-ogc-role</code> or
+<code>x-gitsheets-role</code> on its properties (<a href="../geometry/">Geometry and GeoJSON</a>), and
+keep coordinates valid with ordinary <code>minimum</code>/<code>maximum</code>. Like any <code>x-</code>
+annotation the marks are part of the contract&rsquo;s bytes: two documents that
+differ only in an annotation are different contracts.</p>
 <h2 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link"> ¶</a></h2>
 <ul>
 <li>CLI: <a href="../cli/#git-sheet-contracts-subcommand"><code>gitsheets contracts</code></a></li>

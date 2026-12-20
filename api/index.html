@@ -462,6 +462,8 @@
       
         
       
+        
+      
     
     
     
@@ -609,6 +611,34 @@
     
   
     References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
   
 
     
@@ -1962,6 +1992,14 @@
 <tr>
 <td><code>sheet.checkRecords()</code></td>
 <td><code>Promise&lt;ValidationIssue[]&gt;</code> — every schema failure and dangling <a href="../references/">reference</a> among the sheet&rsquo;s records at its read tree; writes nothing</td>
+</tr>
+<tr>
+<td><code>sheet.geometry()</code></td>
+<td><code>Promise&lt;GeometryDeclaration \| null&gt;</code> — the geometry its schema or contracts mark: <code>{ form: 'field', field, format? }</code> or <code>{ form: 'pair', latitude, longitude }</code> (<a href="../geometry/">Geometry and GeoJSON</a>)</td>
+</tr>
+<tr>
+<td><code>sheet.queryGeoJSON(filter?, opts?)</code></td>
+<td><code>AsyncGenerator&lt;string&gt;</code> — the matching records as one GeoJSON <code>FeatureCollection</code>, in text chunks; <code>opts</code> adds <code>fields</code>, <code>limit</code> and <code>onInvalidGeometry</code> to <code>query</code>&rsquo;s. <code>ConfigError('geometry_undeclared')</code> when the sheet declares no geometry</td>
 </tr>
 <tr>
 <td><code>sheet.normalizeRecord(record)</code></td>
