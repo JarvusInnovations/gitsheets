@@ -193,7 +193,7 @@ interface Backend {
   lookup(id: string): Promise<Submission | null>;
   submission(id: string): Promise<SubmissionDetail | null>;
   accept(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
-  reject(id: string, actor: Actor, reason?: string): Promise<void>;
+  reject(id: string, actor: Actor, reason?: string): Promise<void>;   // the local backend stores no reason
 }
 
 type SheetListing = SheetInfo | SheetError;
@@ -557,7 +557,7 @@ The check and the merge run in one queue slot against the same tip. A writer out
 
 #### `POST /v0/submissions/{id}/reject`
 
-Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend and not stored by the local backend. `200` with `{ "id", "status": "rejected" }`. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
+Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend as `reject`'s `reason`. **The local backend does not store it**: the branch is deleted and git keeps no record of the reject, its actor or its reason, so a host that needs one records it itself. A backend that has a place for it may keep it (the GitHub backend would comment on the pull request it closes). `200` with `{ "id", "status": "rejected" }`; the response does not echo the reason. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
 
 ### Attachments through the API
 
