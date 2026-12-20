@@ -18,6 +18,7 @@
 //! top of this substrate. See [`specs/rust-core.md`](../../../specs/rust-core.md).
 
 pub mod aggregate;
+pub mod attachment_strip;
 pub mod canonical;
 pub mod codec;
 pub mod collator;
@@ -47,8 +48,8 @@ pub use aggregate::{Aggregates, AggregateSpec, Form};
 pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
 pub use config::{
-    AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind, ReferenceConfig,
-    SheetConfig, SortDir, SortRule,
+    AttachmentMetadata, AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind,
+    ReferenceConfig, SheetConfig, SortDir, SortRule,
 };
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
@@ -117,7 +118,10 @@ pub fn example_error(code: &str) -> Option<Error> {
                 }),
             }],
         },
-        "attachment_type_refused" | "attachment_too_large" | "attachment_count_exceeded" => {
+        "attachment_type_refused"
+        | "attachment_too_large"
+        | "attachment_malformed"
+        | "attachment_count_exceeded" => {
             let issue = ValidationIssue {
                 path: vec!["photo.gif".into()],
                 message: "photo.gif: type image/gif is not allowed (allowed: image/png)".into(),
@@ -134,6 +138,10 @@ pub fn example_error(code: &str) -> Option<Error> {
                     issues: vec![issue],
                 },
                 "attachment_too_large" => Error::AttachmentTooLarge {
+                    message: msg,
+                    issues: vec![issue],
+                },
+                "attachment_malformed" => Error::AttachmentMalformed {
                     message: msg,
                     issues: vec![issue],
                 },
