@@ -105,7 +105,11 @@ type Authorize = (request: FastifyRequest, action: Action) => Promise<Actor>;
 - **Unmatched requests.** A request under the prefix that matches no route is authorized as a `read` before the not-found handler answers it (`404`, or `405`), so the local authorize's checks come first there too.
 - **Callback-style.** The hook takes `(request, reply, done)` and calls `done()` only when the request is allowed. A refusal sends the problem and does not call `done()`, so the handler cannot run after it.
 
-`authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)). `slug` and `grantId` must be non-empty single-line strings of letters, digits, `.`, `_` and `-`; an actor that breaks this is `500` `internal_error`, since it is the hook's bug.
+`authorize` returns the actor or throws to refuse. A throw is `not_authorized`: status `401` when the thrown value carries `status: 401` (no credentials), `403` otherwise. The actor feeds the commit author and trailers ([Commit metadata](#commit-metadata)) and the policy check ([Write semantics](#write-semantics)).
+
+**An explicit actor, or a refusal.** What `authorize` resolves to must be a well-formed actor: an object whose `kind` is `person` (with a `slug`, without a `grantId`), `agent` (with a `slug`, and a `grantId` or none) or `anonymous` (with neither). `slug` and `grantId` are non-empty single-line strings of letters, digits, `.`, `_` and `-`. Members other than these three are ignored. Anything else is never read as anonymous, nor as allowed: `undefined`, `null`, `true`, a string, `{}`, a `kind` other than the three, a person or agent without a valid `slug`, a person with a `grantId`, an anonymous actor with a `slug` or a `grantId`. Such a request is `500` `internal_error`, for every action, before its body is read and before any backend call, and the server log names the cause (`authorize returned an invalid actor: <cause>`, never the value itself). It is a `500` and not a `403` because it is the host's bug, not a decision the host made: both refuse, but a `403` would pass for a deliberate refusal and hide a broken hook, where a `500` reaches the host's error log and monitoring.
+
+**An anonymous actor never moderates.** `accept` and `reject` by an actor of kind `anonymous` are `403` `not_authorized`, whichever `authorize` returned it, the host's own included: an accept is recorded in history under the accepting actor's name ([Commit metadata](#commit-metadata)), and a reject destroys a submission, so both need someone to answer for them. The hook checks this right after it checks the actor, before the body is read and before any backend call. (A direct write by an anonymous actor is refused too, as a policy check: [Policy](#policy), rule 3.)
 
 **What `authorize` sees.** The Fastify request, before its body is read: the method, URL and headers, and the connection's peer. `request.socket.remoteAddress` is the peer's address in every adapter (the plugin in a host's Fastify, `createNodeHandler` under `node:http`, Express or Connect, the Vite plugin in the dev and preview servers, and `serve`), because each hands Fastify the host's own Node request; `request.ip` is the same address unless the Fastify instance sets `trustProxy`, when it is the client a proxy forwarded. The plugin's host sets `trustProxy` on its own instance; `createNodeHandler` takes it in its `fastify` option; the Vite plugin and `serve` never set it.
 
@@ -472,7 +476,7 @@ When nothing changed (every change was already true), there is no commit: `200` 
 
 Every write is one commit, and the commit is the audit log ([concepts.md § Commits as audit log](../concepts.md#commits-as-audit-log)). The plugin composes it; the backend writes it unchanged.
 
-- **Author.** A person or agent is `<slug> <<slug>@<noreplyHost>>`. Every anonymous writer shares one author, `Anonymous <anonymous@<noreplyHost>>`.
+- **Author.** A person or agent is `<slug> <<slug>@<noreplyHost>>`. Every anonymous writer shares one author, `Anonymous <anonymous@<noreplyHost>>`: an anonymous actor writes only submissions (and direct writes are refused to it, [Policy](#policy)). An accept's merge commit is always authored by a person or an agent, never `Anonymous`, because an anonymous actor cannot accept ([Authorize and Actor](#authorize-and-actor)).
 - **Committer.** The service: `identity.committer`.
 - **Message.** The subject and body above, then one blank line, then the trailers, so the API's trailers are always the message's last paragraph and text in a caller's message is never read back as a trailer ([behaviors/transactions.md § Reading a commit back](../behaviors/transactions.md#reading-a-commit-back)).
 - **Trailers,** HTTP-header style ([behaviors/transactions.md § Trailer convention](../behaviors/transactions.md#trailer-convention)), in this order:
@@ -545,7 +549,7 @@ The submission plus what review needs: `404` `submission_not_found` when no bran
 
 #### `POST /v0/submissions/{id}/accept`
 
-Merges an open submission into the target, as one slot of the write queue. Optional body: `{ "message": "…" }` (at most 4096 bytes, as a write's), as `application/json`; any other key, or a body that is not a JSON object, is `400` `request_invalid`. An unknown id, or one that is not 20 lowercase hex digits, is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
+Merges an open submission into the target, as one slot of the write queue. An anonymous actor is `403` `not_authorized` before anything is read ([Authorize and Actor](#authorize-and-actor)). Optional body: `{ "message": "…" }` (at most 4096 bytes, as a write's), as `application/json`; any other key, or a body that is not a JSON object, is `400` `request_invalid`. An unknown id, or one that is not 20 lowercase hex digits, is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
 
 1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
 2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
@@ -557,7 +561,7 @@ The check and the merge run in one queue slot against the same tip. A writer out
 
 #### `POST /v0/submissions/{id}/reject`
 
-Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend as `reject`'s `reason`. **The local backend does not store it**: the branch is deleted and git keeps no record of the reject, its actor or its reason, so a host that needs one records it itself. A backend that has a place for it may keep it (the GitHub backend would comment on the pull request it closes). `200` with `{ "id", "status": "rejected" }`; the response does not echo the reason. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
+Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. An anonymous actor is `403` `not_authorized`, as for an accept. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend as `reject`'s `reason`. **The local backend does not store it**: the branch is deleted and git keeps no record of the reject, its actor or its reason, so a host that needs one records it itself. A backend that has a place for it may keep it (the GitHub backend would comment on the pull request it closes). `200` with `{ "id", "status": "rejected" }`; the response does not echo the reason. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
 
 ### Attachments through the API
 
@@ -718,7 +722,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | --- | ---: | --- |
 | `request_invalid` | 400 | A malformed request: a body, query or header that fails the route schema, unparseable JSON, a filter clause, an attachment name, a renaming patch |
 | `filter_unknown` | 400 | A filter or sort on a field the sheet does not have |
-| `not_authorized` | 401 / 403 | `authorize` refused, or an anonymous actor attempted a direct write |
+| `not_authorized` | 401 / 403 | `authorize` refused, or an anonymous actor attempted a direct write, an accept or a reject |
 | `submission_refused` | 403 (or the hook's 4xx) | `beforeSubmit` refused the submission |
 | `sheet_not_writable` | 403 | The sheet has no `[gitsheet.submissions]`, is in the other mode, does not allow the action, or is a rollup sheet |
 | `sheet_not_found` | 404 | No sheet of that name at the commit |
@@ -729,7 +733,7 @@ Any other `GitsheetsError` surfaces with its own code and status. One exception:
 | `submission_not_open` | 409 | Accept or reject of an accepted submission |
 | `request_too_large` | 413 | A body over `maxBodyBytes` |
 | `media_type_unsupported` | 415 | A write body that is neither `multipart/form-data` nor `application/json` |
-| `internal_error` | 500 | Anything unexpected; `detail` is generic, as for every `5xx`, and even with `exposeErrors` never carries a stack or an unexpected error's message |
+| `internal_error` | 500 | Anything unexpected, an `authorize` that resolved to something that is not an actor among them; `detail` is generic, as for every `5xx`, and even with `exposeErrors` never carries a stack or an unexpected error's message |
 
 `type` is `urn:gitsheets:problem:<code>`.
 
