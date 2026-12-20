@@ -1,25 +1,19 @@
-// sheet.geometry() and sheet.queryGeoJSON() — specs/api/sheet.md,
-// specs/behaviors/geometry.md.
-//
-// The core compiles and enforces `x-gitsheets-geometry`; until a core that
-// knows the keyword is the one these tests run against, a sheet carrying it
-// cannot open. So these tests pin the Node side on sheets without the
-// keyword: geometry() reads null through the config and through contracts,
-// queryGeoJSON refuses an undeclared sheet before reading, and — with
-// geometry() stubbed to a declaration — queryGeoJSON encodes real records
-// read through the core.
+// sheet.geometry() and sheet.queryGeoJSON(), and geometry validation through
+// the Node surface — specs/api/sheet.md, specs/behaviors/geometry.md. The rules
+// and their cases are covered in the core
+// (rust/gitsheets-core/src/geometry_tests.rs); these pin what Node sees.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ConfigError } from './errors.js';
+import { ConfigError, ContractError, ValidationError } from './errors.js';
 import { GEOMETRY_KEYWORD } from './geometry.js';
 import { openRepo } from './repository.js';
-import type { Sheet } from './sheet.js';
 import { testRepo, type TestRepoHandle } from './test-helpers/test-repo.js';
 import { stringifyRecord } from './toml.js';
+import { validateRecord } from './validation.js';
 
 const handles: TestRepoHandle[] = [];
 afterEach(async () => {
@@ -31,16 +25,9 @@ afterEach(async () => {
 });
 
 const CONTRACT = 'example.org/places/v1';
+const AUTHOR = { name: 'Test', email: 'test@gitsheets.local' };
 
-const PLACES_CONFIG = `[gitsheet]
-root = 'places'
-path = '\${{ slug }}'
-implements = ['${CONTRACT}']
-
-[gitsheet.schema]
-type = 'object'
-required = ['slug']
-
+const POINT_PROPERTIES = `
 [gitsheet.schema.properties.lat]
 type = 'number'
 
@@ -48,25 +35,38 @@ type = 'number'
 type = 'number'
 `;
 
+/** The sheet config: `geometry` goes at the schema root when given. */
+function placesConfig(opts: { implementsContract?: boolean; geometry?: string } = {}): string {
+  return `[gitsheet]
+root = 'places'
+path = '\${{ slug }}'
+${opts.implementsContract ? `implements = ['${CONTRACT}']\n` : ''}
+[gitsheet.schema]
+type = 'object'
+required = ['slug']
+${opts.geometry !== undefined ? `x-gitsheets-geometry = ${opts.geometry}\n` : ''}${POINT_PROPERTIES}`;
+}
+
+function contractToml(geometry?: Record<string, string>): string {
+  return stringifyRecord({
+    $id: `https://${CONTRACT}`,
+    type: 'object',
+    required: ['name'],
+    properties: { name: { type: 'string' }, lat: { type: 'number' }, lng: { type: 'number' } },
+    ...(geometry !== undefined ? { [GEOMETRY_KEYWORD]: geometry } : {}),
+  });
+}
+
 const RECORDS: Record<string, string> = {
   'places/alpha.toml': "lat = 39.95\nlng = -75.16\nname = 'Alpha'\nslug = 'alpha'\n",
   'places/bravo.toml': "name = 'Bravo'\nslug = 'bravo'\n",
+  // Stored outside gitsheets, out of range on disk.
   'places/charlie.toml': "lat = 95\nlng = 0\nname = 'Charlie'\nslug = 'charlie'\n",
 };
 
-async function seed(): Promise<TestRepoHandle> {
+async function seed(files: Record<string, string>): Promise<TestRepoHandle> {
   const fixture = await testRepo({ withInitialCommit: true });
   handles.push(fixture);
-  const files: Record<string, string> = {
-    '.gitsheets/places.toml': PLACES_CONFIG,
-    [`.gitsheets/contracts/${CONTRACT}.toml`]: stringifyRecord({
-      $id: `https://${CONTRACT}`,
-      type: 'object',
-      required: ['name'],
-      properties: { name: { type: 'string' } },
-    }),
-    ...RECORDS,
-  };
   for (const [path, text] of Object.entries(files)) {
     await mkdir(join(fixture.path, path, '..'), { recursive: true });
     await writeFile(join(fixture.path, path), text);
@@ -82,53 +82,160 @@ async function collect(chunks: AsyncIterable<string>): Promise<string> {
   return out;
 }
 
-function stubPoint(sheet: Sheet): void {
-  vi.spyOn(sheet, 'geometry').mockResolvedValue({ latitude: 'lat', longitude: 'lng' });
-}
+const POINT = { latitude: 'lat', longitude: 'lng' };
+const POINT_TOML = "{ latitude = 'lat', longitude = 'lng' }";
 
 describe('sheet.geometry()', () => {
-  it('is null for a sheet whose schema and contracts declare none', async () => {
-    const fixture = await seed();
+  it('reads the declaration from the sheet schema', async () => {
+    const fixture = await seed({ '.gitsheets/places.toml': placesConfig({ geometry: POINT_TOML }) });
     const repo = await openRepo({ gitDir: fixture.gitDir });
-    const places = await repo.openSheet('places');
-    expect(await places.geometry()).toBeNull();
+    expect(await (await repo.openSheet('places')).geometry()).toEqual(POINT);
   });
 
-  it('is null on a transaction-bound sheet too (contracts read from the transaction tree)', async () => {
-    const fixture = await seed();
-    const repo = await openRepo({ gitDir: fixture.gitDir });
-    let seen: unknown = 'unset';
-    await repo.transact({ message: 'peek' }, async (tx) => {
-      seen = await tx.sheet('places').geometry();
+  it('reads it from an implemented contract, and in a transaction', async () => {
+    const fixture = await seed({
+      '.gitsheets/places.toml': placesConfig({ implementsContract: true }),
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml(POINT),
     });
-    expect(seen).toBeNull();
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    expect(await (await repo.openSheet('places')).geometry()).toEqual(POINT);
+    let inTx: unknown;
+    await repo.transact({ message: 'peek', author: AUTHOR }, async (tx) => {
+      inTx = await tx.sheet('places').geometry();
+    });
+    expect(inTx).toEqual(POINT);
+  });
+
+  it('is null when neither the schema nor a contract declares one', async () => {
+    const fixture = await seed({
+      '.gitsheets/places.toml': placesConfig({ implementsContract: true }),
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml(),
+    });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    expect(await (await repo.openSheet('places')).geometry()).toBeNull();
+  });
+
+  it('refuses a malformed declaration and a conflicting one (config_invalid)', async () => {
+    const bad = await seed({ '.gitsheets/places.toml': placesConfig({ geometry: "{ latitude = 'lat' }" }) });
+    const badRepo = await openRepo({ gitDir: bad.gitDir });
+    await expect(badRepo.openSheet('places')).rejects.toMatchObject({ code: 'config_invalid' });
+
+    const conflict = await seed({
+      '.gitsheets/places.toml': placesConfig({
+        implementsContract: true,
+        geometry: "{ latitude = 'lng', longitude = 'lat' }",
+      }),
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml(POINT),
+    });
+    const conflictRepo = await openRepo({ gitDir: conflict.gitDir });
+    const err = await conflictRepo.openSheet('places').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect((err as ConfigError).message).toContain(CONTRACT);
+    expect((err as ConfigError).message).toContain('[gitsheet.schema]');
+  });
+
+  it('refuses a contract whose declaration names fields it does not define (contract_invalid)', async () => {
+    // Distinct config bytes: the process-wide config cache is keyed by the
+    // config blob, so a byte-identical config opened earlier against a valid
+    // contract would skip the open-time check here.
+    const fixture = await seed({
+      '.gitsheets/places.toml': `# contract with a bad declaration\n${placesConfig({ implementsContract: true })}`,
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml({ field: 'shape' }),
+    });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const err = await repo.openSheet('places').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ContractError);
+    expect((err as ContractError).code).toBe('contract_invalid');
+  });
+});
+
+describe('geometry validation through Node', () => {
+  it('rejects an out-of-range write with the specified issue, naming the contract', async () => {
+    const fixture = await seed({
+      '.gitsheets/places.toml': placesConfig({ implementsContract: true }),
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml(POINT),
+    });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const err = await repo
+      .transact({ message: 'bad place', author: AUTHOR }, async (tx) =>
+        tx.sheet('places').upsert({ slug: 'x', name: 'X', lat: 39.9, lng: 200 }),
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).issues).toEqual([
+      expect.objectContaining({
+        path: ['lng'],
+        message: 'longitude must be between -180 and 180',
+        source: 'json-schema',
+        schemaPath: '#/allOf/0/x-gitsheets-geometry',
+        code: GEOMETRY_KEYWORD,
+        contract: CONTRACT,
+      }),
+    ]);
+  });
+
+  it('accepts a placed record and an unplaced one', async () => {
+    const fixture = await seed({ '.gitsheets/places.toml': placesConfig({ geometry: POINT_TOML }) });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    await repo.transact({ message: 'places', author: AUTHOR }, async (tx) => {
+      await tx.sheet('places').upsert({ slug: 'a', lat: 1, lng: 2 });
+      await tx.sheet('places').upsert({ slug: 'b' });
+    });
+    expect(await (await repo.openSheet('places')).count()).toBe(2);
+  });
+
+  it('checkRecords reports stored records the declaration rejects', async () => {
+    const fixture = await seed({ '.gitsheets/places.toml': placesConfig({ geometry: POINT_TOML }), ...RECORDS });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const issues = await (await repo.openSheet('places')).checkRecords();
+    expect(issues).toEqual([
+      expect.objectContaining({
+        record: 'charlie',
+        path: ['lat'],
+        code: GEOMETRY_KEYWORD,
+        message: 'latitude must be between -90 and 90',
+      }),
+    ]);
+  });
+
+  it('validateRecord asserts a standalone schema carrying the keyword', async () => {
+    const err = await validateRecord({
+      record: { lat: 39.9 },
+      schema: {
+        type: 'object',
+        [GEOMETRY_KEYWORD]: POINT,
+        properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+      },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).issues).toEqual([
+      expect.objectContaining({ path: ['lng'], code: GEOMETRY_KEYWORD }),
+    ]);
   });
 });
 
 describe('sheet.queryGeoJSON()', () => {
   it('refuses a sheet with no geometry before reading any record', async () => {
-    const fixture = await seed();
+    const fixture = await seed({ '.gitsheets/places.toml': placesConfig(), ...RECORDS });
     const repo = await openRepo({ gitDir: fixture.gitDir });
     const places = await repo.openSheet('places');
     const query = vi.spyOn(places, 'query');
-    let caught: unknown;
-    try {
-      await collect(places.queryGeoJSON());
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(ConfigError);
-    expect((caught as ConfigError).code).toBe('geometry_undeclared');
-    expect((caught as ConfigError).status).toBe(400);
-    expect((caught as ConfigError).message).toContain(GEOMETRY_KEYWORD);
+    const err = await collect(places.queryGeoJSON()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect((err as ConfigError).code).toBe('geometry_undeclared');
+    expect((err as ConfigError).status).toBe(400);
+    expect((err as ConfigError).message).toContain(GEOMETRY_KEYWORD);
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('encodes the records the query yields, one feature each, id the record path', async () => {
-    const fixture = await seed();
+  it('encodes the records, one feature each, id the record path, null for absent and invalid geometry', async () => {
+    const fixture = await seed({
+      '.gitsheets/places.toml': placesConfig({ implementsContract: true }),
+      [`.gitsheets/contracts/${CONTRACT}.toml`]: contractToml(POINT),
+      ...RECORDS,
+    });
     const repo = await openRepo({ gitDir: fixture.gitDir });
     const places = await repo.openSheet('places');
-    stubPoint(places);
 
     const invalid: string[] = [];
     const doc = JSON.parse(
@@ -150,19 +257,49 @@ describe('sheet.queryGeoJSON()', () => {
   });
 
   it('honors the filter, limit and fields', async () => {
-    const fixture = await seed();
+    const fixture = await seed({ '.gitsheets/places.toml': placesConfig({ geometry: POINT_TOML }), ...RECORDS });
     const repo = await openRepo({ gitDir: fixture.gitDir });
     const places = await repo.openSheet('places');
-    stubPoint(places);
 
     const one = JSON.parse(await collect(places.queryGeoJSON({ slug: 'alpha' }, { fields: ['name'] }))) as {
       features: Array<Record<string, unknown>>;
     };
     expect(one.features).toEqual([
-      { type: 'Feature', id: 'alpha', geometry: { type: 'Point', coordinates: [-75.16, 39.95] }, properties: { name: 'Alpha' } },
+      {
+        type: 'Feature',
+        id: 'alpha',
+        geometry: { type: 'Point', coordinates: [-75.16, 39.95] },
+        properties: { name: 'Alpha' },
+      },
     ]);
 
     const limited = JSON.parse(await collect(places.queryGeoJSON({}, { limit: 2 }))) as { features: unknown[] };
     expect(limited.features).toHaveLength(2);
+  });
+
+  it('encodes the object form, leaving the geometry field out of properties', async () => {
+    const config = `[gitsheet]\nroot = 'routes'\npath = '\${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\nx-gitsheets-geometry = { field = 'route' }\n\n[gitsheet.schema.properties.route]\ntype = 'object'\n`;
+    const fixture = await seed({ '.gitsheets/routes.toml': config });
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const line = { type: 'LineString', coordinates: [[-75.16, 39.95], [-75.15, 39.96]] };
+    await repo.transact({ message: 'route', author: AUTHOR }, async (tx) =>
+      tx.sheet('routes').upsert({ slug: 'loop', route: line }),
+    );
+    const routes = await repo.openSheet('routes');
+    expect(await routes.geometry()).toEqual({ field: 'route' });
+    const doc = JSON.parse(await collect(routes.queryGeoJSON())) as { features: unknown[] };
+    expect(doc.features).toEqual([{ type: 'Feature', id: 'loop', geometry: line, properties: { slug: 'loop' } }]);
+
+    const err = await repo
+      .transact({ message: 'bad route', author: AUTHOR }, async (tx) =>
+        tx.sheet('routes').upsert({ slug: 'bad', route: { type: 'LineString', coordinates: [[0, 0]] } }),
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).issues[0]).toMatchObject({
+      path: ['route'],
+      message: 'route: LineString needs at least 2 positions',
+      code: GEOMETRY_KEYWORD,
+    });
   });
 });

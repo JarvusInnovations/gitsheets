@@ -1,46 +1,50 @@
 // `git sheet query --format=geojson` — specs/api/cli.md § query,
-// specs/behaviors/geometry.md § GeoJSON.
-//
-// A sheet carrying `x-gitsheets-geometry` opens only under a core that knows
-// the keyword, so the declared case stubs Sheet.geometry() on a sheet whose
-// schema has the coordinate fields but not the keyword; the records are read
-// through the core as usual.
+// specs/behaviors/geometry.md § GeoJSON — and a contract carrying a geometry
+// declaration through adopt → canonical TOML → implements → verify → check.
 
+import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { main } from './index.js';
-import { Sheet } from '../sheet.js';
 import { testRepo, type TestRepoHandle } from '../test-helpers/test-repo.js';
+import { stringifyRecord } from '../toml.js';
+
+const exec = promisify(execFile);
 
 const handles: TestRepoHandle[] = [];
 afterEach(async () => {
-  vi.restoreAllMocks();
   while (handles.length > 0) {
     const h = handles.pop();
     if (h) await h.cleanup();
   }
 });
 
-const FILES: Record<string, string> = {
-  '.gitsheets/places.toml':
-    "[gitsheet]\nroot = 'places'\npath = '${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n",
+const SCHEMA = (geometry: boolean): string =>
+  `[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n${geometry ? "x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }\n" : ''}\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n`;
+
+const PLACES = (geometry: boolean): string =>
+  `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\n\n${SCHEMA(geometry)}`;
+
+const RECORDS: Record<string, string> = {
   'places/alpha.toml': "lat = 39.95\nlng = -75.16\nname = 'Alpha'\nslug = 'alpha'\n",
   'places/bravo.toml': "name = 'Bravo'\nslug = 'bravo'\n",
+  // Written outside gitsheets: out of range on disk.
   'places/charlie.toml': "lat = 0\nlng = 200\nname = 'Charlie'\nslug = 'charlie'\n",
 };
 
-async function seed(): Promise<TestRepoHandle> {
+async function seed(files: Record<string, string>): Promise<TestRepoHandle> {
   const fixture = await testRepo({ withInitialCommit: true });
   handles.push(fixture);
-  for (const [path, text] of Object.entries(FILES)) {
+  for (const [path, text] of Object.entries(files)) {
     await mkdir(join(fixture.path, path, '..'), { recursive: true });
     await writeFile(join(fixture.path, path), text);
   }
   await fixture.git('add', '.');
-  await fixture.git('commit', '-m', 'seed places');
+  await fixture.git('commit', '-m', 'seed');
   return fixture;
 }
 
@@ -67,17 +71,20 @@ function captureStreams(): { restore: () => { stdout: string; stderr: string } }
   };
 }
 
-async function run(fixture: TestRepoHandle, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function cli(fixture: TestRepoHandle, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const cap = captureStreams();
   let streams: { stdout: string; stderr: string } | undefined;
   let code: number;
   try {
-    code = await main(['--git-dir', fixture.gitDir, 'query', 'places', '--format', 'geojson', ...args]);
+    code = await main(['--git-dir', fixture.gitDir, ...args]);
   } finally {
     streams = cap.restore();
   }
   return { code, ...streams };
 }
+
+const geojson = (fixture: TestRepoHandle, ...args: string[]) =>
+  cli(fixture, 'query', 'places', '--format', 'geojson', ...args);
 
 interface FC {
   type: string;
@@ -86,8 +93,8 @@ interface FC {
 
 describe('query --format=geojson', () => {
   it('refuses a sheet with no geometry declaration: exit 64, no output', async () => {
-    const fixture = await seed();
-    const { code, stdout, stderr } = await run(fixture);
+    const fixture = await seed({ '.gitsheets/places.toml': PLACES(false), ...RECORDS });
+    const { code, stdout, stderr } = await geojson(fixture);
     expect(code).toBe(64);
     expect(stdout).toBe('');
     expect(stderr).toContain('ConfigError');
@@ -95,14 +102,12 @@ describe('query --format=geojson', () => {
   });
 
   it('writes one FeatureCollection ending in a newline, null for absent and invalid geometry', async () => {
-    const fixture = await seed();
-    vi.spyOn(Sheet.prototype, 'geometry').mockResolvedValue({ latitude: 'lat', longitude: 'lng' });
-    const { code, stdout, stderr } = await run(fixture);
+    const fixture = await seed({ '.gitsheets/places.toml': PLACES(true), ...RECORDS });
+    const { code, stdout, stderr } = await geojson(fixture);
     expect(code).toBe(0);
-    expect(stdout.endsWith(']}\n')).toBe(true);
     expect(stdout.startsWith('{"type":"FeatureCollection","features":[\n')).toBe(true);
+    expect(stdout.endsWith(']}\n')).toBe(true);
     const doc = JSON.parse(stdout) as FC;
-    expect(doc.type).toBe('FeatureCollection');
     const byId = Object.fromEntries(doc.features.map((f) => [f.id, f]));
     expect(byId['alpha']).toEqual({
       type: 'Feature',
@@ -118,10 +123,9 @@ describe('query --format=geojson', () => {
   });
 
   it('honors --filter, --fields and --limit', async () => {
-    const fixture = await seed();
-    vi.spyOn(Sheet.prototype, 'geometry').mockResolvedValue({ latitude: 'lat', longitude: 'lng' });
+    const fixture = await seed({ '.gitsheets/places.toml': PLACES(true), ...RECORDS });
 
-    const one = await run(fixture, '--filter', 'slug=alpha', '--fields', 'name');
+    const one = await geojson(fixture, '--filter', 'slug=alpha', '--fields', 'name');
     expect(JSON.parse(one.stdout)).toEqual({
       type: 'FeatureCollection',
       features: [
@@ -135,10 +139,74 @@ describe('query --format=geojson', () => {
     });
     expect(one.stderr).toBe('');
 
-    const none = await run(fixture, '--filter', 'slug=nobody');
+    const none = await geojson(fixture, '--filter', 'slug=nobody');
     expect(none.stdout).toBe('{"type":"FeatureCollection","features":[]}\n');
 
-    const two = await run(fixture, '--limit', '2');
+    const two = await geojson(fixture, '--limit', '2');
     expect((JSON.parse(two.stdout) as FC).features).toHaveLength(2);
+  });
+
+  it('check names a stored record the declaration rejects', async () => {
+    const fixture = await seed({ '.gitsheets/places.toml': PLACES(true), ...RECORDS });
+    const { code, stdout, stderr } = await cli(fixture, 'check', 'places');
+    expect(code).not.toBe(0);
+    expect(`${stdout}${stderr}`).toContain('charlie');
+    expect(`${stdout}${stderr}`).toContain('longitude must be between -180 and 180');
+  });
+});
+
+describe('a contract declaring geometry: adopt → canonical TOML → implements → verify', () => {
+  const NAME = 'test.local/places/v1';
+  const DOC = {
+    $id: `https://${NAME}`,
+    type: 'object',
+    'x-gitsheets-geometry': { latitude: 'lat', longitude: 'lng' },
+    properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+  };
+
+  it('vendors the declaration canonically, refuses data that breaks it, then verifies and serves GeoJSON', async () => {
+    const fixture = await seed({ '.gitsheets/places.toml': PLACES(false), ...RECORDS });
+    const docPath = join(fixture.path, 'places-v1.schema.json');
+    await writeFile(docPath, JSON.stringify(DOC));
+
+    // Adoption is gated on existing data: charlie's longitude breaks the declaration.
+    const refused = await cli(fixture, 'contracts', 'adopt', docPath, '--sheet', 'places');
+    expect(refused.code).toBe(67);
+    expect(refused.stderr).toContain('charlie');
+    expect(refused.stderr).toContain('longitude must be between -180 and 180');
+
+    // Fix the record, then adopt.
+    await writeFile(join(fixture.path, 'places/charlie.toml'), "lat = 0\nlng = 20\nname = 'Charlie'\nslug = 'charlie'\n");
+    await fixture.git('commit', '-qam', 'fix charlie');
+    const adopted = await cli(fixture, 'contracts', 'adopt', docPath, '--sheet', 'places');
+    expect(adopted.code).toBe(0);
+
+    const { stdout: vendored } = await exec('git', ['cat-file', 'blob', `HEAD:.gitsheets/contracts/${NAME}.toml`], {
+      cwd: fixture.path,
+    });
+    expect(vendored).toBe(stringifyRecord(DOC));
+    expect(vendored).toContain('[x-gitsheets-geometry]\nlatitude = "lat"\nlongitude = "lng"\n');
+
+    // The author declares it (adopt never rewrites the sheet config).
+    await fixture.git('reset', '-q', '--hard', 'HEAD');
+    await writeFile(
+      join(fixture.path, '.gitsheets/places.toml'),
+      `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\nimplements = ['${NAME}']\n\n${SCHEMA(false)}`,
+    );
+    await fixture.git('commit', '-qam', 'implement places/v1');
+
+    const verified = await cli(fixture, 'contracts', 'verify', 'places');
+    expect(verified.code).toBe(0);
+
+    const out = await geojson(fixture);
+    expect(out.code).toBe(0);
+    const doc = JSON.parse(out.stdout) as FC;
+    expect(doc.features.filter((f) => f.geometry !== null).map((f) => f.id).sort()).toEqual(['alpha', 'charlie']);
+
+    // Writes now enforce the contract's declaration, attributed to it.
+    const bad = await cli(fixture, 'upsert', 'places', '{"slug":"delta","lat":91,"lng":0}');
+    expect(bad.code).toBe(22);
+    expect(bad.stderr).toContain('latitude must be between -90 and 90');
+    expect(bad.stderr).toContain(NAME);
   });
 });

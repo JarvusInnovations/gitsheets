@@ -1,39 +1,34 @@
 // query --geojson-out — specs/api/axi.md § query, specs/behaviors/geometry.md § GeoJSON.
-//
-// A sheet carrying `x-gitsheets-geometry` opens only under a core that knows
-// the keyword, so the declared case stubs Sheet.geometry() on a sheet whose
-// schema has the coordinate fields but not the keyword.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Sheet } from 'gitsheets';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { runCli } from './run-cli.js';
 import { testRepo, type TestRepoHandle } from './test-repo.js';
 
 const handles: TestRepoHandle[] = [];
 afterEach(async () => {
-  vi.restoreAllMocks();
   while (handles.length > 0) {
     const h = handles.pop();
     if (h) await h.cleanup();
   }
 });
 
-const FILES: Record<string, string> = {
-  '.gitsheets/places.toml':
-    "[gitsheet]\nroot = 'places'\npath = '${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n",
+const config = (geometry: boolean): string =>
+  `[gitsheet]\nroot = 'places'\npath = '\${{ slug }}'\n\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n${geometry ? "x-gitsheets-geometry = { latitude = 'lat', longitude = 'lng' }\n" : ''}\n[gitsheet.schema.properties.lat]\ntype = 'number'\n\n[gitsheet.schema.properties.lng]\ntype = 'number'\n`;
+
+const RECORDS: Record<string, string> = {
   'places/alpha.toml': "lat = 39.95\nlng = -75.16\nname = 'Alpha'\nslug = 'alpha'\n",
   'places/bravo.toml': "name = 'Bravo'\nslug = 'bravo'\n",
   'places/charlie.toml': "lat = -91\nlng = 0\nname = 'Charlie'\nslug = 'charlie'\n",
 };
 
-async function seed(): Promise<TestRepoHandle> {
+async function seed(geometry = true): Promise<TestRepoHandle> {
   const fixture = await testRepo({ withInitialCommit: true });
   handles.push(fixture);
-  for (const [path, text] of Object.entries(FILES)) {
+  for (const [path, text] of Object.entries({ '.gitsheets/places.toml': config(geometry), ...RECORDS })) {
     await mkdir(join(fixture.path, path, '..'), { recursive: true });
     await writeFile(join(fixture.path, path), text);
   }
@@ -44,7 +39,7 @@ async function seed(): Promise<TestRepoHandle> {
 
 describe('query --geojson-out', () => {
   it('is GEOMETRY_UNDECLARED on a sheet that declares no geometry, and writes nothing', async () => {
-    const fixture = await seed();
+    const fixture = await seed(false);
     const out = join(fixture.path, 'out', 'places.geojson');
     const { stdout, exitCode } = await runCli(['query', 'places', `--geojson-out=${out}`], fixture.path);
     expect(exitCode).not.toBe(0);
@@ -55,7 +50,6 @@ describe('query --geojson-out', () => {
 
   it('writes every matched record as one FeatureCollection and reports the counts', async () => {
     const fixture = await seed();
-    vi.spyOn(Sheet.prototype, 'geometry').mockResolvedValue({ latitude: 'lat', longitude: 'lng' });
     const out = join(fixture.path, 'out', 'places.geojson');
     const { stdout, exitCode } = await runCli(
       ['query', 'places', '--limit', '1', '--sort', 'slug', `--geojson-out=${out}`],
