@@ -41,6 +41,7 @@ import { buildTxOpts, CliUsageError, openCliRepo, parseTrailerFlag, readRef, typ
 import { registerSubmoduleCommands } from './submodule.js';
 
 export type { GlobalArgs } from './shared.js';
+export { dropOutputOnClosedPipe } from './stdio.js';
 
 interface UpsertArgs extends GlobalArgs {
   sheet: string;
