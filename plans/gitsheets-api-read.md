@@ -5,6 +5,7 @@ specs:
   - specs/api/http.md
   - specs/architecture.md
   - specs/behaviors/distribution.md
+  - specs/behaviors/geometry.md
 issues: [356, 398]
 ---
 
@@ -30,8 +31,12 @@ In scope:
   `resolve`, `sheets`, `records`, `record`, `attachment`.
 - Routes: health, refs, sheets, records (all four formats, filters, sort,
   paging, `filter_unknown`), one record, attachment bytes.
-- Reading the three policy tables from the raw config (reported on
-  `GET /v0/sheets`; enforced by the write half).
+- Reading the policy tables (`[gitsheet.submissions]`,
+  `[gitsheet.attachments]`) from the raw config (reported on
+  `GET /v0/sheets`; enforced by the write half). Geometry is not one of them:
+  `SheetInfo.geometry` and `format=geojson` use the library's
+  (`sheet.geometry()`, `toGeoJSONFeature`).
+- `packages/gitsheets-api/README.md`, the package's npm page.
 - `gitsheets-api/node` (`createNodeHandler` over `fastify.routing`),
   `gitsheets-api/vite` (`gitsheetsApiVite`), `gitsheets-api/client` (read
   methods), and `gitsheets-api serve` (a standalone Fastify server).
@@ -50,6 +55,8 @@ GitHub backend and everything else in `specs/deferred.md`.
   and reporting); Errors (the read-side codes).
 - `specs/architecture.md` — the third package and its entry points.
 - `specs/behaviors/distribution.md` — `gitsheets-api` on the `v*` track.
+- `specs/behaviors/geometry.md` — consumed, not changed: the API reports the
+  effective geometry and encodes GeoJSON with the library's encoder.
 
 ## Approach
 
@@ -75,8 +82,13 @@ GitHub backend and everything else in `specs/deferred.md`.
    handle's `hash`, `size` and `stream()`. Policy tables from the config blob at
    the commit (`repo.readBlob` + `parseConfigToml`), since `SheetConfig` does
    not carry them.
-4. **Formats.** JSON envelope; NDJSON and CSV streamed; GeoJSON from the
-   geometry hint.
+4. **Formats.** JSON envelope; NDJSON and CSV streamed; GeoJSON through the
+   library: the route filters, sorts and pages the records, then encodes each
+   with `toGeoJSONFeature` under the sheet's effective geometry (id: the
+   record path), framed as `encodeGeoJSON` frames them. Not `queryGeoJSON()`,
+   which encodes in query order and so cannot follow the route's sort and
+   paging, and not `encodeGeoJSON` directly, which reads the id from the
+   record's path annotation (the backend strips it) and throws on a BigInt.
 5. **Adapters.** `createNodeHandler` builds a Fastify instance, registers the
    plugin at the prefix, awaits `ready()`, and passes requests under the
    prefix to `fastify.routing(req, res)`. The Vite plugin mounts that handler
@@ -112,15 +124,20 @@ GitHub backend and everything else in `specs/deferred.md`.
       `page`, `perPage` and `sort` work, and a filter on an unknown field is
       `400` `filter_unknown` (design acceptance check 2).
 - [x] Each format's `Content-Type` and body match the spec, including GeoJSON
-      `null` geometry for a record without coordinates and `400` for a sheet
-      without `[gitsheet.geometry]`.
+      `null` geometry for a record without usable coordinates, the field form
+      (its geometry field out of `properties`), and `400` `geometry_undeclared`
+      for a sheet that marks no geometry. GeoJSON follows `filter`, `sort` and
+      paging, and gives the same features as the library's
+      `sheet.queryGeoJSON()`.
 - [x] An attachment is served with `ETag` its blob hash, `Content-Length` its
       size, `nosniff` and the sandbox CSP, and `304` on a matching
       `If-None-Match`.
 - [x] A sheet carrying `[gitsheet.submissions]`, `[gitsheet.attachments]` and
-      `[gitsheet.geometry]` opens and reads exactly as without them in the
-      library, `git sheet` and `gitsheets-axi` (the unknown-table behaviour the
-      spec relies on, now tested).
+      a leftover `[gitsheet.geometry]` opens and reads exactly as without them
+      in the library, `git sheet` and `gitsheets-axi` (the unknown-table
+      behaviour the spec relies on, now tested); the API ignores the leftover
+      table, well-formed or not, and `GET /v0/sheets` reports the library's
+      geometry.
 - [x] Bound to a bare clone (`--git-dir`, plus `--branch` for a branch other
       than the clone's `HEAD`), `serve` and the Vite plugin read exactly as over
       a checked-out repository, and never fetch or push.
@@ -128,6 +145,15 @@ GitHub backend and everything else in `specs/deferred.md`.
       and the other sheets still list.
 - [x] The local authorize refuses a non-loopback `Host` and a cross-origin
       write; `serve` refuses a non-loopback `--host` without `--allow-remote`.
+      The spec's LAN recipe (an explicit read-only `authorize` in the Vite
+      plugin) answers a request with a LAN `Host`.
+- [x] A `5xx` problem's `detail` is generic unless `exposeErrors`, and the
+      full error is logged: a repository that will not open (`500`
+      `config_missing`) leaves no path in the body. The Vite plugin's dev
+      server turns `exposeErrors` on and its preview server does not.
+- [x] Every snippet in the package README type-checks against the built
+      package, and all but the `authorize` example ran against a synthetic
+      repository; `npm pack --dry-run -w gitsheets-api` lists `README.md`.
 - [x] `createNodeHandler` under `node:http` and Express, the Vite plugin in the
       dev server, and `serve` give the same responses as the plugin through
       `inject()`; a host body parser mounted ahead of the adapter is the
@@ -190,11 +216,14 @@ GitHub backend and everything else in `specs/deferred.md`.
   health, the sheet listing, the full NDJSON and GeoJSON reads and a filtered
   read all answered as under Node, and it shut down with exit 0. The package's
   120 tests also pass with `bun --bun x vitest run`. No CI job runs under Bun
-  yet, so this is a one-time check, not a standing one.
+  yet, so this is a one-time check, not a standing one. Repeated after the
+  rebase onto v2.18.0 and the geometry change: 131 tests under Bun, and
+  `bun dist/bin/gitsheets-api.js serve` over a synthetic repository answered
+  health, the sheet listing (geometry included) and `format=geojson`.
 - **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
-  `npm test` pass for the whole workspace (674 library, 195 axi, 120 api
-  tests, napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
-  `dist`, `LICENSE` and the bin. `publish-npm.yml` stamps, pins and publishes
+  `npm test` pass for the whole workspace (after the rebase onto v2.18.0: 738
+  library, 198 axi, 131 api and 164 napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
+  `dist`, `LICENSE`, `README.md` and the bin. `publish-npm.yml` stamps, pins and publishes
   the package (its own `ci(release)` commit) but was not run: it needs a tag,
   and the first publish of a new package name needs the npm trusted publisher
   set up for it.
@@ -203,5 +232,19 @@ GitHub backend and everything else in `specs/deferred.md`.
   filter and the formats give matched the expected ones, through `inject()`,
   the Vite plugin and `serve`. The full list read in about 250 ms cold (repo
   and sheet open included) and 110–185 ms warm, peak RSS about 130–170 MB.
+  Repeated on 2026-12-20 after the geometry change, with the geometry now
+  marked in the resources contract (`x-gitsheets-role`) and the old
+  `[gitsheet.geometry]` table still in the sheet config: `/v0/sheets` lists
+  both sheets without error and the resources geometry as the pair form;
+  `format=geojson` gives 1,029 features, all Points, byte-identical to
+  `git sheet query resources --format=geojson --ref <commit>` (the same
+  record-path order); filters by `resourceType` give 316 / 269 / 269 / 175.
 
 ## Follow-ups
+
+- **The library's `encodeGeoJSON` throws on a BigInt** (an integer beyond
+  2^53, which the binding surfaces as one): `JSON.stringify` cannot write it,
+  so `sheet.queryGeoJSON()` and `git sheet query --format=geojson` fail on
+  such a record, against geometry.md's "output never fails on stored data".
+  The API frames features itself with its BigInt-exact JSON and is not
+  affected. An issue for the library.

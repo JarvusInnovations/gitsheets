@@ -7,6 +7,7 @@ specs:
   - specs/architecture.md
   - specs/behaviors/distribution.md
   - specs/behaviors/attachments.md
+  - specs/behaviors/geometry.md
 awaits:
   - "the author's answers to the open questions below — on this draft planning PR"
 issues: [356, 398]
@@ -50,6 +51,7 @@ plans: [`trailers-repeated-keys`](trailers-repeated-keys.md),
   stance, and seven new deferrals.
 - `specs/architecture.md`, `specs/behaviors/distribution.md` — packaging.
 - `specs/behaviors/attachments.md` — the cross-link.
+- `specs/behaviors/geometry.md` — the API named among the GeoJSON surfaces.
 
 ## Approach
 
@@ -209,6 +211,21 @@ Flagged for review; each is easy to change before code exists.
 - Names: the plugin `gitsheetsApi`, the Node adapter `createNodeHandler`, the
   Vite plugin `gitsheetsApiVite`, and `prefix` in place of the design's `base`
   (`serve --prefix`).
+- After the first app built on the pre-release (2026-12-20):
+  - A `5xx` problem's `detail` is a fixed sentence unless the new plugin
+    option `exposeErrors` is set; the full error is logged. A library message
+    can name a path on disk (a repository that will not open is `500`
+    `config_missing` with its git dir). The Vite plugin turns `exposeErrors`
+    on in its dev server, and `serve` logs to stderr.
+  - Trying an app from a phone on the LAN takes an explicit `authorize` (the
+    spec's example allows reads only); the local authorize is not loosened,
+    and `serve` cannot do it.
+  - The spec's Dependencies text now matches the release workflow (`gitsheets`
+    at `^<version>`, as for `gitsheets-axi`) and names `vite` as an optional
+    peer.
+  - `format=geojson` on a sheet that marks no geometry is the library's own
+    `400` `geometry_undeclared`, not `request_invalid`, following the rule
+    that library errors keep their code and status.
 
 ### Facts checked against the code (not run)
 
@@ -217,7 +234,7 @@ Flagged for review; each is easy to change before code exists.
   `schema`, `format`, `implements`, `rollup` and rejects only `injectedFields`;
   the Node binding's `parseConfigEntry` in `packages/gitsheets/src/sheet.ts`
   likewise. No spec states this; the HTTP spec now cites it. A test that the
-  three policy tables leave a sheet's behaviour unchanged belongs in
+  policy tables leave a sheet's behaviour unchanged belongs in
   [`gitsheets-api-read`](gitsheets-api-read.md).
 
 ## Notes
@@ -232,17 +249,15 @@ Flagged for review; each is easy to change before code exists.
   a body a host parser already drained hangs Fastify rather than failing as a
   malformed request; the adapter now refuses it with `400` itself, and
   `specs/api/http.md § Mounting outside Fastify` says so.
+- **Geometry belongs with the shape (#398): resolved.** Geometry is the
+  library's, released in v2.18.0: marks on the schema's or contract's own
+  properties, `sheet.geometry()`, and one GeoJSON encoder
+  ([behaviors/geometry.md](../specs/behaviors/geometry.md)). The
+  `[gitsheet.geometry]` policy table is gone from the spec; `SheetInfo.geometry`
+  and `format=geojson` read the library, and a leftover table is ignored.
 
 ## Follow-ups
 
-## Geometry belongs with the shape (#398)
-
-The author asked why a sheet declares its geometry outside the contract. The
-`[gitsheet.geometry]` config table in `specs/api/http.md` is the wrong home:
-which fields hold a record's coordinates is a fact about its shape, not a
-repository's policy. Contracts compile strictly, so a keyword gitsheets does not
-know cannot simply be added to one. Issue #398 proposes first-class geometry and
-GeoJSON support in steps. Its first step, geometry declared with the schema or
-contract, replaces `[gitsheet.geometry]`; that table should not ship as it
-stands. Until #398's first question is answered, the read half keeps the table
-so `format=geojson` works.
+- **Masking output** (later work, not designed): the author's idea, "some way
+  to mask its output records/fields either at call time or with a sheet
+  config".
