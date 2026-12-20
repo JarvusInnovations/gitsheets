@@ -32,10 +32,10 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `Submission`, `SubmissionDetail`, `Problem` |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `LocalBackendOptions`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `Problem` |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. For `node:http`, Express and Connect |
 | `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
-| `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
+| `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions`, `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
 
@@ -74,7 +74,7 @@ await app.register(gitsheetsApi, {
 - the headers the route reads (`Idempotency-Key`);
 - the write body's envelope: `message`, and `changes` as an array of objects with `op` as an enum and the fields each `op` requires.
 
-Fastify validates those before the handler runs. A failure is `400` `request_invalid` ([Errors](#errors)). A multipart write's `changes` part is checked by the plugin against the same envelope schema, since Fastify does not validate multipart parts.
+Fastify validates the first three before the handler runs. A failure is `400` `request_invalid` ([Errors](#errors)). The envelope is the route's body schema in the [OpenAPI document](#get-v0openapijson), but the plugin checks it itself, for a JSON body and a multipart `changes` part alike ([The request](#the-request)): Fastify does not validate multipart parts, and its default validator would coerce and strip a JSON body instead of refusing it.
 
 **Records are not in any route schema.** A record's shape is the sheet's JSON Schema plus its contracts, as committed at the commit being read or written. It differs per sheet and per commit, so no schema compiled when the route is registered can express it. gitsheets itself validates records on every write ([Validation before any git write](#validation-before-any-git-write)), and checks sheet names, policy and filter fields per request.
 
@@ -145,12 +145,14 @@ interface Backend {
   records(commit: string, sheet: string, filter?: QueryFilter): AsyncIterable<RecordEntry>;
   record(commit: string, sheet: string, path: string): Promise<RecordEntry | null>;
   attachment(commit: string, sheet: string, path: string, name: string): Promise<Attachment | null>;
+  inspect(commit: string, changes: Change[]): Promise<ChangeFacts[]>;
   write(input: WriteInput, actor: Actor): Promise<{ commit: string | null }>;
-  submit(input: WriteInput, actor: Actor, idempotencyKey?: string): Promise<{ submission: Submission | null; created: boolean }>; // null: a no-op
+  submit(input: WriteInput, actor: Actor, id: string): Promise<{ submission: Submission | null; created: boolean }>; // null: a no-op
   submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
+  lookup(id: string): Promise<Submission | null>;
   submission(id: string): Promise<SubmissionDetail | null>;
   accept(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
-  reject(id: string, actor: Actor): Promise<void>;
+  reject(id: string, actor: Actor, reason?: string): Promise<void>;
 }
 
 type SheetListing = SheetInfo | SheetError;
@@ -185,8 +187,16 @@ interface RecordEntry { sheet: string; path: string; record: Record<string, unkn
 interface AttachmentInfo { name: string; mimeType: string; hash: string; size: number }
 interface Attachment extends AttachmentInfo { stream(): ReadableStream<Uint8Array> }
 
+interface ChangeFacts {             // one per change, in order, at the commit inspected
+  sheet: string;
+  path: string;                    // the record path: as given (patch, delete) or rendered (upsert)
+  exists: boolean;                 // a record is at that path
+  rollup: boolean;                 // the sheet is a rollup sheet
+}
+
 interface WriteInput {
   target: string;                  // the bound branch, qualified (refs/heads/<name>)
+  parent: string;                  // the target's tip the plugin's checks ran against
   changes: Change[];
   files: Map<string, Uint8Array>;  // multipart part name → bytes, after the attachment policy and re-encoding
   commit: CommitMeta;              // composed by the plugin; every backend writes exactly this
@@ -204,6 +214,12 @@ interface CommitMeta {
 **Geometry.** `SheetInfo.geometry` is the sheet's effective geometry as the library reports it (`sheet.geometry()`, [behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)): where its schema and contracts mark a record's geometry, with `x-ogc-role = 'primary-geometry'` on one field or `x-gitsheets-role = 'latitude'` / `'longitude'` on two. The API reads no geometry setting of its own.
 
 `Change`, `Submission` and `SubmissionDetail` are the JSON shapes of [Write semantics](#write-semantics) and [Submissions](#submissions). The plugin owns HTTP, authorization, policy, the attachment checks and the commit metadata; the backend owns git. A backend never chooses an author, a trailer or a message.
+
+The write methods, as the plugin uses them:
+
+- **`inspect`** gives the plugin the facts its policy needs, read at `commit` (the target's tip) and writing nothing: for each change, its record path and whether a record is there, and whether its sheet is a rollup sheet. An upsert's path is the one its record renders to; a patch's is the path given, after the backend has checked that a record is there (`404` `record_not_found`) and that the patched record renders to the same path (`400` `request_invalid`); a delete's is the path given, with a record there. An unknown sheet is `sheet_not_found`, and the library's own errors (a record whose path cannot be rendered) keep their codes.
+- **`write`** makes one commit on `input.target` from `input.parent`, and **`submit`** one commit on the new branch of submission `id` from `input.parent`. Each writes exactly `input.changes`, `input.files` and `input.commit`. When the target is not at `input.parent` as the write opens or as it commits, `write` refuses with the library's `parent_moved` and writes nothing, so the facts and checks the plugin ran still describe the commit that lands. `submit` with an `id` whose branch already exists returns that submission with `created: false`, without writing. A no-op returns `commit: null` / `submission: null`. The plugin derives `id` ([`POST /v0/submissions`](#post-v0submissions)); the backend only names the branch with it.
+- **`lookup`** finds a submission by id, open or accepted, without the review detail; **`submission`** adds it. `accept` and `reject` refuse an unknown id (`submission_not_found`) and an accepted submission (`submission_not_open`) themselves too, since the plugin's lookup and the backend's write are separate calls.
 
 **`localBackend(opts?)`** opens a repository with `openRepo` and implements every method with the library. Its options are `openRepo`'s binding options, with the same resolution: `gitDir`, `branch`, `submodule`, `stagePointer` ([api/repository.md § Construction](repository.md#construction), [behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution)). The bound default branch is the **target**: the only branch the API writes and the one submissions are made against. It is never stored in the repository ([Sheet policy config](#sheet-policy-config)). A `github` backend, the same interface over GitHub's API, is future work ([Hosted mapping](#hosted-mapping-informative)).
 
@@ -344,7 +360,13 @@ The attachment's bytes ([Attachments](#attachments-through-the-api)). Absent is 
 
 #### The request
 
-A write is one request. With files it is `multipart/form-data`: a part named `changes` holding the JSON body below, and one part per file, each with a `Content-Type`. Without files it may be the JSON body alone, as `application/json`. Any other content type is `415` `media_type_unsupported`.
+A write is one request. With files it is `multipart/form-data`: a first part named `changes` holding the JSON body below, then one part per file, each with a `Content-Type`. Without files it may be the JSON body alone, as `application/json`. Any other content type is `415` `media_type_unsupported`.
+
+**Reading a multipart body.** The parts are streamed, and each limit is enforced as the body is read, so no file is held whole beyond its limit:
+
+- `changes` must be the first part, and the only part that is not a file; a file part before it, a second non-file part, or more than 100 file parts is `400` `request_invalid`, refused as soon as that part arrives. With `changes` read first, the plugin knows, before it reads any file, which change and sheet each part belongs to.
+- The whole body is at most `maxBodyBytes`, counted over every part as it streams; past it the request is `413` `request_too_large` at once.
+- Each file part is kept only up to the `maxSize` of its sheet's [attachment policy](#gitsheetattachments) at the target's tip. Bytes past it, and every byte of a part whose sheet has no policy, no such sheet, or no change that references the part, are read and discarded (they still count toward `maxBodyBytes`). The part is then refused in its place among the checks below (`413` `attachment_too_large`, `415`, `404`, `400`), so the order of refusals is the same as for a body held whole.
 
 ```json
 {
@@ -365,15 +387,17 @@ A write is one request. With files it is `multipart/form-data`: a part named `ch
 | `patch` | `sheet`, `path`, `patch`, optional `attachments` | An RFC 7396 merge patch on the record at `path` ([behaviors/patch-semantics.md](../behaviors/patch-semantics.md)). No record there is `404` `record_not_found`. A patch whose result renders to a different path is `400` `request_invalid`: renames are not part of `/v0` |
 | `delete` | `sheet`, `path` | `sheet.delete(path)`; its attachments go with it ([behaviors/attachments.md § Cascade](../behaviors/attachments.md#cascade-on-record-delete)). No record there is `404` `record_not_found` |
 
-`attachments` maps an attachment name to the name of a file part. `message` is optional (at most 4096 bytes); its first line is the commit subject. Without it the subject is `<op> <sheet>/<path>` for one change, or `<n> changes to <sheets, comma-separated>`.
+`attachments` maps an attachment name to the name of a file part. `message` is optional (at most 4096 bytes); its first line is the commit subject, and an empty or all-whitespace message counts as absent. Without it the subject is `<op> <sheet>/<path>` for one change, or `<n> changes to <sheets, comma-separated>`.
 
-The request is refused with `400` `request_invalid`, before anything else, when: `changes` is missing, empty, longer than 100, or not JSON; a change has an unknown `op` or a missing or extra field; two changes name the same record of the same sheet; a file part is referenced twice, or not at all; or a referenced part is missing.
+The request is refused with `400` `request_invalid`, before anything else, when: the body is not a JSON object with `changes` and an optional string `message`, and nothing else; `changes` is missing, empty, longer than 100, or not JSON; a change has an unknown `op`, a missing or extra field, or a field of the wrong JSON type (`sheet` and `path` non-empty strings, `record` and `patch` objects, `attachments` an object of strings); an attachment name is not a [simple filename](#attachments-through-the-api); a file part is referenced twice, or not at all; or a referenced part is missing. The plugin checks this envelope itself, for a JSON body and a multipart `changes` part alike, rather than through Fastify's validator: Fastify's default validator coerces types and drops unknown properties, which would accept, silently changed, a body this section refuses. The OpenAPI document still describes the envelope as the route's body.
+
+A `path` (patch, delete) with an empty, `.` or `..` segment, or one that is not a string of `/`-separated segments, names no record: `404` `record_not_found`, as for a read. A record whose path renders to such a segment (an upsert whose path field holds `..`) is refused with the library's `422` `path_invalid_chars` before anything is written, so no record and no attachment directory is ever placed outside its sheet's root. Two changes that name the same record of the same sheet, by the path given or the path rendered, are `400` `request_invalid`.
 
 A write may touch several sheets; it is always **one** commit.
 
 #### Policy
 
-For every change, against the sheet's config at the target's tip:
+For every change, against the sheet's config at the target's tip, with the record facts the backend's `inspect` reads there ([The backend](#the-backend)):
 
 1. The sheet must exist (`404` `sheet_not_found`) and have a `[gitsheet.submissions]` table whose `mode` matches the route: `direct` for `POST /v0/records`, `submission` for `POST /v0/submissions`. Otherwise `403` `sheet_not_writable`. A rollup sheet ([behaviors/rollups.md](../behaviors/rollups.md)) is never writable through the API, whatever its config says.
 2. The change's action must be in the table's `allow`: an `upsert` whose rendered path holds no record at the tip is `create`, any other `upsert` and every `patch` is `update`, a `delete` is `delete`. Otherwise `403` `sheet_not_writable`.
@@ -386,7 +410,7 @@ A write that fails a check makes **no commit and no branch**. In order:
 
 1. Shape and policy, above.
 2. Attachment policy and re-encoding ([below](#attachments-through-the-api)).
-3. The writes run in one `repo.transact` whose parent is the target's tip: each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+3. The writes run in one `repo.transact` whose parent is the target's tip that steps 1 and 2 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
 
 No consumer validator runs: the API checks what the repository itself declares.
 
@@ -441,7 +465,7 @@ The body is the same as `POST /v0/records`, and it passes the same shape, policy
 On success the write lands as one commit on a new branch, **`gitsheets/submissions/<target>/<id>`**, where `<target>` is the target's short name, created by the commit (`repo.transact({ parent: <target tip>, branch })`). The target does not move. `201` with `{ "submission": <the submission object> }` ([below](#the-submission-object)).
 
 - **The id** is 20 lowercase hex digits. With an `Idempotency-Key` header it is the first 20 hex digits of the SHA-256 of `<kind>\n<slug>\n<grantId>\n<key>` (absent parts empty), so the same actor sending the same key names the same branch. Without one it is random.
-- **A retry** with the same key finds the branch and answers `200` with that submission, in the same shape, whatever the retried body holds: the key names the submission, not its content. Nothing is stored outside git. A key is 1 to 255 characters from `A-Z a-z 0-9 . _ : -`; anything else is `400` `request_invalid`. A rejected submission's branch is gone, so a later request with its key makes a new one.
+- **A retry** with the same key finds the branch and answers `200` with that submission, in the same shape, whatever the retried body holds: the key names the submission, not its content. The lookup runs first in the request's queue slot, before policy and validation; the body is still read within the limits above. Nothing is stored outside git. A key is 1 to 255 characters from `A-Z a-z 0-9 . _ : -`; anything else is `400` `request_invalid`. A rejected submission's branch is gone, so a later request with its key makes a new one.
 - **A no-op** (the changes are already true at the tip) makes no branch: `200` with `"submission": null`.
 
 #### The submission object
@@ -475,12 +499,12 @@ The submission plus what review needs: `404` `submission_not_found` when no bran
              "issues": [] } }
 ```
 
-- **`changes`**: every record the submission changes, from its base to its head (`sheet.diffFrom` on the sheet pinned at the head, [api/sheet.md](sheet.md#sheetdifffromsrccommithash-opts)), with `status` `added` / `modified` / `deleted` / `renamed`, the record before and after (`null` on the missing side), and its attachment changes, compared by blob hash.
+- **`changes`**: every record the submission changes, from its base to its head (`sheet.diffFrom` on the sheet pinned at the head, [api/sheet.md](sheet.md#sheetdifffromsrccommithash-opts)), with `status` `added` / `modified` / `deleted` / `renamed`, the record before and after (`null` on the missing side), and its attachment changes, compared by blob hash. `diffFrom` sees record files only, so a record the head's `Subject-Type` / `Subject-Id` trailers name whose file did not change (a write that only added attachments) is listed too, as `modified` with the same record before and after. Records are listed sheet by sheet in name order, by path within a sheet; attachments by name.
 - **`check`**: what an accept would find right now against the target's current tip (`target`): the conflicts a merge would report, and the [accept check](#post-v0submissionsidaccept)'s issues. `ok` is `true` when both are empty. An `accepted` submission has `"check": null`.
 
 #### `POST /v0/submissions/{id}/accept`
 
-Merges an open submission into the target, as one slot of the write queue. Optional body: `{ "message": "…" }`. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
+Merges an open submission into the target, as one slot of the write queue. Optional body: `{ "message": "…" }` (at most 4096 bytes, as a write's), as `application/json`; any other key, or a body that is not a JSON object, is `400` `request_invalid`. An unknown id, or one that is not 20 lowercase hex digits, is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`.
 
 1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
 2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
@@ -492,11 +516,11 @@ The check and the merge run in one queue slot against the same tip. A writer out
 
 #### `POST /v0/submissions/{id}/reject`
 
-Deletes an open submission's branch, as one slot of the write queue. Optional body: `{ "reason": "…" }`, passed to the backend and not stored by the local backend. `200` with `{ "id", "status": "rejected" }`. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
+Deletes an open submission's branch, as one slot of the write queue, by compare-and-swap on the head it looked up: a branch that something outside the API moved in between is not deleted, and the reject is `409` `submission_not_open`. Optional body: `{ "reason": "…" }` (at most 4096 bytes, the same rules as accept's), passed to the backend and not stored by the local backend. `200` with `{ "id", "status": "rejected" }`. An unknown id is `404` `submission_not_found`; an accepted one is `409` `submission_not_open`. A rejected submission is gone: its detail is then `404`.
 
 ### Attachments through the API
 
-**Storage.** An attachment is written with `setAttachment` beside its record, in the same transaction and commit, so the on-disk layout is exactly [behaviors/attachments.md § Storage layout](../behaviors/attachments.md#storage-layout): `<sheetRoot>/<recordPath>/<name>`. A record does not name its attachments; they belong to it by location. A name is a simple filename with no `/` ([behaviors/attachments.md § Naming](../behaviors/attachments.md#naming)) and no leading `.`; anything else is `400` `request_invalid`.
+**Storage.** An attachment is written with `setAttachment` beside its record, in the same transaction and commit, so the on-disk layout is exactly [behaviors/attachments.md § Storage layout](../behaviors/attachments.md#storage-layout): `<sheetRoot>/<recordPath>/<name>`. A record does not name its attachments; they belong to it by location. A name is a simple filename ([behaviors/attachments.md § Naming](../behaviors/attachments.md#naming)): at most 255 bytes, with no `/` or `\`, no control character, and no leading `.`; anything else is `400` `request_invalid`.
 
 **Policy, before any commit.** The sheet's `[gitsheet.attachments]` table is the library's [attachment policy](../behaviors/attachments.md#attachment-policy): the library checks every attachment write against it, for every writer, and the API does not check again what the library checks. For every change that carries attachments, against the sheet's config at the target's tip:
 
@@ -512,7 +536,7 @@ Deletes an open submission's branch, as one slot of the write queue. Optional bo
 
 All three codes are the library's ([api/errors.md](errors.md#code-table)), with its statuses and its `issues` shape (`source: 'attachment'`), whichever side refused. The library's checks run inside the write's transaction, before it commits, so a refusal there also leaves no commit and no branch.
 
-**Re-encoding.** Every accepted image is decoded and encoded again in its own type, with the orientation it declares applied and every metadata block dropped (EXIF, XMP, IPTC, comments), so location data never reaches the repository. A file that does not decode is `415` `attachment_type_refused`. The re-encoded bytes are what is written, and what the library checks.
+**Re-encoding.** Every accepted image is decoded and encoded again in its own type, with the orientation it declares applied and every metadata block dropped (EXIF, XMP, IPTC, comments), so location data never reaches the repository. Before decoding, the file's first bytes must be its declared type's signature, so the decoder only ever sees the three types of the table, never a format it would sniff on its own. A file that does not decode, or whose image is larger than 50 megapixels (checked from its header, before its pixels are decoded), is `415` `attachment_type_refused`. An animated image keeps its first frame. The re-encoded bytes are what is written, and what the library checks.
 
 **Serving.** `GET …/attachments/{name}` reads the blob at the resolved commit and answers with:
 
