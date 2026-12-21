@@ -3,6 +3,7 @@ status: in-progress
 depends: [gitsheets-api-read]
 specs:
   - specs/api/http.md
+  - specs/behaviors/distribution.md
 issues: [356, 398]
 ---
 
@@ -39,6 +40,9 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 - `specs/api/http.md` — Write semantics, Submissions, Attachments through the
   API, Sheet policy config (enforcement), Commit metadata, Concurrency, and the
   write-side error codes.
+- `specs/behaviors/distribution.md` — § Pre-releases pin exactly, from the
+  first consumer's finding 7 (the publish workflow pins `gitsheets` exactly
+  for a pre-release).
 
 ## Approach
 
