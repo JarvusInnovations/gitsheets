@@ -157,7 +157,7 @@ An issue's `path` holds strings only (`["tags", "0"]`). A missing required field
 | `GET /v0/submissions?page=&perPage=` | The open submissions, newest first |
 | `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`), all from the branch's tree, so commits someone added to the branch show too (`commits`, `authors`); paths that are no record (`outside`) make an accept refuse |
 | `POST /v0/submissions/{id}/accept` | Merge it: a two-parent merge commit on the bound branch. Optional body `{ "message": "…" }` |
-| `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }`, which the local backend does not store: keep your own record of rejects if you need one |
+| `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }`, which the local backend does not store (the GitHub mirror posts it on the pull request): keep your own record of rejects if you need one |
 
 A write's body is `{ "message"?, "changes": [...] }`, each change one of:
 
@@ -265,8 +265,108 @@ else await review.reject(detail.id, { reason: 'duplicate' });
     },
   });
   ```
-- **Rejections.** A reject deletes the submission's branch. Its `reason` is passed to the backend, and the local backend does not store it: keep your own record of who rejected what and why if you need one.
-- **Publishing.** The API commits to the repository on disk and never pushes; push with the library (`repo.push`, or its push daemon) when your application wants the commits published. A submission's files are in the repository's history from the moment it exists, whatever happens to it.
+- **Rejections.** A reject deletes the submission's branch. Its `reason` is passed to the backend, and the local backend does not store it: keep your own record of who rejected what and why if you need one. With the [GitHub mirror](#mirroring-submissions-to-github-pull-requests), the reason becomes a public comment on the pull request it closes.
+- **Publishing.** The API commits to the repository on disk and, without the [GitHub mirror](#mirroring-submissions-to-github-pull-requests), never pushes; push with the library (`repo.push`, or its push daemon) when your application wants the commits published. A submission's files are in the repository's history from the moment it exists, whatever happens to it.
+
+## Mirroring submissions to GitHub pull requests
+
+Give the local backend a GitHub repository and a token, and every submission also becomes a pull request there. The repository on disk stays the source of truth: reads never leave the machine, every write lands locally first, and GitHub gets a copy. Reviewers can then work in your application, on GitHub, or both.
+
+```typescript
+import Fastify from 'fastify';
+import { gitsheetsApi, localBackend } from 'gitsheets-api';
+
+const backend = localBackend({
+  gitDir: '.data/app-data.git', // a bare clone of the GitHub repository below, so the two share history
+  github: {
+    repo: 'my-org/places-data',
+    token: process.env.GITSHEETS_GITHUB_TOKEN!, // read on the server only
+  },
+});
+const app = Fastify();
+await app.register(gitsheetsApi, {
+  prefix: '/api/gitsheets',
+  backend,
+  authorize: async (request) => {
+    const user = await signedInMaintainer(request); // your session lookup
+    return user ? { kind: 'person', slug: user.slug } : { kind: 'anonymous' };
+  },
+});
+```
+
+Or, with a GitHub App installed on that repository, give a function that mints short-lived installation tokens:
+
+```typescript
+import { githubAppToken, localBackend } from 'gitsheets-api';
+
+const backend = localBackend({
+  gitDir: '.data/app-data.git',
+  github: {
+    repo: 'my-org/places-data',
+    token: githubAppToken({
+      appId: process.env.GITHUB_APP_CLIENT_ID!, // the app's client id (or its numeric app id)
+      privateKey: process.env.GITHUB_APP_PRIVATE_KEY!, // PEM
+      installationId: Number(process.env.GITHUB_APP_INSTALLATION_ID),
+    }),
+  },
+});
+```
+
+**What the token needs**, on that one repository and nothing else: **Contents: read and write** (push submission branches and the bound branch, delete merged or rejected submission branches) and **Pull requests: read and write** (open, read, comment on and close pull requests). A fine-grained personal access token limited to the repository, or a GitHub App installation on it alone, gives exactly that. A classic token's `repo` scope gives far more: don't.
+
+**Where it lives.** In the server's environment or secret store, read by the server process. Never in the repository, a commit, a config file you commit, the browser bundle (a `VITE_` variable is public), or a command line. The API sends it only to GitHub's API and to the git remote, through the git process's environment (never its command line or the repository's config), never follows a redirect with it, and removes it from every error it reports.
+
+**What each action does on GitHub.**
+
+| In your application | On GitHub |
+| --- | --- |
+| A submission | Its branch is pushed and a pull request opened: the title is the submission's subject with `@mentions`, `#references`, links and HTML defused, and the body lists the sheets and records it changes. The visitor's other text, the records' contents and anything about the request are never in it |
+| A direct write | The bound branch is pushed |
+| An accept | The merge commit is pushed; GitHub marks the pull request merged by itself, and the branch is deleted once it has |
+| A reject | The reason is posted as a comment (publicly), the pull request is closed, the branch deleted |
+
+| On GitHub | In your application, at the next sync |
+| --- | --- |
+| A pull request merged | The bound branch fast-forwards; the submission reads `accepted` |
+| A pull request closed unmerged | The submission's branch is deleted |
+| A commit pushed to a submission's branch | The submission shows it: `changes`, `commits`, `authors`, and the accept check and `beforeWrite` see it |
+| A commit pushed to the bound branch | The bound branch fast-forwards |
+
+`backend.sync()` runs every minute by default (`syncIntervalMs`; `0` turns the timer off; `backend.close()` stops it), and whenever you call it. If the bound branch and GitHub's both gain commits the other lacks, the sync says `target: 'diverged'` and pushes or fast-forwards nothing until a person merges one into the other with git.
+
+**When GitHub is down or slow.** A submission still succeeds (`201`) as soon as it is committed locally; its `mirror` says what is left. Each submission in the API's responses carries `pullRequest` (`{ number, url, state }` or `null`) and `mirror` (`{ state: 'ok' | 'pending' | 'deferred' | 'diverged', error }`). Pending work is retried at the next write and the next sync, without ever opening a second pull request or merging twice. Each network step is bounded by `timeoutMs` (20 s).
+
+**A protected base.** If branch protection forbids the token to push to the bound branch on GitHub (required reviews or checks it may not bypass), set `acceptVia: 'api'`: an accept then merges the pull request through GitHub's API and the bound branch fast-forwards to GitHub's merge commit. GitHub must be reachable for that accept, and its checks decide.
+
+**What the public can cause.** Where anyone may submit, anyone can open pull requests on your GitHub repository through your form: public titles, notifications to everyone watching the repository. Refuse what you don't want before it is written (`authorize`, `beforeWrite`: a rate limit, a honeypot, a sign-in), and cap the pull requests: with `maxOpenPullRequests: 20`, a submission past that many open ones stays in your application, reviewable, with `mirror.state: 'deferred'`, and is opened on GitHub when there is room. GitHub's own rate limits (`403`/`429`) make the mirror wait as GitHub asks; writes keep succeeding.
+
+**Waking the sync from a webhook.** The package ships no webhook route. To sync as soon as something happens on GitHub, add one that checks the signature and calls `backend.sync()`; the sync reads GitHub itself, so the event's content is never trusted:
+
+```typescript
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import Fastify from 'fastify';
+import { localBackend } from 'gitsheets-api';
+
+const backend = localBackend({ gitDir: '.data/app-data.git', github: { repo: 'my-org/places-data', token: process.env.GITSHEETS_GITHUB_TOKEN! } });
+const app = Fastify();
+const deliveries = new Set<string>();
+await app.register(async (scope) => {
+  // The signature is over the raw bytes.
+  scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
+  scope.post('/hooks/github', async (request, reply) => {
+    const expected = `sha256=${createHmac('sha256', process.env.GITHUB_WEBHOOK_SECRET!).update(request.body as Buffer).digest('hex')}`;
+    const given = String(request.headers['x-hub-signature-256'] ?? '');
+    if (given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return reply.code(401).send();
+    const delivery = String(request.headers['x-github-delivery'] ?? '');
+    if (deliveries.has(delivery)) return reply.code(202).send(); // a replay
+    deliveries.add(delivery);
+    void backend.sync();
+    return reply.code(202).send();
+  });
+});
+```
+
+`gitsheets-api serve` has no mirror: it is for local development, and many developers' shells already hold a `GITHUB_TOKEN`.
 
 ## Geometry and GeoJSON
 
