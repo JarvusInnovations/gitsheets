@@ -138,7 +138,8 @@ numbers.
   [behaviors/attachments.md § Attachment policy](../specs/behaviors/attachments.md#attachment-policy).
   The three codes are library codes with the same statuses; the API keeps
   only what the library does not do (no table means no files through the
-  API, the part's `Content-Type`, the size as sent, decoding and re-encoding)
+  API, the part's `Content-Type`, the size as sent; decoding and re-encoding
+  too until 2026-12-21, when metadata stripping became the library's, #411)
   ([api/http.md § Attachments through the API](../specs/api/http.md#attachments-through-the-api)).
 - **Merge takes a message and trailers and makes a real merge commit**
   (formerly open question 10), decided by the author on 2026-12-20.
@@ -185,8 +186,10 @@ Flagged for review; each is easy to change before code exists.
 - The local `authorize` refuses non-loopback `Host` headers and cross-origin
   writes; `serve` binds `127.0.0.1:8484` and needs `--allow-remote` for
   anything else.
-- `/v0` accepts only `image/jpeg`, `image/png` and `image/webp`, all
-  re-encoded; every key of `[gitsheet.attachments]` is required.
+- `/v0` accepts only `image/jpeg`, `image/png` and `image/webp`, each
+  stripped of its metadata by the library (re-encoded by the API until
+  2026-12-21); every key of `[gitsheet.attachments]` but `metadata` is
+  required.
 - A patch that would rename a record is refused; renames and attachment
   removal are not part of `/v0`.
 - Eight API codes beyond the design's list: `request_invalid`, `sheet_not_found`,

@@ -22,8 +22,9 @@ In scope:
 - The request parser: JSON through the route schema, and multipart through
   `@fastify/multipart` registered in the plugin's scope (streamed parts, with
   `maxBodyBytes` and per-file `maxSize` limits). The `changes` part is checked
-  against the envelope schema by the plugin. Then the policy checks, the
-  attachment checks and re-encoding.
+  against the envelope schema by the plugin. Then the policy checks and the
+  API's own attachment checks; the library checks the files and strips
+  their metadata as it writes them.
 - The commit metadata: author rule, committer, message, trailers.
 - The accept check (dry-run merge, `checkRecords` on the merged tree against
   the target's existing issues) and the merge commit.
@@ -53,7 +54,8 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
    envelope is checked by the plugin's own checker for both.
 2. **Check** the request (shape, then policy per change against the
    target's tip, then attachments: type, extension and signature, size,
-   count), then re-encode images, all before opening a transaction.
+   count), all before opening a transaction. (Images were re-encoded here
+   until 2026-12-21; the library strips their metadata now, see Notes.)
 3. **Write** in one `repo.transact` with the composed author, committer,
    message and trailers (the ordered array). A direct write opens on the
    target ref and refuses with `parent_moved` unless the transaction's
@@ -75,16 +77,17 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
    the target's existing issues, then the merge commit with the accept's
    metadata (`repo.merge({ fastForward: false, message, trailers, author,
    committer })`, from [`merge-commit-shape`](merge-commit-shape.md), done).
-7. **Re-encoding.** Pick an image library that decodes and re-encodes JPEG,
-   PNG and WebP, applies orientation and drops metadata, and bounds decoded
-   pixels. A native dependency (for example `sharp`) has to ship prebuilt for
-   the platforms the package supports; record the choice in Notes.
+7. **Metadata.** ~~Pick an image library that decodes and re-encodes JPEG,
+   PNG and WebP~~ (done with `sharp`, then removed): the library strips each
+   attachment's metadata under the sheet's policy
+   ([`attachment-metadata-strip`](attachment-metadata-strip.md), #411), and
+   the API relies on it (Notes, *Metadata stripping moves to the core*).
 
 ## Validation
 
 - [x] One submission with a new record and a photo, plus a patch to another
       record, answers `201`. The submission's branch holds the record file and
-      the re-encoded photo beside it; the target has not moved (design
+      the photo beside it, stripped of its metadata; the target has not moved (design
       acceptance check 3).
 - [x] The same submission sent again with the same `Idempotency-Key` returns
       the same submission (`200`) and makes no second branch (check 4).
@@ -109,7 +112,8 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
       branch (check 10).
 - [x] A photo over `maxSize` is `413` `attachment_too_large`; a file of the
       wrong type, or whose bytes do not match its type, is `415`
-      `attachment_type_refused`; the re-encoded photo carries no EXIF; two
+      `attachment_type_refused`; the stored photo carries none of the fake
+      GPS and comment bytes sent and keeps its orientation; two
       submissions changing the same field make the second accept `409`
       `merge_conflict` naming the field (check 11).
 - [x] After every accept, `git sheet check <sheet>` on the target passes for
@@ -139,8 +143,10 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 - **Check-then-merge window.** `repo.merge` runs the reference pass itself,
   so only the schema half of the accept's check can be outrun by a writer
   outside the API that moves the target inside the queue slot.
-- **Image decoding is an attack surface.** Bound pixel counts and file sizes
-  before decoding; keep the decoder current.
+- **~~Image decoding is an attack surface.~~** Gone with re-encoding: nothing
+  in the API or the library decodes an image. The library's strip walker is
+  linear in the file's size and never allocates from a length field
+  ([behaviors/attachments.md § Malformed files](../specs/behaviors/attachments.md#malformed-files)).
 - **Ref name clash.** A repository with a branch named `gitsheets` cannot hold
   `gitsheets/submissions/...` branches; submission creation then fails at
   commit.
@@ -156,9 +162,12 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   write envelope itself (Fastify's default validator coerces and strips);
   multipart is streamed with `changes` first and per-part caps; unsafe
   record paths and attachment names are refused; images are signature-gated
-  and bounded at 50 megapixels before decoding; a submission's `base`,
+  and bounded at 50 megapixels before decoding (both removed with
+  re-encoding, 2026-12-21); a submission's `base`,
   subject, actor and sheets are read from the submission commit.
-- **Re-encoding: `sharp` 0.35** (libvips), a hard dependency, loaded on
+- **Re-encoding: `sharp` 0.35** (superseded on 2026-12-21: removed, see
+  *Metadata stripping moves to the core* below; kept here as the record of
+  what was built) (libvips), a hard dependency, loaded on
   first use so the reads work where its binary is missing. Chosen because the
   spec requires decoding and re-encoding every accepted image with its
   orientation applied and its metadata dropped (`specs/api/http.md § Attachments
@@ -170,11 +179,11 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   `@img/sharp-libvips-linux-x64` 19 MB). libvips also decodes SVG, TIFF, HEIF and
   more, so the API checks the declared type's signature before sharp sees a
   byte. JPEG is re-encoded at quality 90, WebP at 90, PNG losslessly.
-- **The library does the rest**: type, signature, size after re-encoding and
-  count at `setAttachments`; the reference pass at commit and on merge;
+- **The library does the rest**: type, signature, size (now as sent),
+  structure, metadata stripping and count at `setAttachments`; the reference pass at commit and on merge;
   repeated trailers; the merge commit. The API adds only what the library
   does not: no table means no files, the part's `Content-Type`, the size as
-  sent, decoding.
+  sent while streaming (decoding, until 2026-12-21).
 - **Checks run** (2026-12-20/21): the package's tests (181) pass on Node
   22.23.4, Node 20.19.5 (history: the floor is now Node 22, #406) and Bun
   1.5.0 (`bun --bun x vitest run`); the
@@ -190,7 +199,7 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
 - **Left open, not invented:** rate limiting and abuse screening of
   `submit` (the host application's, through `authorize` and, since the first
   consumer's findings, `beforeSubmit`; inline filters are deferred), and whether `serve` should take a non-local `authorize`. The
-  50-megapixel bound, the 100-file limit, `changes`-first, and accept/reject
+  100-file limit, `changes`-first, and accept/reject
   body limits are choices for the author to confirm.
 - **Library observations for the author:** `repo.transact` with a commit
   `parent` and a `branch` whose tip differs moves the branch to a commit that
@@ -342,7 +351,7 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
     differed only in which actions call them, and a host would have had to
     learn both; `beforeSubmit` was not released. It runs for write, submit,
     accept and reject, **inside** the write-queue slot, after policy and the
-    record facts and before attachments, re-encoding, validation and any
+    record facts and before attachments, validation and any
     write, so `changes` (`{ op, sheet, path, exists }`) are exactly what the
     write will act on. The cost: it holds the queue while it runs. Accept
     and reject get the submission and its detail's changes (computed only
@@ -370,11 +379,73 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   machine as `local` (a two-parent merge), and exited 0 on `SIGTERM`;
   every README snippet and every new spec example type-checks against the
   built package (13 and 7).
+- **Metadata stripping moves to the core** (2026-12-20, landed 2026-12-21).
+  Asked where location data should be removed, the author answered "yeah
+  let's put it in the core and add the option" and, on how to keep a photo
+  upright, "rewriting a minimal orientation metadata sounds ideal vs
+  manipulating pixels". The core now strips under the sheet's policy
+  (`metadata = 'strip' | 'keep'` in `[gitsheet.attachments]`, default
+  strip; a byte-level container edit, orientation kept as a minimal Exif
+  block, no pixel work): [`attachment-metadata-strip`](attachment-metadata-strip.md),
+  #411. This branch was rebased onto it (no conflicts), and the API now
+  relies on it (spec first, its own `docs(specs)` commit):
+  - *Removed:* the `sharp` dependency (and from the lockfile `sharp`, its
+    `@img/*` binaries, `@img/colour`, `@emnapi/runtime`, `tslib`;
+    `detect-libc` and `semver` stay as dev-only), `src/write/images.ts`
+    (the lazy import, the quality settings, the decode, the 50-megapixel
+    bound and the API's own signature check), and the per-request map that
+    kept re-encoded bytes across a `parent_moved` retry. About 20.4 MB less
+    installed on linux x64 glibc (sharp 0.97 MB, `@img/sharp-linux-x64`
+    0.43 MB, `@img/sharp-libvips-linux-x64` 18.9 MB, `@img/colour` 0.07 MB,
+    by the registry's unpacked sizes).
+  - *Relied on:* the files go to `setAttachments` as sent, the library's
+    policy (with `metadata`) is the one `GET /v0/sheets` reports, `maxSize`
+    applies to the bytes as uploaded (the core's rule), and
+    `attachment_malformed` (`422`) passes through as a problem document as
+    the other attachment codes do. Every route already reported the stored
+    blob (detail, record `attachments`, attachment `ETag` and
+    `Content-Length` read the tree), so none had to change; tests now pin
+    that they report the stripped hash and size.
+  - *Kept, the API's own:* no `[gitsheet.attachments]` table means no files;
+    each part's declared `Content-Type` against its name's extension (and
+    that type in `types`, which it needs to compare); the per-part and
+    whole-body streaming limits; the 100-file limit; the attachment name
+    rules.
+  - *The signature check is gone from the API.* It existed to keep the
+    decoder from seeing a format it would sniff (libvips reads SVG, TIFF,
+    HEIF), and it ran inside the queue slot, so it refused nothing earlier
+    than the queue. The core checks the same first bytes under the policy
+    with the same code (`attachment_type_refused`, issue `code: 'types'`).
+    One observable difference, now in the spec's order of checks: the
+    library checks a change's record before its files, so a request whose
+    record is invalid **and** whose file has the wrong first bytes is now
+    `422` `validation_failed`, not `415` (pinned by a test). Neither writes
+    anything.
+  - *No pixel bound.* Nothing decodes, so a PNG whose header declares
+    100 megapixels is stored if it fits `maxSize` (pinned by a test).
+    Whether a product wants a dimension limit anyway is a follow-up, not
+    built.
+  - *Behaviour that changes for a stored photo:* the image data is the
+    uploaded data (no quality-90 re-encode), the ICC profile and an
+    animation are kept (sharp dropped the first and kept one frame), and
+    orientation is a tag, not applied to the pixels.
+  - *Tests:* the sharp-made fixtures are replaced by synthetic bytes (a
+    plain 8 × 4 JPEG, 4 × 4 PNG and WebP made once with an image tool and
+    kept as hex, and an EXIF JPEG built from the JPEG byte by byte, with
+    orientation 6, a fake GPS string in a GPS IFD and after EOI, and a
+    comment); the read fixture's fake `PHOTO`, which the core now refuses
+    as malformed, is the smallest JPEG the strip walks.
 - **Closeout** waits for the PR to be marked ready, with
   [`gitsheets-api-read`](gitsheets-api-read.md), in one closeout per plan at
   the branch tip.
 
 ## Follow-ups
+
+- **A dimension limit as a product rule?** With no decoding there is no
+  pixel bound: a small file whose header declares a huge image is stored
+  (a browser that shows it decodes it). If the author wants one, it would be
+  a policy key read from the image header by the core, for every writer;
+  not built.
 
 - **Library: name the property in `required` issues** (finding 1). Issue
   text to file against gitsheets:
