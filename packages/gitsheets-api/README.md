@@ -16,7 +16,7 @@ It is released in lockstep with `gitsheets` (the same version number). Pre-relea
 npm install gitsheets-api fastify
 ```
 
-`fastify` (`^5`) is a peer dependency: your application owns the Fastify instance. `vite` (`>=6`) is an optional peer, needed only for `gitsheets-api/vite`. Node.js 22 or later, or Bun 1 or later.
+`fastify` (`^5`) is a peer dependency: your application owns the Fastify instance. `vite` (`>=6`) is an optional peer, needed only for `gitsheets-api/vite`. Node.js 22 or later, or Bun 1 or later. The package has no image library or native code of its own: the only native code it loads is the `gitsheets` library's addon.
 
 ## Use it
 
@@ -188,9 +188,10 @@ allow = ['create', 'update'] # default; add 'delete' to allow deletes
 maxSize = 5_242_880          # bytes
 types = ['image/jpeg', 'image/png', 'image/webp']
 maxCount = 6                 # most attachments a write that adds one may leave a record with
+metadata = 'strip'           # the default: location and other metadata removed; 'keep' stores files as sent
 ```
 
-`[gitsheet.attachments]` is the `gitsheets` library's attachment policy, so it binds every writer, the CLIs included. Through the API, every image is also decoded and encoded again, with its orientation applied and its metadata (EXIF, GPS position, XMP, comments) dropped, so a phone photo's location never reaches the repository.
+`[gitsheet.attachments]` is the `gitsheets` library's attachment policy, so it binds every writer, the CLIs included. Under it the library also strips each file's metadata as it stores it (EXIF with the GPS position, XMP, IPTC, comments, thumbnails, anything after the image), so a phone photo's location never reaches the repository, whether it came through the API or a CLI. Nothing is decoded or re-encoded: the image data is kept byte for byte, its colour profile too, and a photo's orientation is kept as a minimal EXIF block, so it stays upright. `maxSize` counts the bytes as uploaded. A file whose structure cannot be walked is refused, `422` `attachment_malformed`. Because the stored file can differ from the one sent, read its `hash` and `size` back from the record or the submission's detail; never compute them from your copy. `metadata = 'keep'` stores files exactly as sent. See [Metadata stripping](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/attachments.md#metadata-stripping) for what is kept and removed.
 
 ### A submission, start to finish
 
@@ -491,6 +492,7 @@ The first pre-release served reads only. Since then:
 - **The client** takes `headers` and `signal` per call, and `submission<R>()` returns `SubmissionDetail<R>`. `Problem` is now `ProblemDocument` (the old name remains).
 - **Node.js 22 or later**, as for `gitsheets`.
 - **The `gitsheets` dependency** of a pre-release is pinned to the same pre-release, so it no longer installs a published `gitsheets` beside it.
+- **Files on writes are stripped of their metadata by the `gitsheets` library**, under the sheet's `[gitsheet.attachments]` (unless it says `metadata = 'keep'`): the image data is stored unchanged, never decoded and encoded again, so there is no quality loss, the colour profile and an animation are kept, orientation is kept as a tag, no pixel limit applies, and `maxSize` measures the upload. The package needs no image library. A file that cannot be walked is `422` `attachment_malformed`, and `GET /v0/sheets` reports the policy's `metadata`. A sheet that already declared the table starts stripping when the library is upgraded (the library's own upgrade note).
 
 ## Specification
 
