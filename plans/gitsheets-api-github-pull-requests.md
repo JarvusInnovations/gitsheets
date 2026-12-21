@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [gitsheets-api-write]
 specs:
   - specs/api/http.md
 issues: [356]
+pr: 397
 ---
 
 # Plan: gitsheets-api, GitHub pull requests for the local backend's submissions
@@ -196,12 +197,42 @@ mirror in `serve`.
   doubling, 80 content-creating requests a minute and 500 an hour), about
   pull request merges, about protected branches.
 
+- **Tested only against a fake GitHub API and local bare remotes.** Every
+  Validation box above was checked against the in-process fake of GitHub's
+  REST API and a `git http-backend` server over local bare repositories,
+  never against github.com. The boxes say the mirror does what the spec
+  says against GitHub *as the fake models it*. **Unverified**, each only as
+  good as the documentation the fake follows:
+  - GitHub's indirect-merge timing: how soon a pull request whose head was
+    pushed into its base is marked merged (the mirror waits for it before
+    deleting the head branch);
+  - the `422` text GitHub returns when a pull request for the head already
+    exists;
+  - `git push` over HTTPS to github.com with the `extraHeader` credential;
+  - a protected base with `acceptVia: 'api'`;
+  - the permissions a fine-grained token needs;
+  - secondary rate limits.
+- **Checks at closeout** (b65f910, the branch rebased onto `develop`
+  d98a015; Node 22.23.4, the published `@gitsheets/core-napi` 0.16.0):
+  `npm run build` and `npm run type-check` pass, and `npm test` passes with
+  782 library, 256 api, 204 axi and 168 napi node tests; CI passed on
+  b65f910 on Node 22 and 24.
+- **One unidentified test failure.** In four local runs of the workspace
+  tests at 20c13fd, one of the 256 api tests failed once and was not
+  identified. Separately, the mirror's rate-limit timing test failed once
+  under load for the builder; that it was the same test is not confirmed.
+
 ## Follow-ups
 
-- A webhook endpoint (signature, replay) if hosts want one shipped.
-- A run against a real repository with a real token, when a person decides:
-  GitHub's indirect-merge timing, the `422` text for an existing pull
+- Tracked as: a person's decision, not scheduled — **a run against a real
+  repository with a real token**, to verify the items listed as unverified
+  in Notes (indirect-merge timing, the `422` text for an existing pull
   request, `git push` over HTTPS with the extra header to github.com, a
   protected base with `acceptVia: 'api'`, fine-grained token permissions,
-  and secondary rate limits are only as good as the documentation the fake
-  follows.
+  secondary rate limits).
+- Tracked as: an issue to file against `gitsheets-api` — **find the api test
+  that failed once in four runs at 20c13fd** (Notes), starting with the
+  mirror's rate-limit timing test, and make it independent of load.
+- Tracked as: if hosts want one shipped — **a webhook endpoint** (signature,
+  replay); the README's recipe calls `backend.sync()` from the host's own
+  route meanwhile.
