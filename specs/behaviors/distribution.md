@@ -15,9 +15,14 @@ Every published gitsheets artifact ships from this repo on a prefix-namespaced g
 | Artifact | Registry | Tag track | Version source |
 | --- | --- | --- | --- |
 | `gitsheets` (JS lib + CLI) | npm | `v*` via the develop→main Release-PR flow | Release PR title; stamped at publish |
-| `gitsheets-axi` (agent CLI) | npm | `v*` — **lockstep** with `gitsheets`, same workflow run | Stamped at publish with the same version; its `gitsheets` dependency is pinned to `^<version>` at publish |
+| `gitsheets-axi` (agent CLI) | npm | `v*` — **lockstep** with `gitsheets`, same workflow run | Stamped at publish with the same version; its `gitsheets` dependency is pinned at publish to `^<version>` for a release, and to exactly `<version>` for a pre-release ([Pre-releases](#pre-releases-pin-exactly)) |
+| `gitsheets-api` (HTTP API) | npm | `v*` — **lockstep** with `gitsheets`, same workflow run | As `gitsheets-axi`: stamped at publish with the same version, its `gitsheets` dependency pinned as `gitsheets-axi`'s is; `fastify` is a peer dependency (`^5`), never stamped ([api/http.md](../api/http.md)) |
 | `@gitsheets/core-napi` (+6 platform packages) | npm | `core-napi-v*` | **Tag-stamped at publish; never pre-committed.** Workspace manifests sync to the released version *after* publish |
 | `gitsheets` (Python) | PyPI | `py-v*` | **Committed in `rust/gitsheets-py/Cargo.toml`** (maturin reads it); the tag must match the committed version, and the workflow fails loudly on mismatch |
+
+### Pre-releases pin exactly
+
+A semver range admits a pre-release only when one of its comparators names a pre-release of the same `major.minor.patch`: `^2.19.0` does not match `2.19.0-rc.1`, and neither does `*`. So a pre-release of `gitsheets-axi` or `gitsheets-api` whose `gitsheets` range were `^<major.minor.patch>` would install a published `gitsheets` release beside it (or none, before the release exists), not the pre-release it was built and tested with. For a pre-release version (one with a `-` suffix) the workflow therefore pins `gitsheets` to that exact version; for a release, to `^<version>`. Pre-releases are published under the `next` dist-tag, releases under `latest`.
 
 The three version-source rules differ deliberately; each matches its toolchain's grain. The npm-addon rule and its rationale are recorded in `plans/core-napi-0.2.0-release.md` (learned from the v2.3.0 publish failure).
 

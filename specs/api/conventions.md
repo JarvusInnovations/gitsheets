@@ -152,6 +152,16 @@ The library exposes async iterators throughout. They are **single-pass** — re-
 
 The public API is the API surface speced under `specs/api/`. Anything not speced there is implementation detail and may change without notice. Breaking changes to speced surface require a major version bump.
 
+**One exemption: `gitsheets-api` while it is experimental.** Until the release that first serves `/v1`, what [api/http.md](http.md) specifies is exempt from that rule, and nothing else is. That is the HTTP surface under `/v0` (routes, parameters, bodies, headers, status codes and problem codes); the package's JavaScript API (the exports of `gitsheets-api`, `gitsheets-api/node`, `gitsheets-api/vite` and `gitsheets-api/client`, their options and types, and the `Backend` interface); the `gitsheets-api serve` command; and what the package writes into a repository (its commit metadata, the submission branch names, the mirror's refs). The `gitsheets` library, both CLIs, `gitsheets-axi`, the Python binding, `@gitsheets/core-napi` and every behavior spec stay under the rule, including the parts only the API calls.
+
+A breaking change to the exempt surface is signalled instead by:
+
+- **At least a minor release** of the `v*` track, never a patch.
+- **An "Upgrading from `<previous version>`" section** in the package README (`packages/gitsheets-api/README.md`), naming each change and what a consumer does about it, repeated in that release's notes.
+- **The commit body** saying what breaks, without the conventional-commit breaking mark (`!` after the type, or a `BREAKING CHANGE:` footer). The release tooling computes no version from commits: the Release PR's title starts as the last `v*` tag plus a patch, and the person cutting the release sets the bump. The release flow reads either mark as asking for a major, and the `v*` track is lockstep, so a major would be a major of `gitsheets` too ([behaviors/distribution.md § The tracks](../behaviors/distribution.md#the-tracks)).
+
+From the release that first serves `/v1`, the rule above covers the whole package with no exemption.
+
 ## Default branches and refs
 
 When a ref isn't specified:
