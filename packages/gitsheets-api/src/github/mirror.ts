@@ -382,8 +382,9 @@ export class GithubMirror {
 
   #ours(c: Ctx, pr: PullRequest): string | null {
     const prefix = `gitsheets/submissions/${c.short}/`;
+    // Same-repository pull requests only: a fork's branch of the same name is not a submission.
     const full = pr.head.repo?.full_name;
-    if (typeof full === 'string' && full.toLowerCase() !== this.options.repo.toLowerCase()) return null;
+    if (typeof full !== 'string' || full.toLowerCase() !== this.options.repo.toLowerCase()) return null;
     if (!pr.head.ref.startsWith(prefix)) return null;
     const id = pr.head.ref.slice(prefix.length);
     return SUBMISSION_ID.test(id) ? id : null;

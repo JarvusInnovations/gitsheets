@@ -60,6 +60,8 @@ export interface FakePr {
   merged: boolean;
   mergedAt: string | null;
   comments: string[];
+  /** The head's repository when it is a fork; default this repository. */
+  fork?: string;
 }
 
 export interface Failure {
@@ -199,7 +201,7 @@ export class FakeGithub {
       merged_at: pr.mergedAt,
       title: pr.title,
       body: pr.body,
-      head: { ref: pr.head, sha: pr.headSha, repo: { full_name: full } },
+      head: { ref: pr.head, sha: pr.headSha, repo: { full_name: pr.fork ?? full } },
       base: { ref: pr.base },
     };
   }
@@ -261,7 +263,7 @@ export class FakeGithub {
       for (const pr of this.prs) {
         await this.refresh(pr);
         if (state !== 'all' && pr.state !== state) continue;
-        if (head !== null && `${this.remote.owner}:${pr.head}` !== head) continue;
+        if (head !== null && `${pr.fork?.split('/')[0] ?? this.remote.owner}:${pr.head}` !== head) continue;
         if (base !== null && pr.base !== base) continue;
         list.push(this.json(pr));
       }
@@ -273,7 +275,7 @@ export class FakeGithub {
       const headSha = await this.remote.tip(b.head);
       if (headSha === null) return send(422, { message: 'Validation Failed', errors: [{ message: 'head invalid' }] });
       for (const pr of this.prs) await this.refresh(pr);
-      if (this.prs.some((p) => p.state === 'open' && p.head === b.head && p.base === b.base)) {
+      if (this.prs.some((p) => p.state === 'open' && p.fork === undefined && p.head === b.head && p.base === b.base)) {
         return send(422, { message: 'Validation Failed', errors: [{ message: `A pull request already exists for ${this.remote.owner}:${b.head}.` }] });
       }
       const pr: FakePr = { number: this.prs.length + 1, title: b.title, body: b.body ?? '', head: b.head, base: b.base, headSha, state: 'open', merged: false, mergedAt: null, comments: [] };

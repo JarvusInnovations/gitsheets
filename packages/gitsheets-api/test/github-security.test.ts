@@ -208,6 +208,16 @@ describe('refs', () => {
     expect(local).not.toContain('refs/heads/gitsheets/submissions/other/0123456789abcdef0123');
     expect(gh.prs).toHaveLength(1);
   });
+
+  it("a fork's pull request from a branch of the same name is never taken for the submission's", async () => {
+    await setup();
+    gh.fail({ match: /^POST \/repos\/o\/n\/pulls$/, status: 500 });
+    const sub = await submit();
+    gh.prs.push({ number: 9, title: 'x', body: '', head: `gitsheets/submissions/main/${sub.id}`, base: 'main', headSha: sub.commit, state: 'open', merged: false, mergedAt: null, comments: [], fork: 'evil/n' });
+    expect((await backend.sync())!).toMatchObject({ opened: [sub.id] });
+    const detail = json(await app.inject({ method: 'GET', url: `/v0/submissions/${sub.id}`, headers: { host: 'localhost' } }));
+    expect(detail.pullRequest.number).toBe(2);
+  });
 });
 
 describe('units', () => {
