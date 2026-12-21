@@ -142,6 +142,13 @@ pub enum Error {
         message: String,
         issues: Vec<ValidationIssue>,
     },
+    /// `attachment_malformed` — an attachment write under a policy that
+    /// strips metadata, whose bytes' structure the strip cannot walk
+    /// (`specs/behaviors/attachments.md` "Malformed files").
+    AttachmentMalformed {
+        message: String,
+        issues: Vec<ValidationIssue>,
+    },
     /// `attachment_count_exceeded` — an attachment write that adds a name
     /// and would leave the record over the policy's `maxCount`.
     AttachmentCountExceeded {
@@ -257,6 +264,7 @@ impl Error {
             Error::ReferenceUnresolved { .. } => "reference_unresolved",
             Error::AttachmentTypeRefused { .. } => "attachment_type_refused",
             Error::AttachmentTooLarge { .. } => "attachment_too_large",
+            Error::AttachmentMalformed { .. } => "attachment_malformed",
             Error::AttachmentCountExceeded { .. } => "attachment_count_exceeded",
             Error::TransactionInProgress { .. } => "transaction_in_progress",
             Error::TransactionRequired { .. } => "transaction_required",
@@ -292,6 +300,7 @@ impl Error {
             | Error::ReferenceUnresolved { .. }
             | Error::AttachmentTypeRefused { .. }
             | Error::AttachmentTooLarge { .. }
+            | Error::AttachmentMalformed { .. }
             | Error::AttachmentCountExceeded { .. } => ErrorClass::ValidationError,
             Error::TransactionInProgress { .. }
             | Error::TransactionRequired { .. }
@@ -337,6 +346,7 @@ impl Error {
             | Error::ContractUnsatisfied { .. }
             | Error::AggregationFailed { .. }
             | Error::TrailerInvalid { .. }
+            | Error::AttachmentMalformed { .. }
             | Error::AttachmentCountExceeded { .. } => 422,
             Error::AttachmentTooLarge { .. } => 413,
             Error::AttachmentTypeRefused { .. } => 415,
@@ -364,6 +374,7 @@ impl Error {
             | Error::ReferenceUnresolved { message, .. }
             | Error::AttachmentTypeRefused { message, .. }
             | Error::AttachmentTooLarge { message, .. }
+            | Error::AttachmentMalformed { message, .. }
             | Error::AttachmentCountExceeded { message, .. }
             | Error::TransactionInProgress { message }
             | Error::TransactionRequired { message }
@@ -399,6 +410,7 @@ impl Error {
             Error::ReferenceUnresolved { issues, .. } => issues,
             Error::AttachmentTypeRefused { issues, .. }
             | Error::AttachmentTooLarge { issues, .. }
+            | Error::AttachmentMalformed { issues, .. }
             | Error::AttachmentCountExceeded { issues, .. } => issues,
             Error::ContractUnsatisfied { issues, .. } => issues,
             _ => &[],
@@ -509,6 +521,15 @@ mod tests {
                 "attachment_too_large",
                 ErrorClass::ValidationError,
                 413,
+            ),
+            (
+                Error::AttachmentMalformed {
+                    message: "x".into(),
+                    issues: vec![],
+                },
+                "attachment_malformed",
+                ErrorClass::ValidationError,
+                422,
             ),
             (
                 Error::AttachmentCountExceeded {

@@ -219,6 +219,8 @@ await sheet.deleteAttachment(record, 'avatar.jpg');      // throws if missing
 
 (v2.19+) A sheet's `[gitsheet.attachments]` table (`maxSize` bytes, `types` from `image/jpeg` · `image/png` · `image/webp`, `maxCount`; all three required) binds every `setAttachment(s)`: type by the name's extension plus the file's first bytes, size, and no added name past `maxCount`. Refusals are `ValidationError` `attachment_type_refused` (415) / `attachment_too_large` (413) / `attachment_count_exceeded` (422), nothing staged. No table, no limits; existing attachments stay.
 
+(v2.20+) The table's optional `metadata` is `'strip'` (the default when the table is present) or `'keep'`. Under `strip` every write stores the image without its metadata (Exif/GPS, XMP, IPTC, comments, text chunks, thumbnails, trailing data; ICC, transparency, animation and orientation kept; nothing re-encoded), so `setAttachment` resolves to the stored `BlobHandle` and `setAttachments` to name → handle, whose `hash`/`size` differ from the given bytes. A file too broken to strip is `attachment_malformed` (422). `maxSize` counts the given bytes. Upgrading turns stripping on for sheets that already have the table; `metadata = 'keep'` restores verbatim storage.
+
 ```typescript
 await sheet.deleteAttachments(record);                   // no-op if no attachment dir
 

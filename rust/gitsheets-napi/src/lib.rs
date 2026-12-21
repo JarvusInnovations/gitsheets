@@ -1968,6 +1968,16 @@ pub struct JsAttachmentEntry {
     pub hash: String,
 }
 
+/// One attachment as `CoreTransaction.setAttachments` stored it: the blob
+/// placed (the stripped bytes when the sheet's policy stripped them) and its
+/// size (specs/behaviors/attachments.md "What a write stores and reports").
+#[napi(object)]
+pub struct JsStoredAttachment {
+    pub name: String,
+    pub hash: String,
+    pub size: f64,
+}
+
 /// A live transaction the JS boundary suite drives. Holds a `!Send`
 /// `Transaction` (repo + private tree) and the opened `Sheet`s, so it is
 /// constructed and used on its owning JS thread — the thread-confinement the
@@ -2227,7 +2237,9 @@ impl CoreTransaction {
     /// Stage attachments for a record *(mutating)*: place each `name → blobHash`
     /// at `<recordPath>/<name>` in this transaction's live tree, so the record
     /// and its attachments commit atomically. Write the blob first with the
-    /// top-level `writeBlob`. Marks the transaction mutated.
+    /// top-level `writeBlob`. Marks the transaction mutated. Returns what was
+    /// stored per name — under a policy that strips metadata, the stripped
+    /// blob, whose hash differs from the one given.
     #[napi]
     pub fn set_attachments(
         &mut self,
@@ -2235,26 +2247,35 @@ impl CoreTransaction {
         name: String,
         record_path: String,
         attachments: HashMap<String, String>,
-    ) -> Result<()> {
+    ) -> Result<Vec<JsStoredAttachment>> {
         let items: Vec<(String, String)> = attachments.into_iter().collect();
         let Self { inner, sheets, .. } = self;
         let tx = inner.as_mut().ok_or_else(|| {
             Error::new(Status::GenericFailure, "transaction is already finalized")
         })?;
-        {
+        let stored = {
             let (ctx, tree) = tx.split();
             let sheet = sheets.get_mut(&name).ok_or_else(|| {
                 Error::new(Status::InvalidArg, format!("sheet {name:?} not opened"))
             })?;
-            if let Err(err) = sheet.set_attachments(&ctx, tree, &record_path, &items) {
-                return Err(raise_core_error(&env, &err));
+            match sheet.set_attachments(&ctx, tree, &record_path, &items) {
+                Ok(stored) => stored,
+                Err(err) => return Err(raise_core_error(&env, &err)),
             }
-        }
+        };
         tx.mark_mutated();
-        Ok(())
+        Ok(stored
+            .into_iter()
+            .map(|s| JsStoredAttachment {
+                name: s.name,
+                hash: s.hash,
+                size: s.size as f64,
+            })
+            .collect())
     }
 
     /// Stage a single attachment *(mutating)* — sugar over [`Self::set_attachments`].
+    /// Returns the stored blob.
     #[napi]
     pub fn set_attachment(
         &mut self,
@@ -2263,10 +2284,11 @@ impl CoreTransaction {
         record_path: String,
         attachment_name: String,
         blob_hash: String,
-    ) -> Result<()> {
+    ) -> Result<JsStoredAttachment> {
         let mut map = HashMap::new();
         map.insert(attachment_name, blob_hash);
-        self.set_attachments(env, name, record_path, map)
+        let mut stored = self.set_attachments(env, name, record_path, map)?;
+        Ok(stored.remove(0))
     }
 
     /// Stage a raw file at `path` in this transaction's private tree

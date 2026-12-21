@@ -25,6 +25,14 @@ import {
 export function translateError(error: unknown): AxiError {
   if (error instanceof AxiError) return error;
 
+  if (error instanceof ValidationError && error.code === 'attachment_malformed') {
+    // The policy strips metadata and the file's structure cannot be walked
+    // (specs/behaviors/attachments.md "Malformed files"); nothing was committed.
+    return new AxiError(error.message, 'ATTACHMENT_MALFORMED', [
+      'The file is truncated or not a well-formed image of its type: re-export it, or set `metadata = "keep"` in the sheet\'s [gitsheet.attachments] to store bytes as given',
+    ]);
+  }
+
   if (
     error instanceof ValidationError &&
     (error.code === 'attachment_type_refused' || error.code === 'attachment_too_large' || error.code === 'attachment_count_exceeded')

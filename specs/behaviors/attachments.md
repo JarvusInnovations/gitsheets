@@ -10,7 +10,7 @@ A record may have any number of **attachments** — binary blobs colocated with 
 - [api/repository.md](../api/repository.md) — `readBlobStream`
 - [behaviors/path-templates.md](path-templates.md) — query traversal skips attachment subtrees
 - [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — the optional `[gitsheet.attachments]` policy table
-- [api/errors.md](../api/errors.md) — `attachment_type_refused`, `attachment_too_large`, `attachment_count_exceeded`
+- [api/errors.md](../api/errors.md) — `attachment_type_refused`, `attachment_too_large`, `attachment_malformed`, `attachment_count_exceeded`
 
 ## Storage layout
 
@@ -54,6 +54,8 @@ await sheet.setAttachment(record, 'avatar.jpg', blob);
 | `string` | UTF-8 text — encoded and written as bytes |
 | `BlobHandle` | An already-written object-store blob (from `repo.writeBlob` or a diff) — reused by hash, no re-write |
 
+Resolves to the `BlobHandle` (`hash`, `size`) of the blob it stored. That is the given blob, except on a sheet whose [attachment policy](#attachment-policy) strips metadata, where it is the [stripped bytes](#what-a-write-stores-and-reports) whenever stripping changed them.
+
 ### `sheet.setAttachments(record, map)`
 
 Stage multiple attachments at once. Values accept the same types as `setAttachment` — mixing is fine:
@@ -63,7 +65,10 @@ await sheet.setAttachments(record, {
   'avatar.jpg': avatarBuffer,        // raw bytes
   'avatar-128.jpg': thumbnailBlob,   // BlobHandle
 });
+// → { 'avatar.jpg': BlobHandle, 'avatar-128.jpg': BlobHandle } — the stored blobs
 ```
+
+Resolves to a map of each name to the `BlobHandle` of the blob stored under it, as `setAttachment` does for one.
 
 ### `sheet.getAttachments(record)`
 
@@ -222,6 +227,7 @@ A sheet may declare limits on the attachments written to its records, in its own
 maxSize = 5_242_880                               # bytes
 types = ['image/jpeg', 'image/png', 'image/webp']
 maxCount = 6
+metadata = 'strip'                                # or 'keep'; absent means 'strip'
 ```
 
 | Key | Type | Meaning |
@@ -229,8 +235,11 @@ maxCount = 6
 | `maxSize` | positive integer (bytes) | The largest attachment a write may place |
 | `types` | non-empty array of MIME types from the [type table](#attachment-types) | The types a write may place |
 | `maxCount` | positive integer | The most attachments a write that adds one may leave a record with |
+| `metadata` | `'strip'` or `'keep'` (optional, default `'strip'`) | Whether a write removes the attachment's [metadata](#metadata-stripping) before storing it (`'strip'`) or stores the bytes exactly as given (`'keep'`) |
 
-**Absent: no limits**, exactly as before this table existed. **Present: every key is required.** A table that is not a table, a missing or unknown key, a value of the wrong type, a non-positive number, an empty `types`, or a type outside the type table is `ConfigError` (`config_invalid`) naming the key, raised when the sheet is opened, like any other malformed definition (reads included). These are the same keys, types and rules as the HTTP API's policy table, so one table means the same thing to every writer.
+**Absent: no limits**, exactly as before this table existed, and no stripping: bytes are stored exactly as given. **Present: `maxSize`, `types` and `maxCount` are required; `metadata` is optional and defaults to `'strip'`**, so a sheet that declares a policy and says nothing about metadata is private by default. A table that is not a table, a missing required key or an unknown key, a value of the wrong type, a non-positive number, an empty `types`, a type outside the type table, or a `metadata` other than the strings `'strip'` and `'keep'` is `ConfigError` (`config_invalid`) naming the key, raised when the sheet is opened, like any other malformed definition (reads included). These are the same keys, types and rules as the HTTP API's policy table, so one table means the same thing to every writer.
+
+> **Upgrading:** `metadata` arrived after the table itself (gitsheets-core 0.15.0 enforced the table; the release after it adds `metadata`). A sheet that already declares `[gitsheet.attachments]` without `metadata` **starts stripping metadata on upgrade**: every attachment written through the library from then on is stored stripped, and its stored hash differs from the hash of the bytes given. Add `metadata = 'keep'` to keep the earlier behavior. Attachments already in the tree are never rewritten.
 
 ### Attachment types
 
@@ -240,7 +249,7 @@ maxCount = 6
 | `image/png` | `.png` | `89 50 4E 47 0D 0A 1A 0A` |
 | `image/webp` | `.webp` | `52 49 46 46` (`RIFF`), any four bytes, `57 45 42 50` (`WEBP`) |
 
-An attachment's type is the one its name's extension gives (the text after the last `.`, compared case-insensitively), as the [iterator's `mimeType`](#iterator-api) is inferred, and its bytes must begin with that type's signature. The bytes are never sniffed to choose a type: a PNG named `photo.jpg` is refused, not re-typed. The table is short on purpose: a type joins it when a writer needs it, with its extensions and its signature.
+An attachment's type is the one its name's extension gives (the text after the last `.`, compared case-insensitively), as the [iterator's `mimeType`](#iterator-api) is inferred, and its bytes must begin with that type's signature. The bytes are never sniffed to choose a type: a PNG named `photo.jpg` is refused, not re-typed. The table is short on purpose: a type joins it when a writer needs it, with its extensions, its signature **and its [metadata rule](#metadata-stripping)**. There is no "pass through" rule: a type without a written strip rule cannot join the table, so under `metadata = 'strip'` no attachment is ever stored unstripped because its type was not understood.
 
 ### What is checked
 
@@ -249,7 +258,10 @@ An attachment's type is the one its name's extension gives (the text after the l
 1. **Type.** The name's extension is in the type table and gives a type listed in `types`. Otherwise `attachment_type_refused`.
 2. **Size.** The blob is at most `maxSize` bytes, read from the object header. Otherwise `attachment_too_large`.
 3. **Signature.** The blob begins with its type's first bytes. Otherwise `attachment_type_refused`.
-4. **Count.** When the call adds at least one name the record does not already have, the record's attachments after the call (the names it has plus the new ones) number at most `maxCount`. Otherwise `attachment_count_exceeded`. A call that only replaces existing names never fails this check.
+4. **Structure** (only under `metadata = 'strip'`). The blob's structure can be walked by its type's [strip rule](#metadata-stripping), and the stripped bytes are produced. Otherwise `attachment_malformed`.
+5. **Count.** When the call adds at least one name the record does not already have, the record's attachments after the call (the names it has plus the new ones) number at most `maxCount`. Otherwise `attachment_count_exceeded`. A call that only replaces existing names never fails this check.
+
+Steps 1 to 4 run for one attachment before the next attachment's step 1. `maxSize` is checked against the bytes **as given**, before stripping: the limit bounds the work the strip does, and a writer learns it against what it sends. An attachment over `maxSize` whose stripped bytes would fit is still refused.
 
 The first failure refuses the **whole call**: nothing from it is staged, and in permissive mode nothing is committed. The error is `ValidationError` with the code above and one issue:
 
@@ -257,13 +269,116 @@ The first failure refuses the **whole call**: nothing from it is staged, and in 
 | --- | --- |
 | `path` | `[<attachment name>]` |
 | `source` | `'attachment'` |
-| `code` | The policy key that refused it: `'types'`, `'maxSize'` or `'maxCount'` |
+| `code` | The policy key that refused it: `'types'`, `'maxSize'`, `'metadata'` or `'maxCount'` |
 | `record` | The record's path under the sheet's root |
-| `message` | e.g. `photo.gif: type image/gif is not allowed (allowed: image/jpeg, image/png)`, `photo.jpg: 6291456 bytes is over maxSize 5242880`, `photo.jpg: does not begin with the image/jpeg signature`, `record would hold 7 attachments, over maxCount 6` |
+| `message` | e.g. `photo.gif: type image/gif is not allowed (allowed: image/jpeg, image/png)`, `photo.jpg: 6291456 bytes is over maxSize 5242880`, `photo.jpg: does not begin with the image/jpeg signature`, `photo.jpg: cannot strip metadata: segment at byte 20 runs past the end of the file`, `record would hold 7 attachments, over maxCount 6` |
 
 The error message is `<sheet>/<record>: <issue message>`. Raw bytes given to `setAttachment` are written to the object store before they are checked, so a refused write can leave an unreferenced blob until git's garbage collection removes it, as a failed transaction can.
 
-**Only writes are checked.** Attachments already in the tree when a policy is declared, or tightened, stay and stay readable; the policy refuses the next write that would break it, never a write that inherits an earlier violation (the stance [references take](references.md#principles)). Nothing else is checked: `deleteAttachment(s)`, the move of an attachment directory on a record rename ([Move on record rename](#move-on-record-rename)), `tx.writeFile`, merges and syncs, and plain git commits place or move attachments without the policy. `checkRecords` does not report policy violations.
+**Only writes are checked.** Attachments already in the tree when a policy is declared, or tightened, stay and stay readable; the policy refuses the next write that would break it, never a write that inherits an earlier violation (the stance [references take](references.md#principles)). Nothing else is checked: `deleteAttachment(s)`, the move of an attachment directory on a record rename ([Move on record rename](#move-on-record-rename)), `tx.writeFile`, merges and syncs, and plain git commits place or move attachments without the policy, and **without stripping**: they place the bytes they carry. `checkRecords` does not report policy violations, and nothing reports or rewrites attachments that still carry metadata.
+
+## Metadata stripping
+
+Under a policy whose `metadata` is `'strip'` (the default), every attachment that passes the [checks](#what-is-checked) has its metadata blocks removed before it is stored. Stripping is a **byte-level edit of the container**: whole metadata blocks are cut out, a few header fields that name them are adjusted, and every byte of image data is copied unchanged. Pixels are never decoded or re-encoded, so stripping loses no quality, takes time linear in the file's size, and needs no image codec.
+
+"Metadata" here is everything a viewer does not need to draw the image as its author saw it: camera and location data (Exif, GPS), XMP and IPTC/Photoshop blocks, text and comment chunks, timestamps, embedded thumbnails and previews (a thumbnail can hold the uncropped original), extra images (multi-picture and gain-map images, motion-photo video), and any bytes after the end of the image. What **stays** is what changes how the image is drawn: its image data, its colour information (an embedded ICC profile included), transparency, animation, and its orientation.
+
+### Principles
+
+- **Privacy over completeness.** When a block is not known to change how the image is drawn, it goes. A block nobody listed is dropped, never kept "to be safe": an unknown block is exactly where a writer hides what it did not mean to publish.
+- **Rendering over privacy, but only for what is drawn.** A block that changes how the image is drawn stays even though it can identify a device (an ICC profile). Turning a photo sideways or shifting its colours is a defect, not a privacy feature.
+- **Refuse, never store unstripped.** A file the strip rule cannot walk is refused (`attachment_malformed`); there is no fallback that stores the bytes as given.
+
+### Orientation
+
+A photo's orientation lives in its Exif block, which is removed. To keep the photo upright, when the removed block (the first Exif block of the file) holds an IFD0 `Orientation` tag (`0x0112`, type SHORT, count 1) whose value is 2 to 8, a **minimal Exif block** holding only that tag is written in its place. A value of 1 (upright), an absent tag, a tag of another type or count, an out-of-range value, or an Exif block whose header or IFD0 cannot be read writes no block: the image is stored as upright. Both byte orders (`II`, little-endian, and `MM`, big-endian) are read; the block written is always big-endian.
+
+The minimal Exif data is these 26 bytes, where `0v` is the orientation value (2 to 8):
+
+```text
+4D 4D 00 2A 00 00 00 08      TIFF header: "MM", 42, IFD0 at offset 8
+00 01                        IFD0: one entry
+01 12 00 03 00 00 00 01      tag 0x0112 (Orientation), type 3 (SHORT), count 1
+00 0v 00 00                  value v, left-justified in the 4-byte field
+00 00 00 00                  no next IFD
+```
+
+How each format carries it is in its table below. Only Exif orientation is read: XMP's `tiff:Orientation` is not consulted, as browsers do not apply it.
+
+### JPEG
+
+A JPEG is walked marker by marker from `FF D8` (SOI) to `FF D9` (EOI). Each marker segment is kept whole or removed whole; entropy-coded scan data after an SOS header is copied unchanged up to the next marker (a `FF` followed by anything but `00`, `D0`–`D7` or `FF`).
+
+| Segment | Rule | Why |
+| --- | --- | --- |
+| APP0 `JFIF\0` | **Kept** as its first 14 payload bytes with the thumbnail width and height (payload bytes 12 and 13) set to 0, which drops an embedded thumbnail; a payload shorter than 14 bytes is kept as it is | Colour-space hint; the thumbnail is a second copy of the image |
+| APP0, any other (`JFXX\0` thumbnails, `AVI1`, …) | Removed | Thumbnails or application data |
+| APP1 (Exif, XMP, extended XMP, any other) | Removed; the first `Exif\0\0` APP1 gives the [orientation](#orientation), written back as an APP1 `Exif\0\0` segment of the minimal Exif data (`FF E1 00 22 45 78 69 66 00 00` + the 26 bytes, 36 bytes in all) in the position of the removed segment | Camera, GPS, dates, the Exif thumbnail, XMP edit history |
+| APP2 `ICC_PROFILE\0` (every chunk of it) | **Kept** | Colour rendering |
+| APP2, any other (`MPF\0` multi-picture, `FPXR` FlashPix) | Removed | Index of extra images; Exif extension data |
+| APP13 (Photoshop IRB, IPTC) | Removed | Captions, names, places, a Photoshop thumbnail |
+| APP14 `Adobe` | **Kept** | The colour transform some JPEGs need to decode correctly |
+| APP3–APP12, APP15, APP14 not `Adobe` | Removed | Application data (Ducky, Picture Info, HDR and gain-map extensions, …) |
+| COM (`FF FE`) | Removed | Free-text comments |
+| SOFn, DHT, DQT, DRI, DAC, DNL, SOS and its scan data, RSTn, `JPGn`, TEM, and every other marker | **Kept**, byte for byte | Image data and decoding tables |
+| Fill bytes (extra `FF` before a marker) | Removed | Padding; carries nothing |
+| Everything after EOI | Removed | Appended images, motion-photo video, hidden payloads |
+
+A file that does not reach EOI is malformed.
+
+### PNG
+
+A PNG is walked chunk by chunk from its 8-byte signature to `IEND`. A chunk kept is copied byte for byte, its CRC included; CRCs are **not verified** (a decoder decides what a bad CRC means, and a kept chunk is unchanged). The one chunk gitsheets writes, the minimal `eXIf`, gets a CRC computed for it.
+
+| Chunk | Rule | Why |
+| --- | --- | --- |
+| `IHDR`, `PLTE`, `IDAT`, `IEND` | **Kept** | Critical: the image |
+| `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `sBIT`, `cICP`, `mDCV`, `cLLI`, `bKGD`, `pHYs` | **Kept** | Transparency, colour and HDR rendering, background, pixel aspect |
+| `acTL`, `fcTL`, `fdAT` | **Kept** | APNG animation |
+| `eXIf` | Removed; the first one gives the [orientation](#orientation), written back as an `eXIf` chunk of the minimal Exif data (length 26) in the position of the removed chunk | Camera, GPS, dates |
+| `tEXt`, `zTXt`, `iTXt` | Removed | Text, XMP, authoring software, comments |
+| `tIME` | Removed | Last-modification time |
+| Any other ancillary chunk (first letter lowercase: `hIST`, `sPLT`, `oFFs`, `pCAL`, `sCAL`, `sTER`, `dSIG`, `caBX`, private chunks, …), whether or not it is safe-to-copy | Removed | A decoder must already ignore an ancillary chunk it does not know, so removing it never changes how the image is drawn; "safe-to-copy" says whether a chunk depends on the pixels, not whether it is private |
+| Any other critical chunk (first letter uppercase) | The file is **malformed** | A decoder must refuse an unknown critical chunk, and it cannot be judged safe to keep or to drop |
+| Everything after `IEND` | Removed | Appended payloads |
+
+The first chunk must be `IHDR`, and every chunk type must be four ASCII letters. A file that does not reach `IEND` is malformed.
+
+### WebP
+
+A WebP is a RIFF container: `RIFF`, a little-endian 32-bit size, `WEBP`, then chunks (a four-character code, a little-endian 32-bit size, the payload, and one pad byte when the size is odd). The file ends where the RIFF size says; every byte after it is removed. A stripped file's RIFF size is recomputed.
+
+| Chunk | Rule | Why |
+| --- | --- | --- |
+| Simple file (first chunk `VP8 ` or `VP8L`) | The first chunk is **kept**; any chunk after it is removed | A simple file holds no metadata; a chunk appended to one is not part of the format |
+| `VP8X` (extended file header) | **Kept**, with the XMP flag (`0x04` of its first byte) cleared and the EXIF flag (`0x08`) set exactly when a minimal `EXIF` chunk is written; its other bytes unchanged | The flags must name only the chunks present |
+| `ICCP`, `ANIM`, `ALPH`, `VP8 `, `VP8L` | **Kept** | Colour, animation, alpha, image data |
+| `ANMF` | **Kept**: its 16-byte frame header unchanged, and within its frame data `ALPH`, `VP8 ` and `VP8L` kept and any other chunk removed (the `ANMF` size recomputed when one is) | Animation frames |
+| `EXIF` | Removed; the first one gives the [orientation](#orientation) (its payload read as Exif data, with or without a leading `Exif\0\0`), written back as an `EXIF` chunk of the minimal Exif data (size 26) in the position of the removed chunk | Camera, GPS, dates |
+| `XMP ` | Removed | Edit history, names, places |
+| Any other chunk | Removed | Readers ignore unknown chunks, so removing one never changes how the image is drawn |
+
+A first chunk other than `VP8 `, `VP8L` or `VP8X` is malformed.
+
+### Malformed files
+
+A file whose structure the strip rule cannot walk is refused with `ValidationError` `attachment_malformed` (issue `code: 'metadata'`), and nothing from the call is stored. Malformed means: a segment or chunk whose length is below its minimum or runs past the end of the file (or past the RIFF size, or past its `ANMF`), a JPEG marker where none can be (`FF` followed by `00` outside scan data, a second SOI), a missing JPEG EOI or PNG `IEND`, a PNG whose first chunk is not `IHDR` or with a chunk type that is not four letters, an unknown PNG critical chunk, a WebP RIFF size below 4 or past the end of the file, a WebP whose first chunk is not an image or `VP8X` chunk, or a `VP8X` payload shorter than 10 bytes. The message names the byte offset where the walk stopped.
+
+The walk never allocates from a length field (a length is checked against the bytes that remain before anything is read through it), the output is never larger than the input plus the 36-byte minimal Exif segment, and the work is linear in the input's size: no input makes it panic, loop or allocate without bound.
+
+### What a write stores and reports
+
+- **The stored blob is the stripped bytes.** When stripping changes the bytes, the core writes the stripped bytes as a new blob and places that blob, so the stored hash differs from the hash of the bytes the caller gave (or of the `BlobHandle` it passed). The given blob stays in the object store, unreferenced, until git's garbage collection removes it.
+- **The write reports what it stored.** `setAttachments` resolves to a map of each name to the `BlobHandle` of the stored blob (`hash`, `size`), and `setAttachment` to that one handle; Python's `set_attachments` returns `{name: hash}` and `set_attachment` the hash. Without stripping (no policy, `metadata = 'keep'`, or bytes with nothing to strip) the reported hash is the given one. A caller that needs to know whether bytes were changed compares the reported hash with its own.
+- **Stripping is idempotent.** Stripping stripped bytes gives the same bytes, so writing an already-stripped attachment, or writing the same original twice, stores the same blob, and a transaction that changes nothing else makes no commit.
+- **Transactions.** Stripping happens when `setAttachment(s)` runs, inside a transaction or in permissive mode alike, against the policy the writer sees (the transaction's own tree).
+
+### Not stripped
+
+- Attachments of a sheet with no `[gitsheet.attachments]` table, or with `metadata = 'keep'`: the bytes are stored exactly as given.
+- Anything placed by `tx.writeFile`, a rename's directory move, a merge, a sync or a plain git commit.
+- Attachments already in the tree: declaring `metadata = 'strip'`, or upgrading to a release that defaults to it, rewrites nothing. A writer that wants them stripped writes them again.
+- Types other than the three in the type table, PDFs and documents included: out of scope until a type joins the table with its rule.
 
 ## Size limits
 
@@ -274,6 +389,8 @@ Without an [attachment policy](#attachment-policy), gitsheets imposes no size li
 - For attachments larger than ~10 MB, consider whether the data belongs in the gitsheets repo at all or in object storage referenced by URL from the record
 
 The library does not invoke git LFS automatically. Consumers wanting LFS configure it via `.gitattributes` in the data repo themselves.
+
+These are the library's rules, for every writer. `gitsheets-api` writes through the [attachment policy](#attachment-policy) above and adds its own steps for writes made through it: it takes files only on a sheet that declares a policy, and checks each part's declared `Content-Type` against its name ([api/http.md § Attachments through the API](../api/http.md#attachments-through-the-api)). It strips no metadata itself: the [stripping](#metadata-stripping) above is what it relies on.
 
 ## Coordinates with
 

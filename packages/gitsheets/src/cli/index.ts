@@ -392,9 +392,19 @@ async function runUpsert(argv: UpsertArgs): Promise<void> {
         const bytes = await readFile(sourcePath);
         blobMap[name] = await repo.writeBlob(bytes);
       }
-      await target.setAttachments(lastResult.path, blobMap);
+      const stored = await target.setAttachments(lastResult.path, blobMap);
       for (const name of attachmentNames) {
         process.stdout.write(`+ ${lastResult.path}/${name}\n`);
+        // A policy that strips metadata stores other bytes than given; say so
+        // once, on stderr, so stdout stays one line per path
+        // (specs/api/cli.md "upsert").
+        const given = blobMap[name]!;
+        const kept = stored[name];
+        if (kept && kept.hash !== given.hash) {
+          process.stderr.write(
+            `gitsheets: ${lastResult.path}/${name}: metadata stripped, stored ${kept.size} bytes as ${kept.hash} (given ${given.size} bytes)\n`,
+          );
+        }
       }
     }
     if (argv.deleteMissing) {

@@ -109,12 +109,19 @@ export interface SheetConfig {
 
 /** A sheet's `[gitsheet.attachments]` (specs/behaviors/attachments.md "Attachment policy"). */
 export interface AttachmentPolicy {
-  /** The largest attachment a write may place, in bytes. */
+  /** The largest attachment a write may place, in bytes (measured before stripping). */
   readonly maxSize: number;
   /** The MIME types a write may place (`image/jpeg`, `image/png`, `image/webp`). */
   readonly types: readonly string[];
   /** The most attachments a write that adds one may leave a record with. */
   readonly maxCount: number;
+  /**
+   * Whether a write strips the attachment's metadata before storing it
+   * (`'strip'`, the default when the table omits the key) or stores the bytes
+   * exactly as given (`'keep'`).
+   * @see specs/behaviors/attachments.md#metadata-stripping
+   */
+  readonly metadata: 'strip' | 'keep';
 }
 
 /** A rollup sheet's `[gitsheet.rollup]` (specs/behaviors/rollups.md). */
@@ -550,6 +557,7 @@ function parseConfigEntry(
       maxSize: Number(a['maxSize']),
       types: [...new Set((a['types'] as unknown[]).map(String))],
       maxCount: Number(a['maxCount']),
+      metadata: a['metadata'] === 'keep' ? 'keep' : 'strip',
     };
     Object.assign(config, { attachments: policy });
   }
@@ -2166,33 +2174,44 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
   }
 
+  /**
+   * Stage one attachment. Resolves to the `BlobHandle` of the blob stored:
+   * the given bytes, or on a sheet whose policy strips metadata the stripped
+   * bytes when stripping changed them (specs/behaviors/attachments.md
+   * "What a write stores and reports").
+   */
   async setAttachment(
     record: T | string,
     name: string,
     content: AttachmentContent,
-  ): Promise<void> {
-    await this.setAttachments(record, { [name]: content });
+  ): Promise<BlobHandle> {
+    const stored = await this.setAttachments(record, { [name]: content });
+    return stored[name]!;
   }
 
+  /**
+   * Stage several attachments. Resolves to each name's stored `BlobHandle`
+   * (see `setAttachment`).
+   */
   async setAttachments(
     record: T | string,
     attachments: Record<string, AttachmentContent>,
-  ): Promise<void> {
+  ): Promise<Record<string, BlobHandle>> {
     if (this.#transaction === undefined) {
     await this.#assertWritable();
       this.#checkStrictMode();
       const tx = transactionContext.getStore();
       if (tx !== undefined) {
-        await tx.sheet(this.#name, this.#txDelegateOpts()).setAttachments(record, attachments);
-        return;
+        return tx.sheet(this.#name, this.#txDelegateOpts()).setAttachments(record, attachments);
       }
+      let stored: Record<string, BlobHandle> = {};
       await this.#repo.transact(
         { message: `${this.#name} attachments` },
         async (innerTx) => {
-          await innerTx.sheet(this.#name, this.#txDelegateOpts()).setAttachments(record, attachments);
+          stored = await innerTx.sheet(this.#name, this.#txDelegateOpts()).setAttachments(record, attachments);
         },
       );
-      return;
+      return stored;
     }
     const recordPath = typeof record === 'string' ? record : await this.pathForRecord(record);
     this.#ensureCoreSheetOpened();
@@ -2214,7 +2233,12 @@ export class Sheet<T extends RecordLike = RecordLike> {
               )
             : content.hash;
     }
-    callCore(() => this.#transaction!.coreTx.setAttachments(this.#name, recordPath, map));
+    const placed = callCore(() => this.#transaction!.coreTx.setAttachments(this.#name, recordPath, map));
+    const stored: Record<string, BlobHandle> = {};
+    for (const { name: aName, hash } of placed) {
+      stored[aName] = makeBlobHandle(this.#gitDir, hash, '100644');
+    }
+    return stored;
   }
 
   /**

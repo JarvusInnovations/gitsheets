@@ -321,7 +321,8 @@ test('a sheet policy refuses a mistyped, oversized or surplus attachment at the 
   try {
     writeFileSync(
       join(dir, '.gitsheets/users.toml'),
-      `${CONFIG}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\n`,
+      // metadata kept: these fixtures are signatures, not whole files.
+      `${CONFIG}\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\nmetadata = 'keep'\n`,
     );
     execFileSync('git', ['-C', dir, 'commit', '-q', '-am', 'policy']);
     const png = writeBlob(gitDir, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
@@ -356,6 +357,75 @@ test('a sheet policy refuses a mistyped, oversized or surplus attachment at the 
       tx.setAttachment('users', 'jane', 'a.png', png); // replacing never fails the count
       assert.deepEqual(tx.getAttachments('users', 'jane').map((e) => e.name), ['a.png']);
       tx.finalize();
+    } catch (err) {
+      tx.discard();
+      throw err;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── metadata stripping (specs/behaviors/attachments.md "Metadata stripping") ──
+
+// A JPEG with a comment, an Exif block (little-endian, orientation 6, an
+// ImageDescription) and trailing bytes, all saying "secret place"; and the
+// bytes it strips to: SOI, the minimal big-endian Exif with orientation 6,
+// EOI. Shared with the Python suite (test_merge_and_attachment_policy.py).
+const JPEG_WITH_METADATA = Buffer.from(
+  'ffd8fffe000e73656372657420706c616365ffe1003b45786966000049492a000800000002000e0102000d000000260000001201030001000000060000000000000073656372657420706c61636500ffd973656372657420706c616365',
+  'hex',
+);
+const JPEG_STRIPPED = Buffer.from(
+  'ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9',
+  'hex',
+);
+
+test('a policy strips metadata by default and setAttachment(s) report the stored blob', () => {
+  const { dir, gitDir } = setupRepo();
+  try {
+    writeFileSync(
+      join(dir, '.gitsheets/users.toml'),
+      `${CONFIG}\n[gitsheet.attachments]\nmaxSize = 4096\ntypes = ['image/jpeg']\nmaxCount = 3\n`,
+    );
+    execFileSync('git', ['-C', dir, 'commit', '-q', '-am', 'policy']);
+    const given = writeBlob(gitDir, JPEG_WITH_METADATA);
+    const stripped = gitBlobHash(JPEG_STRIPPED);
+    const tx = CoreTransaction.begin(gitDir, defaultOpts('strip'));
+    try {
+      tx.openSheet('users', '.gitsheets/users.toml', '.', '');
+      tx.prepareUpsert('users', { slug: 'jane' });
+      tx.stageUpsert('users');
+      assert.deepEqual(tx.setAttachment('users', 'jane', 'a.jpg', given), {
+        name: 'a.jpg',
+        hash: stripped,
+        size: JPEG_STRIPPED.length,
+      });
+      assert.deepEqual(tx.setAttachments('users', 'jane', { 'b.jpg': given }), [
+        { name: 'b.jpg', hash: stripped, size: JPEG_STRIPPED.length },
+      ]);
+      assert.equal(tx.getAttachment('users', 'jane', 'a.jpg'), stripped);
+      let err;
+      try {
+        tx.setAttachment('users', 'jane', 'c.jpg', writeBlob(gitDir, JPEG_WITH_METADATA.subarray(0, 10)));
+      } catch (e) {
+        err = e;
+      }
+      assert.equal(err?.code, 'attachment_malformed');
+      assert.equal(err.status, 422);
+      assert.equal(err.gitsheetsClass, 'ValidationError');
+      assert.deepEqual(err.issues, [
+        {
+          path: ['c.jpg'],
+          message: 'c.jpg: cannot strip metadata: segment at byte 2 runs past the end of the file',
+          source: 'attachment',
+          code: 'metadata',
+          record: 'jane',
+        },
+      ]);
+      const result = tx.finalize();
+      const stored = execFileSync('git', ['-C', dir, 'cat-file', 'blob', `${result.commitHash}:users/jane/a.jpg`]);
+      assert.ok(stored.equals(JPEG_STRIPPED));
     } catch (err) {
       tx.discard();
       throw err;

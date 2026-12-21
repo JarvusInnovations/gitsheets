@@ -2,7 +2,7 @@ import { isAbsolute, join } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 
 import { AxiError } from 'axi-sdk-js';
-import { NotFoundError } from 'gitsheets';
+import { NotFoundError, type BlobHandle } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -274,6 +274,7 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
 
   const commitMessage = message ?? `${sheetName} setAttachment ${name} on ${path}`;
   let commitHash = '';
+  let stored: BlobHandle | undefined;
   try {
     const result = await repo.transact(
       { message: commitMessage },
@@ -282,7 +283,7 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
           sheetName,
           prefix !== undefined ? { prefix } : {},
         );
-        await txSheet.setAttachment(path, name!, content);
+        stored = await txSheet.setAttachment(path, name!, content);
       },
     );
     commitHash = result.commitHash ?? '';
@@ -290,18 +291,23 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
     throw translateError(error);
   }
 
-  // Re-open the sheet to look up the new attachment hash — the `sheet`
-  // handle above is bound to the pre-commit tree.
-  let newHash = '';
-  try {
-    const fresh = await repo.openSheet(
-      sheetName,
-      prefix !== undefined ? { prefix } : {},
-    );
-    const created = await fresh.getAttachment(path, name!);
-    newHash = created?.hash ?? '';
-  } catch {
-    // not fatal — agent has the commit hash already
+  // The hash and size reported are the stored blob's: under a policy that
+  // strips metadata they are the stripped bytes' (specs/api/axi.md
+  // "attachment").
+  const blob = stored!;
+  const stripped = blob.size !== content.length || !(await blob.read()).equals(content);
+  const strippedFields = stripped ? { metadata: 'stripped', given_bytes: content.length } : {};
+  if (existing && existing.hash === blob.hash) {
+    return renderObject({
+      result: 'no-op',
+      sheet: sheetName,
+      record: path,
+      name,
+      hash: blob.hash,
+      bytes: blob.size,
+      ...strippedFields,
+      reason: 'attachment bytes already match after stripping metadata',
+    });
   }
 
   return renderObject({
@@ -309,8 +315,9 @@ async function attachmentSet(args: string[], ctx: GitsheetsContext): Promise<str
     sheet: sheetName,
     record: path,
     name,
-    hash: newHash,
-    bytes: content.length,
+    hash: blob.hash,
+    bytes: blob.size,
+    ...strippedFields,
     commit: commitHash,
   });
 }

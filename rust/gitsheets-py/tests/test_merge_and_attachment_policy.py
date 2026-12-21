@@ -114,7 +114,19 @@ def test_a_dangling_combination_is_refused_and_the_dry_run_reports_it(repo):
     assert _git(["rev-parse", "main"], cwd=repo) == ours
 
 
-POLICY = "[gitsheet]\nroot = 'users'\npath = '${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\n"
+# metadata kept: the refusal fixtures are signatures, not whole files.
+POLICY = "[gitsheet]\nroot = 'users'\npath = '${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 16\ntypes = ['image/png']\nmaxCount = 1\nmetadata = 'keep'\n"
+
+# Mirrored from test_cross_binding.py: a JPEG with "secret place" metadata and
+# Exif orientation 6, and what it strips to.
+JPEG_WITH_METADATA = bytes.fromhex(
+    "ffd8fffe000e73656372657420706c616365ffe1003b45786966000049492a000800000002000e0102000d"
+    "000000260000001201030001000000060000000000000073656372657420706c61636500ffd973656372"
+    "657420706c616365"
+)
+JPEG_STRIPPED = bytes.fromhex(
+    "ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9"
+)
 
 
 @pytest.fixture()
@@ -169,3 +181,39 @@ def test_a_malformed_policy_is_config_invalid(policy_repo):
             tx.open_sheet("users", ".gitsheets/users.toml", ".", "")
     assert e.value.code == "config_invalid"
     assert "gitsheet.attachments.maxCount must be a positive integer" in str(e.value)
+
+
+def _policy(gd, metadata_line):
+    d = os.path.dirname(gd)
+    _write(d, {".gitsheets/users.toml": POLICY.replace("maxSize = 16", "maxSize = 4096")
+               .replace("'image/png'", "'image/jpeg'").replace("metadata = 'keep'\n", metadata_line)})
+    _git(["commit", "-q", "-am", "jpeg policy"], cwd=d)
+
+
+def test_a_policy_strips_metadata_by_default_and_returns_the_stored_hash(policy_repo):
+    gd = policy_repo
+    _policy(gd, "")
+    given = gitsheets.write_blob(gd, JPEG_WITH_METADATA)
+    with gitsheets.transact(gd, "strip", 1_700_000_000, author=("J", "j@x.org"), branch="refs/heads/main") as tx:
+        tx.open_sheet("users", ".gitsheets/users.toml", ".", "")
+        tx.upsert("users", {"slug": "jane"})
+        stored = tx.set_attachments("users", "jane", {"a.jpg": given})
+        assert stored == {"a.jpg": gitsheets.write_blob(gd, JPEG_STRIPPED)}
+        assert stored["a.jpg"] != given
+        assert tx.get_attachment("users", "jane", "a.jpg") == stored["a.jpg"]
+        with pytest.raises(gitsheets.ValidationError) as e:
+            tx.set_attachment("users", "jane", "b.jpg", gitsheets.write_blob(gd, JPEG_WITH_METADATA[:10]))
+        assert (e.value.code, e.value.status) == ("attachment_malformed", 422)
+        assert e.value.issues[0]["code"] == "metadata"
+        assert e.value.issues[0]["path"] == ["b.jpg"]
+    assert gitsheets.blob_read(gd, stored["a.jpg"]) == JPEG_STRIPPED
+
+
+def test_metadata_keep_stores_the_given_bytes(policy_repo):
+    gd = policy_repo
+    _policy(gd, "metadata = 'keep'\n")
+    given = gitsheets.write_blob(gd, JPEG_WITH_METADATA)
+    with gitsheets.transact(gd, "keep", 1_700_000_000, author=("J", "j@x.org"), branch="refs/heads/main") as tx:
+        tx.open_sheet("users", ".gitsheets/users.toml", ".", "")
+        tx.upsert("users", {"slug": "jane"})
+        assert tx.set_attachment("users", "jane", "a.jpg", given) == given

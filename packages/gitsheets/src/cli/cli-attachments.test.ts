@@ -166,7 +166,7 @@ describe('CLI upsert --attachment under an attachment policy', () => {
     await mkdir(join(h.path, '.gitsheets'), { recursive: true });
     await writeFile(
       join(h.path, '.gitsheets', 'users.toml'),
-      `[gitsheet]\nroot = 'users'\npath = '\${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 64\ntypes = ['image/png']\nmaxCount = 1\n`,
+      `[gitsheet]\nroot = 'users'\npath = '\${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 64\ntypes = ['image/png']\nmaxCount = 1\nmetadata = 'keep'\n`,
     );
     await h.git('add', '.gitsheets/');
     await h.git('commit', '-m', 'add users sheet');
@@ -195,5 +195,53 @@ describe('CLI upsert --attachment under an attachment policy', () => {
     code = await main(['--git-dir', h.gitDir, 'upsert', 'users', '{"slug":"jane"}', '--attachment', `a.png=${png}`]);
     ok.restore();
     expect(code).toBe(0);
+  });
+});
+
+describe('CLI upsert --attachment under a policy that strips metadata', () => {
+  // Shared with sheet-attachment-metadata.test.ts.
+  const JPEG_WITH_METADATA = Buffer.from(
+    'ffd8fffe000e73656372657420706c616365ffe1003b45786966000049492a000800000002000e0102000d000000260000001201030001000000060000000000000073656372657420706c61636500ffd973656372657420706c616365',
+    'hex',
+  );
+  const JPEG_STRIPPED = Buffer.from(
+    'ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9',
+    'hex',
+  );
+
+  it('stores the stripped bytes and says so once on stderr', async () => {
+    const h = await testRepo({ withInitialCommit: true });
+    handles.push(h);
+    await mkdir(join(h.path, '.gitsheets'), { recursive: true });
+    await writeFile(
+      join(h.path, '.gitsheets', 'users.toml'),
+      `[gitsheet]\nroot = 'users'\npath = '\${{ slug }}'\n\n[gitsheet.attachments]\nmaxSize = 4096\ntypes = ['image/jpeg']\nmaxCount = 2\n`,
+    );
+    await h.git('add', '.gitsheets/');
+    await h.git('commit', '-m', 'add users sheet');
+    const photo = join(h.path, 'photo.jpg');
+    await writeFile(photo, JPEG_WITH_METADATA);
+    const clean = join(h.path, 'clean.jpg');
+    await writeFile(clean, JPEG_STRIPPED);
+
+    const errs: string[] = [];
+    const origErr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((c: string | Uint8Array): boolean => { errs.push(String(c)); return true; }) as typeof process.stderr.write;
+    const out = captureStdout();
+    let code: number;
+    try {
+      code = await main(['--git-dir', h.gitDir, 'upsert', 'users', '{"slug":"jane"}', '--attachment', `a.jpg=${photo}`, '--attachment', `b.jpg=${clean}`]);
+    } finally {
+      process.stderr.write = origErr;
+    }
+    const stdout = out.restore();
+    expect(code).toBe(0);
+    expect(stdout).toContain('+ jane/a.jpg\n');
+    expect(stdout).toContain('+ jane/b.jpg\n');
+    const stored = (await h.git('rev-parse', 'HEAD:users/jane/a.jpg')).stdout.trim();
+    expect(errs).toEqual([
+      `gitsheets: jane/a.jpg: metadata stripped, stored ${JPEG_STRIPPED.length} bytes as ${stored} (given ${JPEG_WITH_METADATA.length} bytes)\n`,
+    ]);
+    expect((await h.git('rev-parse', 'HEAD:users/jane/b.jpg')).stdout.trim()).toBe(stored);
   });
 });

@@ -206,6 +206,29 @@ pub struct AttachmentPolicy {
     /// `maxCount`: the most attachments a write that adds one may leave a
     /// record with.
     pub max_count: u64,
+    /// `metadata`: whether a write strips the attachment's metadata
+    /// (`specs/behaviors/attachments.md` "Metadata stripping"). Absent in the
+    /// table: [`AttachmentMetadata::Strip`].
+    pub metadata: AttachmentMetadata,
+}
+
+/// The `metadata` key of `[gitsheet.attachments]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AttachmentMetadata {
+    /// Remove metadata blocks before storing (the default).
+    #[default]
+    Strip,
+    /// Store the bytes exactly as given.
+    Keep,
+}
+
+impl AttachmentMetadata {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttachmentMetadata::Strip => "strip",
+            AttachmentMetadata::Keep => "keep",
+        }
+    }
 }
 
 /// A parsed `[gitsheet.rollup]` table: the source sheet and the aggregates
@@ -396,7 +419,8 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
     })
 }
 
-/// Parse `[gitsheet.attachments]` strictly: every key required, no other
+/// Parse `[gitsheet.attachments]` strictly: `maxSize`, `types` and
+/// `maxCount` required, `metadata` optional (`"strip"` or `"keep"`), no other
 /// key, positive integers, a non-empty `types` from the type table
 /// (`specs/behaviors/attachments.md` "Attachment policy").
 fn parse_attachment_policy(raw: &Value, source: &str) -> Result<AttachmentPolicy> {
@@ -406,12 +430,18 @@ fn parse_attachment_policy(raw: &Value, source: &str) -> Result<AttachmentPolicy
     let table = as_table(raw)
         .ok_or_else(|| invalid(" must be a table with maxSize, types and maxCount".into()))?;
     for key in table.keys() {
-        if !matches!(key.as_str(), "maxSize" | "types" | "maxCount") {
+        if !matches!(key.as_str(), "maxSize" | "types" | "maxCount" | "metadata") {
             return Err(invalid(format!(
-                " has unknown key {key:?} — expected maxSize, types and maxCount"
+                " has unknown key {key:?} — expected maxSize, types, maxCount and optionally metadata"
             )));
         }
     }
+    let metadata = match table.get("metadata") {
+        None => AttachmentMetadata::Strip,
+        Some(Value::String(v)) if v == "strip" => AttachmentMetadata::Strip,
+        Some(Value::String(v)) if v == "keep" => AttachmentMetadata::Keep,
+        Some(_) => return Err(invalid(".metadata must be \"strip\" or \"keep\"".into())),
+    };
     let positive = |key: &str| -> Result<u64> {
         match table.get(key) {
             None => Err(invalid(format!(".{key} is required"))),
@@ -453,6 +483,7 @@ fn parse_attachment_policy(raw: &Value, source: &str) -> Result<AttachmentPolicy
         max_size,
         types,
         max_count,
+        metadata,
     })
 }
 
@@ -632,6 +663,8 @@ mod tests {
         let p = c.attachments.unwrap();
         assert_eq!(p.max_size, 5_242_880);
         assert_eq!(p.max_count, 6);
+        // Absent `metadata` is strip: a policy is private by default.
+        assert_eq!(p.metadata, AttachmentMetadata::Strip);
         assert_eq!(
             p.types,
             vec![
@@ -640,6 +673,26 @@ mod tests {
                 AttachmentType::Webp
             ]
         );
+    }
+
+    #[test]
+    fn attachment_metadata_is_strip_or_keep() {
+        for (v, want) in [
+            ("'strip'", AttachmentMetadata::Strip),
+            ("'keep'", AttachmentMetadata::Keep),
+        ] {
+            let c = cfg(&format!("{POLICY}metadata = {v}\n")).unwrap();
+            assert_eq!(c.attachments.unwrap().metadata, want, "{v}");
+        }
+        for v in ["'Strip'", "'remove'", "''", "true", "1", "['strip']"] {
+            let err = cfg(&format!("{POLICY}metadata = {v}\n")).unwrap_err();
+            assert_eq!(err.code(), "config_invalid", "{v}");
+            assert_eq!(
+                err.message(),
+                ".gitsheets/test.toml: gitsheet.attachments.metadata must be \"strip\" or \"keep\"",
+                "{v}"
+            );
+        }
     }
 
     #[test]

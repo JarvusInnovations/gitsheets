@@ -36,10 +36,13 @@ use std::collections::HashMap;
 
 use holo_tree::{Context, MutableTree};
 
+use crate::attachment_strip;
 use crate::canonical;
 use crate::codec;
 use crate::collator;
-use crate::config::{self, AttachmentPolicy, AttachmentType, SheetConfig, SortRule};
+use crate::config::{
+    self, AttachmentMetadata, AttachmentPolicy, AttachmentType, SheetConfig, SortRule,
+};
 use crate::contract;
 use crate::engine::{Engine, SnippetError, SnippetHandle};
 use crate::error::{Error, IssueSource, Result, ValidationIssue};
@@ -108,6 +111,16 @@ enum SortKind {
     /// engine; relational directives use JS `<`/`>` (code-unit, deterministic
     /// across boa and V8) rather than locale collation.
     Engine(SnippetHandle),
+}
+
+/// One attachment as [`Sheet::set_attachments`] stored it: the blob placed
+/// (the stripped bytes when a policy stripped them, otherwise the given
+/// blob) and its size in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredAttachment {
+    pub name: String,
+    pub hash: String,
+    pub size: u64,
 }
 
 /// A compiled sheet handle.
@@ -599,25 +612,36 @@ impl Sheet {
     /// Stage attachments for a record *(mutating)*: place each `(name, blobHash)`
     /// at `<base>/<recordPath>/<name>` in the transaction's live tree. The blob
     /// must already exist in the ODB (write it with
-    /// [`crate::record::write_blob`]); the hash is content-addressed, so the
-    /// placed bytes are exactly the written bytes. An existing attachment of the
-    /// same name is overwritten. Matches `Sheet.setAttachments`.
+    /// [`crate::record::write_blob`]). An existing attachment of the same name
+    /// is overwritten. Matches `Sheet.setAttachments`.
     ///
     /// On a sheet with an attachment policy the whole call is checked first
     /// and refused before anything is staged
-    /// (`specs/behaviors/attachments.md` "Attachment policy").
+    /// (`specs/behaviors/attachments.md` "Attachment policy"); under
+    /// `metadata = "strip"` an attachment whose stripped bytes differ is
+    /// written as a new blob and that blob is placed ("Metadata stripping").
+    /// Returns what was stored, per name, in call order.
     pub fn set_attachments(
         &mut self,
         ctx: &Context<'_>,
         tree: &mut MutableTree,
         record_path: &str,
         attachments: &[(String, String)],
-    ) -> Result<()> {
+    ) -> Result<Vec<StoredAttachment>> {
         self.ensure_writable()?;
+        let mut placed: Vec<(String, String)> = attachments.to_vec();
         if let Some(policy) = self.config.attachments.clone() {
-            self.check_attachment_policy(ctx, tree, record_path, attachments, &policy)?;
+            let stripped =
+                self.check_attachment_policy(ctx, tree, record_path, attachments, &policy)?;
+            // Written only once the whole call passed, so a refused call
+            // leaves no stripped blob behind.
+            for (slot, bytes) in placed.iter_mut().zip(stripped) {
+                if let Some(bytes) = bytes {
+                    slot.1 = record::write_blob(ctx.repo, &bytes)?;
+                }
+            }
         }
-        for (name, blob_hash) in attachments {
+        for (name, blob_hash) in &placed {
             let full = self.attachment_path(record_path, name);
             // Place the already-written blob at `full` by hash — holo-tree's
             // `write_child_hash` validates existence + blob-kind from the object
@@ -628,13 +652,20 @@ impl Sheet {
                 .map_err(record::map_ht)?;
         }
         self.index_cache = None;
-        Ok(())
+        let mut stored = Vec::with_capacity(placed.len());
+        for (name, hash) in placed {
+            let size = record::blob_header(ctx.repo, &hash)?.map_or(0, |(_, size)| size);
+            stored.push(StoredAttachment { name, hash, size });
+        }
+        Ok(stored)
     }
 
     /// Check one `set_attachments` call against the sheet's policy, in the
     /// order given: type by extension, size from the object header, the
-    /// type's leading bytes; then the count for the whole call. The first
-    /// failure is the error (`ValidationError`, one issue).
+    /// type's leading bytes, and (under `metadata = "strip"`) the strip; then
+    /// the count for the whole call. The first failure is the error
+    /// (`ValidationError`, one issue). Returns, per attachment, the stripped
+    /// bytes when stripping changed them.
     fn check_attachment_policy(
         &self,
         ctx: &Context<'_>,
@@ -642,7 +673,7 @@ impl Sheet {
         record_path: &str,
         attachments: &[(String, String)],
         policy: &AttachmentPolicy,
-    ) -> Result<()> {
+    ) -> Result<Vec<Option<Vec<u8>>>> {
         let refuse = |name: &str, key: &str, message: String| -> (String, Vec<ValidationIssue>) {
             let full = format!("{}/{record_path}: {message}", self.name);
             let issue = ValidationIssue {
@@ -663,6 +694,7 @@ impl Sheet {
             .map(|t| t.mime())
             .collect::<Vec<_>>()
             .join(", ");
+        let mut stripped = Vec::with_capacity(attachments.len());
         for (name, blob_hash) in attachments {
             let typed = AttachmentType::from_name(name);
             let Some(kind) = typed.filter(|t| policy.types.contains(t)) else {
@@ -676,6 +708,7 @@ impl Sheet {
             };
             // A hash with no blob behind it is left to staging, which refuses it.
             let Some((_, size)) = record::blob_header(ctx.repo, blob_hash)? else {
+                stripped.push(None);
                 continue;
             };
             if size > policy.max_size {
@@ -695,6 +728,20 @@ impl Sheet {
                 );
                 return Err(Error::AttachmentTypeRefused { message, issues });
             }
+            stripped.push(match policy.metadata {
+                AttachmentMetadata::Keep => None,
+                AttachmentMetadata::Strip => match attachment_strip::strip(kind, &bytes) {
+                    Ok(out) => (out != bytes).then_some(out),
+                    Err(malformed) => {
+                        let (message, issues) = refuse(
+                            name,
+                            "metadata",
+                            format!("{name}: cannot strip metadata: {malformed}"),
+                        );
+                        return Err(Error::AttachmentMalformed { message, issues });
+                    }
+                },
+            });
         }
         let existing: Vec<String> = self
             .get_attachments(ctx, tree, record_path)?
@@ -722,7 +769,7 @@ impl Sheet {
                 return Err(Error::AttachmentCountExceeded { message, issues });
             }
         }
-        Ok(())
+        Ok(stripped)
     }
 
     /// The blob-hash map of a record's attachments (`name → hash`), sorted by
@@ -1851,8 +1898,19 @@ sort = false
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
     /// A people sheet with `[gitsheet.attachments]` (maxSize 16, png + jpeg,
-    /// maxCount 2) and the record jane staged.
+    /// maxCount 2, metadata kept: these fixtures are signatures, not files)
+    /// and the record jane staged.
     fn policy_sheet(repo: &gix::Repository) -> (MutableTree, Sheet) {
+        policy_sheet_with(repo, 16, Some("keep"))
+    }
+
+    /// [`policy_sheet`] with its own `maxSize` and `metadata` (`None`: the
+    /// key is absent).
+    fn policy_sheet_with(
+        repo: &gix::Repository,
+        max_size: i64,
+        metadata: Option<&str>,
+    ) -> (MutableTree, Sheet) {
         let mut cfg = config("${{ slug }}", "people");
         let Value::Table(top) = &mut cfg else {
             unreachable!()
@@ -1861,12 +1919,15 @@ sort = false
             unreachable!()
         };
         let mut pol = IndexMap::new();
-        pol.insert("maxSize".to_string(), Value::Integer(16));
+        pol.insert("maxSize".to_string(), Value::Integer(max_size));
         pol.insert(
             "types".to_string(),
             Value::Array(vec![s("image/png"), s("image/jpeg")]),
         );
         pol.insert("maxCount".to_string(), Value::Integer(2));
+        if let Some(m) = metadata {
+            pol.insert("metadata".to_string(), s(m));
+        }
         gs.insert("attachments".to_string(), Value::Table(pol));
         let mut tree = tree_with_config(&tctx(repo), cfg);
         let mut sheet = open(&tctx(repo), &mut tree);
@@ -1884,7 +1945,9 @@ sort = false
             .iter()
             .map(|(n, b)| (n.to_string(), crate::record::write_blob(repo, b).unwrap()))
             .collect();
-        sheet.set_attachments(&tctx(repo), tree, "jane", &items)
+        sheet
+            .set_attachments(&tctx(repo), tree, "jane", &items)
+            .map(|_| ())
     }
 
     fn names(sheet: &Sheet, repo: &gix::Repository, tree: &mut MutableTree) -> Vec<String> {
@@ -2032,6 +2095,148 @@ sort = false
         assert_eq!(names(&sheet, &repo, &mut tree), vec!["a.png", "b.png"]);
     }
 
+    // ── metadata stripping (specs/behaviors/attachments.md "Metadata stripping")
+
+    /// A JPEG with a comment, an Exif block holding orientation 6, and
+    /// trailing bytes; and the bytes it strips to.
+    fn jpeg_with_metadata() -> (Vec<u8>, Vec<u8>) {
+        let exif = [
+            &[0xFF, 0xE1, 0x00, 0x22][..],
+            b"Exif\0\0",
+            &crate::attachment_strip::minimal_exif(6),
+        ]
+        .concat();
+        let input = [
+            &[0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x0E][..],
+            b"secret place",
+            &exif,
+            &[0xFF, 0xD9],
+            b"secret place",
+        ]
+        .concat();
+        let stripped = [&[0xFF, 0xD8][..], &exif, &[0xFF, 0xD9]].concat();
+        (input, stripped)
+    }
+
+    fn blob_bytes(repo: &gix::Repository, hash: &str) -> Vec<u8> {
+        crate::record::read_blob_bytes(repo, crate::record::parse_oid(hash).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn policy_strips_metadata_by_default_and_reports_the_stored_blob() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet_with(&repo, 4096, None);
+        let (input, stripped) = jpeg_with_metadata();
+        let given = crate::record::write_blob(&repo, &input).unwrap();
+        let stored = sheet
+            .set_attachments(
+                &tctx(&repo),
+                &mut tree,
+                "jane",
+                &[("a.jpg".into(), given.clone())],
+            )
+            .unwrap();
+        let want = crate::record::write_blob(&repo, &stripped).unwrap();
+        assert_ne!(want, given);
+        assert_eq!(
+            stored,
+            vec![StoredAttachment {
+                name: "a.jpg".into(),
+                hash: want.clone(),
+                size: stripped.len() as u64
+            }]
+        );
+        let placed = sheet
+            .get_attachment(&tctx(&repo), &mut tree, "jane", "a.jpg")
+            .unwrap();
+        assert_eq!(placed.as_deref(), Some(want.as_str()));
+        assert_eq!(blob_bytes(&repo, &want), stripped);
+        // The given blob is left as it was.
+        assert_eq!(blob_bytes(&repo, &given), input);
+        // Writing the original again, or the stripped bytes, stores the same blob.
+        for bytes in [&input, &stripped] {
+            let h = crate::record::write_blob(&repo, bytes).unwrap();
+            let again = sheet
+                .set_attachments(&tctx(&repo), &mut tree, "jane", &[("a.jpg".into(), h)])
+                .unwrap();
+            assert_eq!(again[0].hash, want);
+        }
+    }
+
+    #[test]
+    fn policy_keep_and_no_policy_store_the_given_bytes() {
+        let (_d, repo) = temp_repo();
+        let (input, _) = jpeg_with_metadata();
+        let truncated = &input[..5];
+        let (mut tree, mut sheet) = policy_sheet_with(&repo, 4096, Some("keep"));
+        for bytes in [&input[..], truncated] {
+            let given = crate::record::write_blob(&repo, bytes).unwrap();
+            let stored = sheet
+                .set_attachments(
+                    &tctx(&repo),
+                    &mut tree,
+                    "jane",
+                    &[("a.jpg".into(), given.clone())],
+                )
+                .unwrap();
+            assert_eq!(
+                stored[0].hash, given,
+                "keep stores verbatim, malformed or not"
+            );
+            assert_eq!(stored[0].size, bytes.len() as u64);
+        }
+        let mut tree = tree_with_config(&tctx(&repo), config("${{ slug }}", "people"));
+        let mut plain = open(&tctx(&repo), &mut tree);
+        stage_record(&mut plain, &tctx(&repo), &mut tree, "jane");
+        let given = crate::record::write_blob(&repo, &input).unwrap();
+        let stored = plain
+            .set_attachments(
+                &tctx(&repo),
+                &mut tree,
+                "jane",
+                &[("a.jpg".into(), given.clone())],
+            )
+            .unwrap();
+        assert_eq!(stored[0].hash, given, "no table stores verbatim");
+    }
+
+    #[test]
+    fn policy_refuses_a_file_it_cannot_strip_before_the_next_attachments_checks() {
+        let (_d, repo) = temp_repo();
+        let (mut tree, mut sheet) = policy_sheet_with(&repo, 4096, None);
+        let (input, _) = jpeg_with_metadata();
+        let truncated = &input[..10];
+        let err = try_attach(
+            &mut sheet,
+            &repo,
+            &mut tree,
+            &[("ok.jpg", &input), ("bad.jpg", truncated), ("c.gif", PNG)],
+        )
+        .unwrap_err();
+        assert_eq!((err.code(), err.status()), ("attachment_malformed", 422));
+        assert_eq!(err.class().as_str(), "ValidationError");
+        let issue = &err.issues()[0];
+        assert_eq!(issue.path, vec!["bad.jpg".to_string()]);
+        assert_eq!(issue.code.as_deref(), Some("metadata"));
+        assert_eq!(issue.source, IssueSource::Attachment);
+        assert_eq!(
+            issue.message,
+            "bad.jpg: cannot strip metadata: segment at byte 2 runs past the end of the file"
+        );
+        assert_eq!(err.message(), format!("people/jane: {}", issue.message));
+        assert!(names(&sheet, &repo, &mut tree).is_empty(), "nothing staged");
+    }
+
+    #[test]
+    fn policy_max_size_is_measured_on_the_given_bytes() {
+        let (_d, repo) = temp_repo();
+        let (input, stripped) = jpeg_with_metadata();
+        let (mut tree, mut sheet) = policy_sheet_with(&repo, stripped.len() as i64, None);
+        let err = try_attach(&mut sheet, &repo, &mut tree, &[("a.jpg", &input)]).unwrap_err();
+        assert_eq!(err.code(), "attachment_too_large");
+        try_attach(&mut sheet, &repo, &mut tree, &[("a.jpg", &stripped)]).unwrap();
+    }
+
     #[test]
     fn existing_attachments_past_a_policy_stay_and_can_be_replaced() {
         // Three attachments written with no policy; then a policy of two.
@@ -2080,12 +2285,28 @@ sort = false
 
         let avatar_hash = crate::record::write_blob(&repo, b"AVATAR-BYTES").unwrap();
         let cover_hash = crate::record::write_blob(&repo, b"COVER-BYTES").unwrap();
-        sheet
+        let stored = sheet
             .set_attachments(&tctx(&repo), &mut tree, "jane", &[
                 ("avatar.jpg".into(), avatar_hash.clone()),
                 ("cover.png".into(), cover_hash.clone()),
             ])
             .unwrap();
+        // No policy: what was stored is what was given.
+        assert_eq!(
+            stored,
+            vec![
+                StoredAttachment {
+                    name: "avatar.jpg".into(),
+                    hash: avatar_hash.clone(),
+                    size: 12
+                },
+                StoredAttachment {
+                    name: "cover.png".into(),
+                    hash: cover_hash.clone(),
+                    size: 11
+                },
+            ]
+        );
 
         let got = sheet.get_attachments(&tctx(&repo), &mut tree, "jane").unwrap().unwrap();
         assert_eq!(

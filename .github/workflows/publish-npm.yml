@@ -26,24 +26,46 @@ jobs:
           VERSION="${SOURCE_TAG#v}"
           npm version --no-git-tag-version -w gitsheets "$VERSION"
           npm version --no-git-tag-version -w gitsheets-axi "$VERSION"
+          npm version --no-git-tag-version -w gitsheets-api "$VERSION"
 
-      - name: Pin gitsheets-axi → gitsheets dep range
+      - name: Pin gitsheets-axi and gitsheets-api → gitsheets dep range
         run: |
           set -e
           SOURCE_TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${SOURCE_TAG#v}"
-          # gitsheets-axi declares `"gitsheets": "*"` so the workspace symlink
-          # resolves during development. At publish time, pin it to the exact
-          # matching minor — lockstep with gitsheets means `gitsheets-axi@1.3.x`
-          # always wants `gitsheets@^1.3.0`.
-          MINOR_RANGE="^${VERSION%%-*}"
-          node -e "
-            const fs = require('fs');
-            const p = require('./packages/gitsheets-axi/package.json');
-            p.dependencies.gitsheets = '$MINOR_RANGE';
-            fs.writeFileSync('./packages/gitsheets-axi/package.json', JSON.stringify(p, null, 2) + '\n');
-          "
-          cat packages/gitsheets-axi/package.json | grep gitsheets
+          # gitsheets-axi and gitsheets-api declare `"gitsheets": "*"` so the workspace symlink
+          # resolves during development. At publish time, pin it: lockstep with
+          # gitsheets means `gitsheets-axi@1.3.x` always wants `gitsheets@^1.3.0`.
+          # A pre-release pins the exact same version: no caret range admits a
+          # pre-release (`^2.19.0` does not match `2.19.0-rc.1`), so a range
+          # would install a published release beside it, or nothing at all
+          # before that release exists (specs/behaviors/distribution.md).
+          case "$VERSION" in
+            *-*) GITSHEETS_RANGE="$VERSION" ;;
+            *)   GITSHEETS_RANGE="^$VERSION" ;;
+          esac
+          for PKG in gitsheets-axi gitsheets-api; do
+            node -e "
+              const fs = require('fs');
+              const p = require('./packages/$PKG/package.json');
+              p.dependencies.gitsheets = '$GITSHEETS_RANGE';
+              fs.writeFileSync('./packages/$PKG/package.json', JSON.stringify(p, null, 2) + '\n');
+            "
+            grep '"gitsheets"' packages/$PKG/package.json
+          done
+
+      # A pre-release version (2.18.0-rc.1) must not become `latest`. npm 11
+      # refuses to publish one without an explicit dist-tag, and npm 10 would
+      # move `latest` to it. Pre-releases go to `next`.
+      - name: Choose the npm dist-tag
+        run: |
+          set -e
+          SOURCE_TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${SOURCE_TAG#v}"
+          case "$VERSION" in
+            *-*) echo "NPM_DIST_TAG=next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+          esac
 
       - run: npm ci
 
@@ -59,7 +81,10 @@ jobs:
         run: npm test
 
       - name: Publish gitsheets
-        run: npm publish --provenance --access public -w gitsheets
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets
 
       - name: Publish gitsheets-axi
-        run: npm publish --provenance --access public -w gitsheets-axi
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets-axi
+
+      - name: Publish gitsheets-api
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG" -w gitsheets-api

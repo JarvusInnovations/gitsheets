@@ -34,22 +34,24 @@ Concrete v1.0 ship list lives across [GitHub issues #128–#141 in the 1.0.0 mil
 ### What we deliberately don't use
 
 - **A custom query language.** Records are TOML files; queries are async iterators with in-memory equality predicates. Consumers needing richer filtering iterate and filter in their own code.
-- **A built-in HTTP server.** The pre-v1.0 `backend/server.js` is removed. Consumers building APIs around gitsheets build their own HTTP layer.
+- **An HTTP server in the library.** The pre-v1.0 `backend/server.js` is removed, and the `gitsheets` package carries no HTTP code. HTTP is a separate package, `gitsheets-api` ([api/http.md](api/http.md)), below; a consumer may still build its own layer on the library.
 - **Built-in full-text search.** Out of scope — consumers can build SQLite FTS / Meilisearch / etc. on top.
 - **Migration framework.** Schema migrations are one-off scripts that commit to the data repo. Don't generalize.
 - **An ORM-style models layer.** `Sheet<T>` is generic over the consumer's record type — no class-based ActiveRecord layer.
 
 ## Packaging
 
-- **Two JS packages, published in lockstep on `v*`:**
+- **Three JS packages, published in lockstep on `v*`:**
   - **`gitsheets`** — library + `git sheet` CLI in one. One `package.json`, one set of dependencies. Splitting into `@gitsheets/core` + `@gitsheets/cli` is deferred until there's a reason.
   - **`gitsheets-axi`** — the agent-facing companion CLI ([api/axi.md](api/axi.md), [#170](https://github.com/JarvusInnovations/gitsheets/issues/170)), a consumer of the `gitsheets` library. `publish-npm.yml` stamps both with the tag's version and pins `gitsheets-axi`'s `gitsheets` dependency to `^<version>` at publish time.
+  - **`gitsheets-api`** — the HTTP face ([api/http.md](api/http.md)): a Fastify plugin over the `gitsheets` library (`fastify` `^5` as a peer dependency), with a local backend, Node and Vite adapters, a client, and a standalone `gitsheets-api serve`. A consumer of the library like `gitsheets-axi`, published unscoped and stamped the same way. Released in lockstep because its error codes, config tables and attachment layout are the library's and must not drift from them; the `gitsheets` package stays free of HTTP.
   - The native addon (`@gitsheets/core-napi` + platform packages) and the Python binding ship on their own tracks ([behaviors/distribution.md](behaviors/distribution.md)).
-- **npm workspaces monorepo.** The repo root is a private workspaces shell (`{"workspaces": ["packages/*"], "private": true}`); the published packages live at `packages/gitsheets/` and `packages/gitsheets-axi/`. Sibling packages are added without churning the published surface — `gitsheets` keeps its name, contents, and import paths.
+- **npm workspaces monorepo.** The repo root is a private workspaces shell (`{"workspaces": ["packages/*"], "private": true}`); the published packages live at `packages/gitsheets/`, `packages/gitsheets-axi/`, and `packages/gitsheets-api/`. Sibling packages are added without churning the published surface — `gitsheets` keeps its name, contents, and import paths.
 - **Entry points:**
   - `import { ... } from 'gitsheets'` → public library exports
   - `bin/gitsheets` (also installed as `git-sheet` for the `git sheet <cmd>` invocation)
   - `gitsheets-axi` (from the `gitsheets-axi` package)
+  - `import { ... } from 'gitsheets-api'` (and `gitsheets-api/node`, `/vite`, `/client`), plus the `gitsheets-api` bin (from the `gitsheets-api` package)
 - **Published artifacts:** built `dist/`, type definitions, source maps. No source TypeScript in the published package.
 
 ## Repository layout
@@ -73,10 +75,11 @@ gitsheets/
 │   │   ├── package.json
 │   │   ├── tsconfig.json
 │   │   └── vitest.config.ts
-│   └── gitsheets-axi/            # the agent-facing CLI (published in lockstep)
-│       ├── src/                  # cli.ts, commands/, output/ (TOON), errors.ts
-│       ├── bin/                  # gitsheets-axi entry shim
-│       └── test/
+│   ├── gitsheets-axi/            # the agent-facing CLI (published in lockstep)
+│   │   ├── src/                  # cli.ts, commands/, output/ (TOON), errors.ts
+│   │   ├── bin/                  # gitsheets-axi entry shim
+│   │   └── test/
+│   └── gitsheets-api/            # the HTTP face (published in lockstep)
 ├── rust/                         # the Rust engine + language bindings
 │   ├── gitsheets-core/           # the bytes-authority engine crate
 │   ├── gitsheets-napi/           # napi-rs binding → @gitsheets/core-napi (Node)
@@ -112,7 +115,7 @@ These belong to the Rust `gitsheets-core` engine (the bytes-authority) and are s
 
 ## Distribution
 
-- **npm:** `gitsheets` and `gitsheets-axi` (lockstep, `v*`), `@gitsheets/core-napi` + platform packages (`core-napi-v*`). **PyPI:** `gitsheets` (`py-v*`). Tracks and version-source rules: [behaviors/distribution.md](behaviors/distribution.md).
+- **npm:** `gitsheets`, `gitsheets-axi`, and `gitsheets-api` (lockstep, `v*`), `@gitsheets/core-napi` + platform packages (`core-napi-v*`). **PyPI:** `gitsheets` (`py-v*`). Tracks and version-source rules: [behaviors/distribution.md](behaviors/distribution.md).
 - **Versioning:** semver. v1.0.0 is the cut after all `[1.0]`-tagged issues in the [1.0.0 milestone](https://github.com/JarvusInnovations/gitsheets/milestone/1) close. Patch releases inside 1.x preserve the documented API.
 - **Breaking changes** — only at major boundaries. The library's pre-1.0 API does not constrain v1.0 (the legacy `GitSheets` class is purged outright; no migration shim).
 

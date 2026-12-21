@@ -1,0 +1,85 @@
+{
+  "name": "gitsheets-api",
+  "version": "0.0.0-dev",
+  "description": "HTTP API for gitsheets: a Fastify plugin, Node and Vite adapters, a typed client, and a standalone server.",
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json && chmod +x dist/bin/gitsheets-api.js",
+    "test:watch": "vitest",
+    "type-check": "tsc --noEmit"
+  },
+  "author": "Jarvus Innovations",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/swagger": "^9.10.0",
+    "gitsheets": "*"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.9.13",
+    "express": "^5.3.0",
+    "fastify": "^5.12.10",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
+  },
+  "peerDependencies": {
+    "fastify": "^5",
+    "vite": ">=6"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./node": {
+      "types": "./dist/src/node.d.ts",
+      "import": "./dist/src/node.js"
+    },
+    "./vite": {
+      "types": "./dist/src/vite.d.ts",
+      "import": "./dist/src/vite.js"
+    },
+    "./client": {
+      "types": "./dist/src/client.d.ts",
+      "import": "./dist/src/client.js"
+    }
+  },
+  "bin": {
+    "gitsheets-api": "dist/bin/gitsheets-api.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JarvusInnovations/gitsheets.git",
+    "directory": "packages/gitsheets-api"
+  },
+  "homepage": "https://github.com/JarvusInnovations/gitsheets#readme",
+  "bugs": {
+    "url": "https://github.com/JarvusInnovations/gitsheets/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "gitsheets",
+    "fastify",
+    "http",
+    "api",
+    "git"
+  ],
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  }
+}

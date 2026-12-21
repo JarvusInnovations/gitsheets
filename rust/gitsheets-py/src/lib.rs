@@ -1936,33 +1936,36 @@ impl CoreTransaction {
     /// Stage attachments for a record *(mutating)*: place each `name → blob_hash`
     /// (a dict) at `<record_path>/<name>` in this transaction's live tree, so the
     /// record and its attachments commit atomically. Write the blob first with
-    /// the module-level `write_blob`. Marks the transaction mutated.
+    /// the module-level `write_blob`. Marks the transaction mutated. Returns the
+    /// stored `{name: hash}` — under a policy that strips metadata, the
+    /// stripped blob's hash.
     fn set_attachments(
         &mut self,
         py: Python<'_>,
         name: String,
         record_path: String,
         attachments: std::collections::HashMap<String, String>,
-    ) -> PyResult<()> {
+    ) -> PyResult<std::collections::HashMap<String, String>> {
         let items: Vec<(String, String)> = attachments.into_iter().collect();
         let Self { inner, sheets, .. } = self;
         let tx = inner
             .as_mut()
             .ok_or_else(|| PyRuntimeError::new_err("transaction is already finalized"))?;
-        {
+        let stored = {
             let (ctx, tree) = tx.split();
             let sheet = sheets
                 .get_mut(&name)
                 .ok_or_else(|| PyValueError::new_err(format!("sheet {name:?} not opened")))?;
             sheet
                 .set_attachments(&ctx, tree, &record_path, &items)
-                .map_err(|e| raise_core_error(py, &e))?;
-        }
+                .map_err(|e| raise_core_error(py, &e))?
+        };
         tx.mark_mutated();
-        Ok(())
+        Ok(stored.into_iter().map(|s| (s.name, s.hash)).collect())
     }
 
     /// Stage a single attachment *(mutating)* — sugar over `set_attachments`.
+    /// Returns the stored blob's hash.
     fn set_attachment(
         &mut self,
         py: Python<'_>,
@@ -1970,10 +1973,11 @@ impl CoreTransaction {
         record_path: String,
         attachment_name: String,
         blob_hash: String,
-    ) -> PyResult<()> {
+    ) -> PyResult<String> {
         let mut map = std::collections::HashMap::new();
-        map.insert(attachment_name, blob_hash);
-        self.set_attachments(py, name, record_path, map)
+        map.insert(attachment_name.clone(), blob_hash);
+        let mut stored = self.set_attachments(py, name, record_path, map)?;
+        Ok(stored.remove(&attachment_name).unwrap_or_default())
     }
 
     /// The blob-hash map of a record's attachments (`{name: hash}`), or `None`

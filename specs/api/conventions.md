@@ -87,7 +87,7 @@ classes. They are stable API like everything else re-exported here.
 | `AttachmentContent` | What `setAttachment(s)` accepts: `string` (UTF-8), `Buffer`, `Uint8Array`, or `BlobHandle` ([behaviors/attachments.md](../behaviors/attachments.md)) |
 | `GitsheetsErrorCode` | The union of every stable `err.code` string ([api/errors.md](errors.md#code-table)) |
 | `RollupConfig` | `SheetConfig.rollup` on a rollup sheet: `{ from }`, the source sheet's name ([behaviors/rollups.md](../behaviors/rollups.md)) |
-| `AttachmentPolicy` | `SheetConfig.attachments` on a sheet that declares `[gitsheet.attachments]`: `{ maxSize, types, maxCount }` ([behaviors/attachments.md § Attachment policy](../behaviors/attachments.md#attachment-policy)) |
+| `AttachmentPolicy` | `SheetConfig.attachments` on a sheet that declares `[gitsheet.attachments]`: `{ maxSize, types, maxCount, metadata }`, `metadata` being `'strip'` or `'keep'` (defaulted to `'strip'` when the table omits it) ([behaviors/attachments.md § Attachment policy](../behaviors/attachments.md#attachment-policy)) |
 | `MaterializeResult` | `sheet.materialize()`'s result: `{ recomputed, deleted }` partition paths ([api/sheet.md](sheet.md#sheetmaterialize)) |
 | `AggregateOptions` | `sheet.aggregate`'s options: `{ signal? }` ([behaviors/aggregation.md](../behaviors/aggregation.md)) |
 | `RollupStatusEntry` | One element of `sheet.rollupStatus()`: `{ path, status: 'stale' \| 'missing' \| 'orphaned' }` ([api/sheet.md](sheet.md#sheetrollupstatus)) |
@@ -151,6 +151,16 @@ The library exposes async iterators throughout. They are **single-pass** — re-
 ## Versioning
 
 The public API is the API surface speced under `specs/api/`. Anything not speced there is implementation detail and may change without notice. Breaking changes to speced surface require a major version bump.
+
+**One exemption: `gitsheets-api` while it is experimental.** Until the release that first serves `/v1`, what [api/http.md](http.md) specifies is exempt from that rule, and nothing else is. That is the HTTP surface under `/v0` (routes, parameters, bodies, headers, status codes and problem codes); the package's JavaScript API (the exports of `gitsheets-api`, `gitsheets-api/node`, `gitsheets-api/vite` and `gitsheets-api/client`, their options and types, and the `Backend` interface); the `gitsheets-api serve` command; and what the package writes into a repository (its commit metadata, the submission branch names, the mirror's refs). The `gitsheets` library, both CLIs, `gitsheets-axi`, the Python binding, `@gitsheets/core-napi` and every behavior spec stay under the rule, including the parts only the API calls.
+
+A breaking change to the exempt surface is signalled instead by:
+
+- **At least a minor release** of the `v*` track, never a patch.
+- **An "Upgrading from `<previous version>`" section** in the package README (`packages/gitsheets-api/README.md`), naming each change and what a consumer does about it, repeated in that release's notes.
+- **The commit body** saying what breaks, without the conventional-commit breaking mark (`!` after the type, or a `BREAKING CHANGE:` footer). The release tooling computes no version from commits: the Release PR's title starts as the last `v*` tag plus a patch, and the person cutting the release sets the bump. The release flow reads either mark as asking for a major, and the `v*` track is lockstep, so a major would be a major of `gitsheets` too ([behaviors/distribution.md § The tracks](../behaviors/distribution.md#the-tracks)).
+
+From the release that first serves `/v1`, the rule above covers the whole package with no exemption.
 
 ## Default branches and refs
 

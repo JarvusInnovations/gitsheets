@@ -224,6 +224,72 @@ def test_attachment_commit_bytes_identical_across_bindings():
         shutil.rmtree(seed, ignore_errors=True)
 
 
+# A JPEG whose comment, Exif ImageDescription and trailing bytes say "secret
+# place", with Exif orientation 6; and the bytes it strips to (SOI, the minimal
+# big-endian Exif with orientation 6, EOI). Mirrored in
+# test_merge_and_attachment_policy.py and the napi suite.
+JPEG_WITH_METADATA = bytes.fromhex(
+    "ffd8fffe000e73656372657420706c616365ffe1003b45786966000049492a000800000002000e0102000d"
+    "000000260000001201030001000000060000000000000073656372657420706c61636500ffd973656372"
+    "657420706c616365"
+)
+JPEG_STRIPPED = bytes.fromhex(
+    "ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9"
+)
+
+
+def test_stripped_attachment_bytes_identical_across_bindings():
+    """The same JPEG written under a stripping policy is stored as the same
+    stripped blob, in the same commit, from Python and from Node
+    (specs/behaviors/attachments.md "Metadata stripping")."""
+    seed = tempfile.mkdtemp(prefix="gs-seed-")
+    _git(["init", "-q", "-b", "main", seed])
+    _git(["config", "user.name", "Seed"], cwd=seed)
+    _git(["config", "user.email", "seed@x.org"], cwd=seed)
+    os.makedirs(os.path.join(seed, ".gitsheets"))
+    with open(os.path.join(seed, ".gitsheets", "users.toml"), "w") as fh:
+        fh.write(
+            "[gitsheet]\npath = '${{ slug }}'\nroot = 'users'\n\n[gitsheet.attachments]\n"
+            "maxSize = 4096\ntypes = ['image/jpeg']\nmaxCount = 1\n"
+        )
+    _git(["add", ".gitsheets/users.toml"], cwd=seed)
+    env = dict(
+        os.environ,
+        GIT_AUTHOR_DATE="2020-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE="2020-01-01T00:00:00Z",
+    )
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "init"], cwd=seed, check=True, capture_output=True, env=env
+    )
+    py_dir = tempfile.mkdtemp(prefix="gs-py-") + "/repo"
+    node_dir = tempfile.mkdtemp(prefix="gs-node-") + "/repo"
+    try:
+        shutil.copytree(seed, py_dir)
+        shutil.copytree(seed, node_dir)
+        py_git_dir = os.path.join(py_dir, ".git")
+        with gitsheets.transact(
+            py_git_dir,
+            "users: jane + photo",
+            1_700_000_000,
+            author=("Jane Doe", "jane@x.org"),
+            branch="refs/heads/main",
+        ) as tx:
+            tx.open_sheet("users", ".gitsheets/users.toml")
+            tx.upsert("users", {"slug": "jane"})
+            py_hash = tx.set_attachment(
+                "users", "jane", "photo.jpg", gitsheets.write_blob(py_git_dir, JPEG_WITH_METADATA)
+            )
+        node = _run_node("strip-attachment", os.path.join(node_dir, ".git"), JPEG_WITH_METADATA.hex())
+        assert gitsheets.blob_read(py_git_dir, py_hash) == JPEG_STRIPPED
+        assert py_hash == node["hash"], "stripped bytes diverged across bindings"
+        assert node["size"] == len(JPEG_STRIPPED)
+        assert tx.result["commit_hash"] == node["commitHash"], "commit bytes diverged across bindings"
+    finally:
+        shutil.rmtree(os.path.dirname(py_dir), ignore_errors=True)
+        shutil.rmtree(os.path.dirname(node_dir), ignore_errors=True)
+        shutil.rmtree(seed, ignore_errors=True)
+
+
 def test_embedded_engine_comparator_identical_across_bindings():
     """The same definition-embedded JS snippet yields identical results."""
     rule = "return (a.name > b.name) - (a.name < b.name)"

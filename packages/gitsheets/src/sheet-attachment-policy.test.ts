@@ -19,11 +19,14 @@ const PLAIN = `[gitsheet]
 root = 'users'
 path = '\${{ slug }}'
 `;
+// metadata kept: these fixtures are signatures, not whole files (stripping
+// has its own suite, sheet-attachment-metadata.test.ts).
 const POLICY = `${PLAIN}
 [gitsheet.attachments]
 maxSize = 32
 types = ['image/png', 'image/jpeg']
 maxCount = 2
+metadata = 'keep'
 `;
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -59,6 +62,7 @@ describe('attachment policy', () => {
       maxSize: 32,
       types: ['image/png', 'image/jpeg'],
       maxCount: 2,
+      metadata: 'keep',
     });
     const plain = await seed(PLAIN);
     expect((await (await plain.repo.openSheet('users')).readConfig()).attachments).toBeUndefined();
