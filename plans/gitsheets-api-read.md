@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [gitsheets-api-spec]
 specs:
   - specs/api/http.md
@@ -7,6 +7,7 @@ specs:
   - specs/behaviors/distribution.md
   - specs/behaviors/geometry.md
 issues: [356, 398]
+pr: 397
 ---
 
 # Plan: gitsheets-api, the read half
@@ -232,7 +233,17 @@ GitHub backend and everything else in `specs/deferred.md`.
   documents and issues, per-call `headers` and `signal`,
   `SubmissionDetail<R>`) are recorded with the rest of those findings in
   [`gitsheets-api-write`](gitsheets-api-write.md) Notes.
-- **Unchecked: the publish dry run.** `npm run build`, `npm run type-check` and
+- **Unchecked at closeout: the publish dry run; the rest of that item holds.**
+  At b65f910 (the branch rebased onto `develop` d98a015), on Node 22.23.4
+  against the published `@gitsheets/core-napi` 0.16.0, `npm run build` and
+  `npm run type-check` pass and `npm test` passes with 782 library, 256 api,
+  204 axi and 168 napi node tests; CI passed on b65f910 on Node 22 and 24.
+  The workflow's stamping steps were run by hand for `2.20.0-rc.1`, with
+  `npm ci` after ([`gitsheets-api-write`](gitsheets-api-write.md) Notes,
+  finding 7); its publish step was never run, dry or not. The box stays
+  unchecked for that, and it
+  closes with the first `v*` release that publishes `gitsheets-api` from
+  the workflow (Follow-ups). Earlier: `npm run build`, `npm run type-check` and
   `npm test` pass for the whole workspace (after the rebase onto v2.18.0: 738
   library, 198 axi, 131 api and 164 napi node tests), and `npm pack --dry-run -w gitsheets-api` lists
   `dist`, `LICENSE`, `README.md` and the bin. `publish-npm.yml` stamps, pins and publishes
@@ -252,9 +263,19 @@ GitHub backend and everything else in `specs/deferred.md`.
   `git sheet query resources --format=geojson --ref <commit>` (the same
   record-path order); filters by `resourceType` give 316 / 269 / 269 / 175.
 
+- **The Bun item's "Node ≥ 20"** was true when checked; the floor is now
+  Node 22 (#406), which CI runs, with Node 24.
+
 ## Follow-ups
 
-- **The library's `encodeGeoJSON` throws on a BigInt** (an integer beyond
+- Tracked as: the first `v*` release after this pull request merges — the
+  first publish of `gitsheets-api` by `publish-npm.yml` is the check this
+  plan's last Validation item could not run. The only published version,
+  `2.18.0-rc.1`, was not made by the workflow (it carries
+  `gitsheets: ^2.17.0`); whether npm trusted publishing is set up for the
+  `gitsheets-api` name was not checked here.
+- Tracked as: an issue to file against the library — **`encodeGeoJSON`
+  throws on a BigInt** (an integer beyond
   2^53, which the binding surfaces as one): `JSON.stringify` cannot write it,
   so `sheet.queryGeoJSON()` and `git sheet query --format=geojson` fail on
   such a record, against geometry.md's "output never fails on stored data".
