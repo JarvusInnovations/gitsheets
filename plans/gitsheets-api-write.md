@@ -1,10 +1,11 @@
 ---
-status: in-progress
+status: done
 depends: [gitsheets-api-read]
 specs:
   - specs/api/http.md
   - specs/behaviors/distribution.md
 issues: [356, 398]
+pr: 397
 ---
 
 # Plan: gitsheets-api, the write half
@@ -439,20 +440,41 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
     orientation 6, a fake GPS string in a GPS IFD and after EOI, and a
     comment); the read fixture's fake `PHOTO`, which the core now refuses
     as malformed, is the smallest JPEG the strip walks.
-- **Closeout** waits for the PR to be marked ready, with
-  [`gitsheets-api-read`](gitsheets-api-read.md), in one closeout per plan at
-  the branch tip.
+- **Checks at closeout** (b65f910, the branch rebased onto `develop`
+  d98a015; Node 22.23.4, the published `@gitsheets/core-napi` 0.16.0):
+  `npm run build` and `npm run type-check` pass, and `npm test` passes with
+  782 library, 256 api, 204 axi and 168 napi node tests; CI passed on
+  b65f910 on Node 22 and 24.
+- **`beforeWrite`, the name,** was offered to the author and he did not
+  object; no explicit approval of it is recorded (Follow-ups).
+- **Staleness** (the spec plan's question 7, settled 2026-12-21) is as
+  built here: the detail's `check` runs against the target's current tip,
+  and accept merges.
 
 ## Follow-ups
 
-- **A dimension limit as a product rule?** With no decoding there is no
-  pixel bound: a small file whose header declares a huge image is stored
-  (a browser that shows it decodes it). If the author wants one, it would be
-  a policy key read from the image header by the core, for every writer;
-  not built.
-
-- **Library: name the property in `required` issues** (finding 1). Issue
-  text to file against gitsheets:
+- Tracked as: for the author to decide — **a dimension limit as a product
+  rule?** With no decoding there is no pixel bound: a small file whose
+  header declares a huge image is stored (a browser that shows it decodes
+  it). If the author wants one, it would be a policy key read from the
+  image header by the core, for every writer; not built.
+- Tracked as: for the author to confirm before `/v1` — **the name
+  `beforeWrite`**, offered with the hook and not objected to (Notes). Under
+  the `/v0` exemption
+  ([api/conventions.md § Versioning](../specs/api/conventions.md#versioning))
+  a rename is a minor release with an "Upgrading" note, not a major.
+- Tracked as: for the author to confirm — the choices this plan's Notes
+  leave to him: the 100-file limit, `changes` first, the accept and reject
+  body limits, whether `serve` should take a non-local `authorize`, and the
+  local authorize's loopback-peer requirement (which refuses `serve` in a
+  container reached through a published port).
+- Tracked as: an issue to file against the library — `repo.transact` with a
+  commit `parent` and a `branch` whose tip differs moves the branch to a
+  commit that does not descend from it, and a path template renders a
+  field holding `..` or `.` to a record path of that segment (Notes,
+  *Library observations*); the API refuses both, the library does not.
+- Tracked as: an issue to file against the library — **name the property in
+  `required` issues** (finding 1). Issue text:
 
   > **Validation issues for `required`, `additionalProperties` and
   > `dependencies` name the property only in prose.** For a record missing
@@ -473,18 +495,21 @@ Out: the GitHub backend, a review UI, webhooks, inline spam filters
   > `specs/api/errors.md § ValidationIssue`, mirror it in the Node and
   > Python bindings, and add parity tests. gitsheets-api then passes it
   > through unchanged.
-- **Masking reads per record.** `authorize` can refuse a sheet, a record or
+- Tracked as: later work, with the spec plan's masking follow-up —
+  **masking reads per record.** `authorize` can refuse a sheet, a record or
   an attachment, not hide some records of a list or some fields of a
   record. If a consumer needs rows or fields hidden from some readers, that
   is an output filter over the read routes, later work.
-- **A `review` read action** for the submissions routes and submission
-  refs (see *Reading open submissions*), for the author to decide.
-- **Fastify's own 400 for a malformed URL** is plain JSON, not a problem
+- Tracked as: for the author to decide — **a `review` read action** for the
+  submissions routes and submission refs (see *Reading open submissions*).
+- Tracked as: an issue to file against `gitsheets-api` — **Fastify's own
+  400 for a malformed URL** is plain JSON, not a problem
   document: the plugin's error handler does not see it. A
   `frameworkErrors` handler on the instances `createNodeHandler` and `serve`
   build could answer `request_invalid`; a host's own Fastify decides for
   its own instance.
-- **Durable reject reasons** (finding 6): where a local backend could keep
+- Tracked as: for the author to decide — **durable reject reasons**
+  (finding 6): where a local backend could keep
   a reviewer's reason (a note on the submission's head before the branch is
   deleted, a `gitsheets/rejected/...` ref, or nothing), for the author to
   decide; the GitHub backend has the closed pull request.
