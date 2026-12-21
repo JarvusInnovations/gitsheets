@@ -191,12 +191,12 @@ interface ChangeTarget {
 
 **When it runs.** Once per `POST /v0/records`, `POST /v0/submissions`, accept and reject, **inside** the request's slot of the [write queue](#concurrency), after every check the plugin makes without the host and before anything is written ([the order](#validation-before-any-git-write)):
 
-- **Write and submit:** after the envelope, the sheet policy and the record facts at the target's tip, so `changes` are the paths the write will write, in request order, on the tip it will write on; before the attachment checks, re-encoding, validation and the commit. A submission retried with its `Idempotency-Key` returns the existing submission before the hook runs: it writes nothing.
+- **Write and submit:** after the envelope, the sheet policy and the record facts at the target's tip, so `changes` are the paths the write will write, in request order, on the tip it will write on; before the attachment checks, validation and the commit. A submission retried with its `Idempotency-Key` returns the existing submission before the hook runs: it writes nothing.
 - **Accept and reject:** after the submission is found open, and before the merge (accept's conflict and record checks included) or the branch's deletion. `changes` are the records the submission changes, as its detail lists them ([`GET /v0/submissions/{id}`](#get-v0submissionsid)), from the tree difference between its base and its head, so a commit added to the branch by other means is in them: `added` as an `upsert` that does not exist, `modified` as an `upsert` that exists, `deleted` as a `delete`, and `renamed` (only from a writer outside the API) as an `upsert` at its new path that does not exist.
 
 Inside the slot, the facts it sees are the ones the write acts on: no other write through the API can move the target between the hook and the commit. The price is that the hook holds the queue while it runs, so a check that calls a slow service delays every other write behind it. After a `parent_moved` ([Concurrency](#concurrency)) the write's one retry runs it again, with the new facts.
 
-**To refuse, it throws.** The request is then `403` `not_authorized` (or the thrown value's `status`, when that is an integer from 400 to 499, such as `429` for a rate limit), with the thrown `Error`'s message as `detail`, and nothing is written: no commit, no branch, no object. Any throw is a refusal, a bug in the hook included. Returning lets the request continue. The hook gets copies: a change it makes to `body`, `changes` or `submission` changes nothing that is written. Files are described, never passed: their bytes are held only to the policy's limits and are re-encoded later.
+**To refuse, it throws.** The request is then `403` `not_authorized` (or the thrown value's `status`, when that is an integer from 400 to 499, such as `429` for a rate limit), with the thrown `Error`'s message as `detail`, and nothing is written: no commit, no branch, no object. Any throw is a refusal, a bug in the hook included. Returning lets the request continue. The hook gets copies: a change it makes to `body`, `changes` or `submission` changes nothing that is written. Files are described, never passed: their bytes are held only to the policy's limits, and the library strips their metadata later, when it writes them.
 
 The API ships no filter of its own ([deferred.md](../deferred.md#gitsheets-api-inline-spam-filters)): what to refuse is the application's.
 
@@ -245,7 +245,7 @@ interface SheetInfo {
   geometry: SheetGeometry | null;  // the library's effective geometry (sheet.geometry()); null when nothing is marked
   policy: {
     submissions: { mode: 'submission' | 'direct'; allow: Array<'create' | 'update' | 'delete'> } | null;
-    attachments: { maxSize: number; types: string[]; maxCount: number } | null;
+    attachments: { maxSize: number; types: string[]; maxCount: number; metadata: 'strip' | 'keep' } | null;
   };
 }
 
@@ -276,7 +276,7 @@ interface WriteInput {
   target: string;                  // the bound branch, qualified (refs/heads/<name>)
   parent: string;                  // the target's tip the plugin's checks ran against
   changes: Change[];
-  files: Map<string, Uint8Array>;  // multipart part name → bytes, after the attachment policy and re-encoding
+  files: Map<string, Uint8Array>;  // multipart part name → bytes as sent, after the API's attachment checks
   commit: CommitMeta;              // composed by the plugin; every backend writes exactly this
 }
 interface CommitMeta {
@@ -603,8 +603,8 @@ A request that fails a check makes **no commit and no branch**, and writes no ob
 6. **Sheet policy** ([Policy](#policy), rule 1): the sheet exists (`404`), its config opens, and its mode takes this route (`403` `sheet_not_writable`).
 7. **Resolve** each change at the target's tip (the backend's `inspect`): the path an upsert renders (`422` `path_invalid_chars`), the record a patch or delete names (`404` `record_not_found`; a patch that would move it, `400`), two changes on one record (`400`), a rollup sheet and the action against `allow` (`403` `sheet_not_writable`), then a direct write's signed-in actor (`403` `not_authorized`).
 8. **[`beforeWrite`](#beforewrite)**, with the changes resolved at step 7: `403` `not_authorized`, or its 4xx.
-9. **Attachments**: the policy's checks, then re-encoding ([below](#attachments-through-the-api)).
-10. **Validate and write** in one `repo.transact` whose parent is the target's tip that steps 6 to 9 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is `422` `validation_failed` or `reference_unresolved` with the library's `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+9. **Attachments**: the API's own checks ([below](#attachments-through-the-api)): a policy table on the sheet, and each part's `Content-Type` against its name's extension (`415`). The library's checks of the files, and its metadata stripping, run at step 10.
+10. **Validate and write** in one `repo.transact` whose parent is the target's tip that steps 6 to 9 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): change by change, each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then that change's files through `setAttachments` against the sheet's [attachment policy](../behaviors/attachments.md#what-is-checked) (type, size as sent, signature, structure, count: `415`, `413`, `422`), stripped of their metadata as they are stored ([Metadata](#attachments-through-the-api)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is the library's error (`422` `validation_failed` or `reference_unresolved`, or an attachment code) with its `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
 
 An accept runs step 1, its optional body (`400`, `415`), then in its queue slot: the submission is found open (`404`, `409`), `beforeWrite`, the merge's dry run (`409` `merge_conflict`), the accept check (`422`) and the merge commit ([accept](#post-v0submissionsidaccept)). A reject runs the same up to `beforeWrite`, then deletes the branch.
 
@@ -724,21 +724,21 @@ Deletes an open submission's branch, as one slot of the write queue, by compare-
 
 **Storage.** An attachment is written with `setAttachment` beside its record, in the same transaction and commit, so the on-disk layout is exactly [behaviors/attachments.md § Storage layout](../behaviors/attachments.md#storage-layout): `<sheetRoot>/<recordPath>/<name>`. A record does not name its attachments; they belong to it by location. A name is a simple filename ([behaviors/attachments.md § Naming](../behaviors/attachments.md#naming)): at most 255 bytes, with no `/` or `\`, no control character, and no leading `.`; anything else is `400` `request_invalid`.
 
-**Policy, before any commit.** The sheet's `[gitsheet.attachments]` table is the library's [attachment policy](../behaviors/attachments.md#attachment-policy): the library checks every attachment write against it, for every writer, and the API does not check again what the library checks. For every change that carries attachments, against the sheet's config at the target's tip:
+**Policy, before any commit.** The sheet's `[gitsheet.attachments]` table is the library's [attachment policy](../behaviors/attachments.md#attachment-policy): the library checks every attachment write against it, for every writer, and the API does not check again what the library checks, except the type, which it reads from the name to compare with the part's `Content-Type`. For every change that carries attachments, against the sheet's config at the target's tip:
 
 | Check | By | Refused with |
 | --- | --- | --- |
 | The sheet has a `[gitsheet.attachments]` table (without one the library sets no limits, but the API accepts no files) | the API, before reading the file | `415` `attachment_type_refused` |
-| The part's `Content-Type` is the type the name's extension gives in the [type table](#gitsheetattachments) (extensions compared case-insensitively) | the API, before decoding | `415` `attachment_type_refused` |
+| The part's `Content-Type` is the type the name's extension gives in the [type table](#gitsheetattachments) (extensions compared case-insensitively), and that type is in `types` | the API, before the transaction | `415` `attachment_type_refused` |
 | The file as sent is at most `maxSize` bytes | the API, while reading the part | `413` `attachment_too_large` |
-| The file decodes as that type ([Re-encoding](#attachments-through-the-api), below) | the API | `415` `attachment_type_refused` |
-| The type is in `types`, and the re-encoded bytes begin with its signature | the library, at `setAttachments` | `415` `attachment_type_refused` |
-| The re-encoded file is at most `maxSize` bytes | the library, at `setAttachments` | `413` `attachment_too_large` |
+| The type is in `types`, and the bytes as sent begin with its signature | the library, at `setAttachments` | `415` `attachment_type_refused` |
+| The bytes as sent are at most `maxSize` (the core's rule: before stripping) | the library, at `setAttachments` | `413` `attachment_too_large` |
+| Under `metadata = 'strip'`, the file's structure can be walked by its type's strip rule | the library, at `setAttachments` | `422` `attachment_malformed` |
 | A write that adds a name the record does not have leaves it with at most `maxCount` attachments; a write that only replaces names never fails this | the library, at `setAttachments` | `422` `attachment_count_exceeded` |
 
-All three codes are the library's ([api/errors.md](errors.md#code-table)), with its statuses and its `issues` shape (`source: 'attachment'`), whichever side refused. The library's checks run inside the write's transaction, before it commits, so a refusal there also leaves no commit and no branch.
+All four codes are the library's ([api/errors.md](errors.md#code-table)), with its statuses and its `issues` shape (`source: 'attachment'`), whichever side refused. The library's checks run inside the write's transaction, before it commits, so a refusal there also leaves no commit and no branch.
 
-**Re-encoding.** Every accepted image is decoded and encoded again in its own type, with the orientation it declares applied and every metadata block dropped (EXIF, XMP, IPTC, comments), so location data never reaches the repository. Before decoding, the file's first bytes must be its declared type's signature, so the decoder only ever sees the three types of the table, never a format it would sniff on its own. A file that does not decode, or whose image is larger than 50 megapixels (checked from its header, before its pixels are decoded), is `415` `attachment_type_refused`. An animated image keeps its first frame. The re-encoded bytes are what is written, and what the library checks.
+**Metadata.** The library strips each file's metadata as it stores it, under the sheet's policy: [behaviors/attachments.md § Metadata stripping](../behaviors/attachments.md#metadata-stripping) is the rule, and the API adds none of its own. `metadata = 'strip'` is the default whenever the table is present: Exif and GPS, XMP, IPTC, comments, thumbnails and trailing bytes are cut from the container, the image data is copied byte for byte, and an orientation of 2 to 8 is kept as a minimal Exif block, so a photo stays upright and its location never reaches the repository. Nothing is decoded or re-encoded, so no pixel bound applies: a file is bounded by `maxSize` only. `metadata = 'keep'` stores the bytes exactly as sent. Location data is removed by the library on every attachment write to such a sheet, whoever writes it, the CLIs and the Python binding included, not only through the API. What is stored, and what every route reports afterwards (a submission's detail, a record's `attachments`, an attachment's `ETag` and `Content-Length`), is the stored blob: its hash and size differ from the bytes sent whenever stripping changed them.
 
 **Serving.** `GET …/attachments/{name}` reads the blob at the resolved commit and answers with:
 
@@ -781,19 +781,21 @@ allow = ['create', 'update']
 maxSize = 5_242_880
 types = ['image/jpeg', 'image/png', 'image/webp']
 maxCount = 6
+metadata = 'strip'   # the default; 'keep' stores files as sent
 ```
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `maxSize` | positive integer (bytes) | required | Largest file accepted, before and after re-encoding |
+| `maxSize` | positive integer (bytes) | required | Largest file accepted, as sent (before stripping) |
 | `types` | non-empty array of MIME types from the table below | required | The types accepted |
 | `maxCount` | positive integer | required | Most attachments a write that adds one may leave a record with |
+| `metadata` | `'strip'` \| `'keep'` | `'strip'` | Whether the library strips each file's [metadata](../behaviors/attachments.md#metadata-stripping) before storing it, or stores the bytes as sent |
 
 These are the keys and rules of the library's [attachment policy](../behaviors/attachments.md#attachment-policy), which binds every writer (the library, both CLIs and the Python binding), not only the API.
 
 **Absent: the API accepts no attachments on this sheet.** Without the table the library and both CLIs write attachments of any size and type ([behaviors/attachments.md § Size limits](../behaviors/attachments.md#size-limits)); the API, which takes files from anyone its `authorize` admits, does not.
 
-The types `/v0` accepts, all re-encoded (the library's [type table](../behaviors/attachments.md#attachment-types)):
+The types `/v0` accepts, each with its metadata rule in the library (the library's [type table](../behaviors/attachments.md#attachment-types)):
 
 | Type | Extensions | First bytes |
 | --- | --- | --- |
@@ -865,8 +867,9 @@ interface ValidationIssue {
 | `path_render_failed`, `path_invalid_chars` | 422 | a record's path cannot be rendered |
 | `config_invalid` | 500 | a sheet config, or one of its policy tables, is malformed |
 | `geometry_undeclared` | 400 | `format=geojson` on a sheet that marks no geometry |
-| `attachment_type_refused` | 415 | no attachment policy, a type not allowed, a mismatch of type, extension and content, or a file that does not decode |
-| `attachment_too_large` | 413 | a file over `maxSize`, as sent or after re-encoding |
+| `attachment_type_refused` | 415 | no attachment policy, a type not allowed, or a mismatch of type, extension and content |
+| `attachment_too_large` | 413 | a file over `maxSize`, as sent |
+| `attachment_malformed` | 422 | under `metadata = 'strip'`, a file whose structure the strip rule cannot walk ([behaviors/attachments.md § Malformed files](../behaviors/attachments.md#malformed-files)) |
 | `attachment_count_exceeded` | 422 | a write that adds an attachment would leave a record with more than `maxCount` |
 
 Any other `GitsheetsError` surfaces with its own code and status. One exception: an unknown sheet name in a URL or a change is `404` `sheet_not_found`, not the library's `500` `config_missing`, because the caller named it.
