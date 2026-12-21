@@ -13,8 +13,7 @@
   "dependencies": {
     "@fastify/multipart": "^10.1.10",
     "@fastify/swagger": "^9.10.0",
-    "gitsheets": "*",
-    "sharp": "^0.35.6"
+    "gitsheets": "*"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

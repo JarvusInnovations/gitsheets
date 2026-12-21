@@ -155,7 +155,7 @@ describe('GET /v0/sheets', () => {
     });
     expect(places.policy).toEqual({
       submissions: { mode: 'submission', allow: ['create', 'update'] },
-      attachments: { maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3 },
+      attachments: { maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3, metadata: 'strip' },
     });
     expect(places.schema.properties.rank).toEqual({ type: 'integer' });
     expect(places.error).toBeUndefined();

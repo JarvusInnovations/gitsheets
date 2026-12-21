@@ -22,6 +22,8 @@ export interface AttachmentsPolicy {
   maxSize: number;
   types: string[];
   maxCount: number;
+  /** Whether the library strips each file's metadata before storing it ('strip', the default) or stores it as sent. */
+  metadata: 'strip' | 'keep';
 }
 
 /** The policy tables under `[gitsheet]`, each `null` when absent (§ Sheet policy config). */

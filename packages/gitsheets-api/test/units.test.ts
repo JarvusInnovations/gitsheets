@@ -82,11 +82,11 @@ describe('readPolicy', () => {
         '.gitsheets/x.toml',
         // The raw table is not read for attachments: the library's parse is.
         { submissions: { mode: 'direct' }, attachments: 'ignored here' },
-        { maxSize: 10, types: ['image/webp'], maxCount: 1 },
+        { maxSize: 10, types: ['image/webp'], maxCount: 1, metadata: 'keep' },
       ),
     ).toEqual({
       submissions: { mode: 'direct', allow: ['create', 'update'] },
-      attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1 },
+      attachments: { maxSize: 10, types: ['image/webp'], maxCount: 1, metadata: 'keep' },
     });
     expect(readPolicy('.gitsheets/x.toml', {}, undefined)).toEqual({ submissions: null, attachments: null });
   });

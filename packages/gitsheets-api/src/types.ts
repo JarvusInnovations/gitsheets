@@ -137,7 +137,7 @@ export interface WriteInput {
   /** The target's tip the plugin's checks ran against. */
   parent: string;
   changes: Change[];
-  /** Multipart part name → bytes, after the attachment policy and re-encoding. */
+  /** Multipart part name → bytes as sent, after the API's attachment checks; the library strips them as it stores them. */
   files: Map<string, Uint8Array>;
   /** Composed by the plugin; every backend writes exactly this. */
   commit: CommitMeta;

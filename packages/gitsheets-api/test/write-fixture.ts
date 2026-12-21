@@ -1,5 +1,7 @@
 // A synthetic repository for the write tests, with one sheet per policy the
-// write routes distinguish, and real images made with sharp.
+// write routes distinguish, and small synthetic images: plain ones made once
+// with an image tool and kept here as hex, and a JPEG with fake EXIF built
+// from one of them byte by byte.
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -8,7 +10,6 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 
-import sharp from 'sharp';
 import { openRepo, type Repository } from 'gitsheets';
 
 const exec = promisify(execFile);
@@ -173,25 +174,104 @@ export async function makeWriteFixture(): Promise<WriteFixture> {
   };
 }
 
-/** A small JPEG carrying EXIF (orientation 6, a GPS position, a comment), 8 wide and 4 high as stored. */
+/** A plain baseline JPEG, 8 wide and 4 high, with a JFIF APP0 and no metadata. */
+const PLAIN_JPEG = Buffer.from(
+  'ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080004000803012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00c7a28a2b84fa83ffd9',
+  'hex',
+);
+/** Where the plain JPEG's SOI and JFIF APP0 end. */
+const AFTER_APP0 = 20;
+
+/** The fake location the EXIF JPEG carries, in its GPS IFD and after its EOI. */
+export const FAKE_GPS = 'FAKE-GPS 39.9526N 75.1652W';
+/** Its Exif ImageDescription and its COM segment. */
+export const SECRET = 'secret place';
+
+/** A little-endian TIFF entry: tag, type, count, and a value or an offset. */
+function entry(tag: number, type: number, count: number, value: number, short = false): Buffer {
+  const b = Buffer.alloc(12);
+  b.writeUInt16LE(tag, 0);
+  b.writeUInt16LE(type, 2);
+  b.writeUInt32LE(count, 4);
+  if (short) b.writeUInt16LE(value, 8);
+  else b.writeUInt32LE(value, 8);
+  return b;
+}
+
+function ifd(entries: Buffer[], next = 0): Buffer {
+  const count = Buffer.alloc(2);
+  count.writeUInt16LE(entries.length);
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32LE(next);
+  return Buffer.concat([count, ...entries, tail]);
+}
+
+/** A JPEG segment: marker, then a big-endian length that counts itself. */
+function segment(marker: number, payload: Buffer): Buffer {
+  const head = Buffer.alloc(4);
+  head[0] = 0xff;
+  head[1] = marker;
+  head.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([head, payload]);
+}
+
+/**
+ * The plain JPEG with an Exif APP1 (little-endian: ImageDescription, orientation 6,
+ * a GPS IFD holding {@link FAKE_GPS}), a COM segment and the fake location again
+ * after its EOI. Nothing in it is a real photo's.
+ */
 export async function exifJpeg(): Promise<Uint8Array> {
-  const buf = await sharp({ create: { width: 8, height: 4, channels: 3, background: { r: 200, g: 30, b: 30 } } })
-    .jpeg()
-    .withExif({
-      IFD0: { ImageDescription: 'secret place', Artist: 'someone' },
-      IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '39/1 57/1 0/1', GPSLongitudeRef: 'W', GPSLongitude: '75/1 9/1 0/1' },
-    })
-    .withMetadata({ orientation: 6 })
-    .toBuffer();
-  return new Uint8Array(buf);
+  const description = Buffer.from(`${SECRET}\0`, 'latin1');
+  const gps = Buffer.from(`${FAKE_GPS}\0`, 'latin1');
+  // TIFF header (8), IFD0 (2 + 3 × 12 + 4 = 42), the description, the GPS IFD (2 + 2 × 12 + 4 = 30), the GPS string.
+  const descAt = 8 + 42;
+  const gpsIfdAt = descAt + description.length;
+  const gpsAt = gpsIfdAt + 30;
+  const tiff = Buffer.concat([
+    Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]),
+    ifd([entry(0x010e, 2, description.length, descAt), entry(0x0112, 3, 1, 6, true), entry(0x8825, 4, 1, gpsIfdAt)]),
+    description,
+    ifd([entry(0x0001, 2, 2, 0x4e, true), entry(0x0012, 2, gps.length, gpsAt)]),
+    gps,
+  ]);
+  const app1 = segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]));
+  const com = segment(0xfe, Buffer.from(SECRET, 'latin1'));
+  return new Uint8Array(
+    Buffer.concat([PLAIN_JPEG.subarray(0, AFTER_APP0), app1, com, PLAIN_JPEG.subarray(AFTER_APP0), Buffer.from(FAKE_GPS, 'latin1')]),
+  );
 }
 
-export async function png(width = 4, height = 4): Promise<Uint8Array> {
-  return new Uint8Array(await sharp({ create: { width, height, channels: 3, background: { r: 0, g: 90, b: 200 } } }).png().toBuffer());
+/**
+ * What {@link exifJpeg} strips to (specs/behaviors/attachments.md § JPEG): the plain
+ * JPEG with the minimal big-endian Exif APP1 holding orientation 6 where the
+ * Exif segment was.
+ */
+export function exifJpegStripped(): Uint8Array {
+  const minimal = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex');
+  return new Uint8Array(Buffer.concat([PLAIN_JPEG.subarray(0, AFTER_APP0), minimal, PLAIN_JPEG.subarray(AFTER_APP0)]));
 }
 
+/** A plain 4 × 4 PNG: IHDR, IDAT, IEND, nothing to strip. */
+export async function png(): Promise<Uint8Array> {
+  return new Uint8Array(
+    Buffer.from(
+      '89504e470d0a1a0a0000000d4948445200000004000000040802000000269309290000001449444154789c6364883ac100034c0c480037070038e0012ab43fca070000000049454e44ae426082',
+      'hex',
+    ),
+  );
+}
+
+/** A plain lossless 4 × 4 WebP (a simple VP8L file), nothing to strip. */
 export async function webp(): Promise<Uint8Array> {
-  return new Uint8Array(await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 0, g: 200, b: 90 } } }).webp().toBuffer());
+  return new Uint8Array(Buffer.from('524946461c000000574542505650384c100000002f03c000000750e4a856ff0311d1ff00', 'hex'));
+}
+
+/** {@link png} with a `tEXt` chunk of `textBytes` bytes before its IEND: metadata the library strips. */
+export async function pngWithText(textBytes: number): Promise<Uint8Array> {
+  const plain = Buffer.from(await png());
+  const iend = plain.length - 12;
+  const text = Buffer.concat([Buffer.from('Comment\0', 'latin1'), Buffer.alloc(Math.max(0, textBytes - 8), 0x61)]);
+  return new Uint8Array(Buffer.concat([plain.subarray(0, iend), chunk('tEXt', text), plain.subarray(iend)]));
 }
 
 const CRC_TABLE = (() => {
@@ -221,7 +301,8 @@ function chunk(type: string, data: Uint8Array): Buffer {
 
 /**
  * A PNG whose header declares `width` × `height` pixels but whose data is a
- * few bytes: a decompression bomb by its header, refused before decoding.
+ * few bytes: a decompression bomb by its header. Nothing in gitsheets decodes
+ * it, so it is only bytes.
  */
 export function hugePngHeader(width: number, height: number): Uint8Array {
   const ihdr = Buffer.alloc(13);

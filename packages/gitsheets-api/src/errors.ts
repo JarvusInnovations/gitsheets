@@ -66,6 +66,7 @@ const TITLES: Record<string, string> = {
   attachment_type_refused: 'Attachment type refused',
   media_type_unsupported: 'Media type unsupported',
   attachment_count_exceeded: 'Too many attachments',
+  attachment_malformed: 'Attachment malformed',
   internal_error: 'Internal error',
   validation_failed: 'Record failed validation',
   reference_unresolved: 'Reference unresolved',

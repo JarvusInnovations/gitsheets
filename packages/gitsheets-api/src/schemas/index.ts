@@ -118,7 +118,25 @@ const policy = {
   type: 'object',
   properties: {
     submissions: { anyOf: [{ type: 'null' }, openObject] },
-    attachments: { anyOf: [{ type: 'null' }, openObject] },
+    attachments: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          required: ['maxSize', 'types', 'maxCount', 'metadata'],
+          properties: {
+            maxSize: { type: 'integer', description: 'Largest file accepted, in bytes as sent (before stripping).' },
+            types: { type: 'array', items: { type: 'string' } },
+            maxCount: { type: 'integer' },
+            metadata: {
+              type: 'string',
+              enum: ['strip', 'keep'],
+              description: "'strip' (the default): the library removes each file's metadata, location included, before storing it. 'keep': files are stored as sent.",
+            },
+          },
+        },
+      ],
+    },
   },
 } as const;
 

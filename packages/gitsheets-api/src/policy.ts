@@ -79,6 +79,6 @@ export function readPolicy(
     attachments:
       attachments === undefined
         ? null
-        : { maxSize: attachments.maxSize, types: [...attachments.types], maxCount: attachments.maxCount },
+        : { maxSize: attachments.maxSize, types: [...attachments.types], maxCount: attachments.maxCount, metadata: attachments.metadata },
   };
 }

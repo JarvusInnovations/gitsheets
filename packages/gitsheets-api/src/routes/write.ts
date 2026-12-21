@@ -32,7 +32,6 @@ import type { WriteBody } from '../wire.js';
 import { readWriteBody, writeKind, type FilePart } from '../write/body.js';
 import { acceptCommit, queueOf, writeCommit, type Identity } from '../write/commit.js';
 import { checkReviewBody, referencedParts, writeBodySchema } from '../write/envelope.js';
-import { reencode, typeRefused } from '../write/images.js';
 import { explainIssues, withChange } from '../write/issues.js';
 
 export interface WriteDeps {
@@ -85,6 +84,13 @@ function sendJson(reply: FastifyReply, status: number, body: unknown, commit?: s
 
 function sheetNotWritable(detail: string): ApiError {
   return new ApiError('sheet_not_writable', detail);
+}
+
+/** The library's refusal, so the code, status and issue shape are its own. */
+function typeRefused(record: string, name: string, message: string): ValidationError {
+  return new ValidationError('attachment_type_refused', `${record}: ${message}`, {
+    issues: [{ path: [name], message, source: 'attachment', code: 'types', record }],
+  });
 }
 
 function tooLargeAsSent(record: string, name: string, size: number, maxSize: number): ValidationError {
@@ -141,14 +147,12 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
   /**
    * Shape is checked; now policy, then attachments, against the target's tip,
    * in the order of specs/api/http.md § Validation before any git write.
-   * `encoded` keeps re-encoded files across a retry.
    */
   const prepare = async (
     mode: 'direct' | 'submission',
     body: WriteBody,
     files: Map<string, FilePart>,
     actor: Actor,
-    encoded: Map<string, Uint8Array>,
     checkChanges: CheckChanges,
   ): Promise<Prepared> => {
     const resolved = await backend.resolve();
@@ -200,8 +204,10 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     // 4. The host's beforeWrite, with the records resolved at this tip.
     await checkChanges(body.changes.map((c, i) => ({ op: c.op, sheet: c.sheet, path: facts[i]!.path, exists: facts[i]!.exists })));
 
-    // 5. Attachments: the API's own checks, then re-encoding. The library
-    //    checks type, signature, size and count again at setAttachments.
+    // 5. Attachments: the API's own checks. The library checks type, size,
+    //    signature, structure and count at setAttachments, and strips each
+    //    file's metadata as it stores it (specs/behaviors/attachments.md
+    //    § Metadata stripping); the bytes go to it as sent.
     const out = new Map<string, Uint8Array>();
     const paths = facts.map((f) => f.path);
     for (const [i, c] of body.changes.entries()) {
@@ -222,12 +228,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
             throw typeRefused(record, name, `${name}: the part's Content-Type ${part.contentType || '(none)'} is not ${type}, the type its extension gives`);
           }
           if (part.bytes === null || part.size > policy.maxSize) throw tooLargeAsSent(record, name, part.size, policy.maxSize);
-          let bytes = encoded.get(partName);
-          if (bytes === undefined) {
-            bytes = await reencode(part.bytes, type, record, name);
-            encoded.set(partName, bytes);
-          }
-          out.set(partName, bytes);
+          out.set(partName, part.bytes);
         }
       } catch (err) {
         // The refusal names its change, sheet and record (§ Validation issues).
@@ -290,10 +291,9 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const actor = request.gitsheetsActor!;
       const { body, files } = await readBody(request, reply);
       const check = changesCheck(request, { action: 'write', actor, body }, files);
-      const encoded = new Map<string, Uint8Array>();
       const result = await queue.run(() =>
         retryOnce(async () => {
-          const p = await prepare('direct', body, files, actor, encoded, check);
+          const p = await prepare('direct', body, files, actor, check);
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({ action: 'record.write', actor, identity, message: body.message, changes: body.changes, paths });
           const written = await backend
@@ -327,7 +327,6 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
       const id = submissionId(actor, key);
       const { body, files } = await readBody(request, reply);
       const check = changesCheck(request, { action: 'submit', actor, body, idempotencyKey: key ?? null }, files);
-      const encoded = new Map<string, Uint8Array>();
       const { submission, created } = await queue.run(async () => {
         if (key !== undefined) {
           // The key names the submission, whatever this body holds.
@@ -335,7 +334,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
           if (existing !== null) return { submission: existing, created: false };
         }
         return retryOnce(async () => {
-          const p = await prepare('submission', body, files, actor, encoded, check);
+          const p = await prepare('submission', body, files, actor, check);
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({
             action: 'submission.create',

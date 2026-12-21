@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import express from 'express';
-import sharp from 'sharp';
 import { createServer as createViteServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -20,7 +19,7 @@ import { createClient, GitsheetsApiError } from '../src/client.js';
 import { localAuthorize, localBackend } from '../src/index.js';
 import { createNodeHandler } from '../src/node.js';
 import { gitsheetsApiVite } from '../src/vite.js';
-import { exifJpeg, makeWriteFixture, png, type WriteFixture } from './write-fixture.js';
+import { exifJpeg, exifJpegStripped, FAKE_GPS, makeWriteFixture, png, type WriteFixture } from './write-fixture.js';
 
 const PREFIX = '/api/gitsheets';
 
@@ -83,7 +82,9 @@ async function roundTrip(base: string): Promise<void> {
   expect(c.parents).toHaveLength(2);
   expect(c.subject).toBe('Welcome the spring');
   const stored = await api.attachment('places', 'water/s1', 'photo.jpg');
-  expect((await sharp(Buffer.from(stored.bytes)).metadata()).exif).toBeUndefined();
+  // The library stripped it: no fake GPS, orientation kept in a minimal Exif block.
+  expect(Buffer.from(stored.bytes).includes(FAKE_GPS)).toBe(false);
+  expect(Buffer.from(stored.bytes).equals(Buffer.from(exifJpegStripped()))).toBe(true);
 
   expect(await api.reject(other.id, { reason: 'test' })).toEqual({ id: other.id, status: 'rejected' });
   expect((await api.submissions()).total).toBe(0);

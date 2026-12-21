@@ -2,16 +2,29 @@
 // repository. See specs/api/http.md § Write semantics, § Submissions,
 // § Attachments through the API, § Commit metadata, § Concurrency.
 
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import Fastify, { type FastifyInstance, type FastifyRequest, type LightMyRequestResponse } from 'fastify';
 import { openRepo } from 'gitsheets';
-import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { gitsheetsApi, localAuthorize, localBackend, type Authorize, type Backend, type WriteDraft } from '../src/index.js';
 import { submissionChanges } from '../src/routes/write.js';
-import { exifJpeg, hugePngHeader, makeWriteFixture, multipart, png, webp, type WriteFixture } from './write-fixture.js';
+import {
+  exifJpeg,
+  exifJpegStripped,
+  FAKE_GPS,
+  hugePngHeader,
+  makeWriteFixture,
+  multipart,
+  PLACES,
+  png,
+  pngWithText,
+  SECRET,
+  webp,
+  type WriteFixture,
+} from './write-fixture.js';
 
 let fx: WriteFixture;
 let app: FastifyInstance;
@@ -367,7 +380,7 @@ describe('attachments through a write', () => {
     changes: [{ op: 'upsert', sheet: 'places', record: { slug, kind: 'water', name: 'Spring' }, attachments }],
   });
 
-  it('a direct write lands the record and its re-encoded file in one commit', async () => {
+  it('a direct write lands the record and its file in one commit', async () => {
     const bytes = await png();
     const res = await postMultipart('/v0/records', multipart(note({ 'pic.PNG': 'file0' }), [{ part: 'file0', bytes, type: 'image/png', filename: 'x.png' }]));
     expect(res.statusCode, res.body).toBe(201);
@@ -388,20 +401,19 @@ describe('attachments through a write', () => {
       [multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: pngBytes, type: 'image/png' }]), 'Content-Type'],
       [multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: pngBytes, type: 'image/jpeg' }]), 'signature'],
       [multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: '<svg xmlns="http://www.w3.org/2000/svg"/>', type: 'image/jpeg' }]), 'signature'],
-      [multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]), type: 'image/jpeg' }]), 'decode'],
-      [multipart(place({ 'big.png': 'f' }), [{ part: 'f', bytes: hugePngHeader(10_000, 10_000), type: 'image/png' }]), 'megapixels'],
     ];
     for (const [mp, why] of cases) {
       const body = expectProblem(await postMultipart('/v0/submissions', mp), 415, 'attachment_type_refused');
       expect(body.issues, why).toEqual([expect.objectContaining({ source: 'attachment', code: 'types' })]);
-      expect(body.detail, why).toMatch(new RegExp(why === 'decode' ? 'does not decode' : why.replace(/[[\]]/g, '\\$&')));
+      expect(body.detail, why).toMatch(new RegExp(why.replace(/[[\]]/g, '\\$&')));
     }
     expect((await fx.refs()).filter((r) => r.includes('submissions'))).toEqual([]);
   });
 
-  it('refuses a file over maxSize as sent (413) while reading only up to it', async () => {
-    const big = await sharp({ create: { width: 64, height: 64, channels: 3, background: 'white' } }).png({ compressionLevel: 0 }).toBuffer();
+  it('refuses a file over maxSize as sent (413) while reading only up to it, even when stripped it would fit', async () => {
+    const big = await pngWithText(3000);
     expect(big.length).toBeGreaterThan(2000);
+    expect((await png()).length).toBeLessThan(2000);
     const body = expectProblem(
       await postMultipart('/v0/records', multipart(note({ 'a.png': 'f' }), [{ part: 'f', bytes: new Uint8Array(big), type: 'image/png' }])),
       413,
@@ -436,28 +448,91 @@ describe('attachments through a write', () => {
     }
   });
 
-  it('re-encodes: orientation applied, every metadata block dropped', async () => {
+  /** Git's blob id of `bytes` (the fixture's repository uses SHA-1). */
+  const blobId = (bytes: Uint8Array) => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+
+  it('the library strips the metadata: no fake GPS or comment stored, orientation kept, the stored hash and size reported', async () => {
     const original = await exifJpeg();
-    const before = await sharp(Buffer.from(original)).metadata();
-    expect(before.orientation).toBe(6);
-    expect(before.exif).toBeDefined();
+    const stripped = exifJpegStripped();
+    expect(Buffer.from(original).includes(FAKE_GPS)).toBe(true);
     const res = await postMultipart('/v0/submissions', multipart(place({ 'photo.jpg': 'f' }), [{ part: 'f', bytes: original, type: 'image/jpeg', filename: 'IMG_1.jpg' }]));
     expect(res.statusCode, res.body).toBe(201);
     const sub = json(res).submission;
     const blob = await fx.repo.readBlob(sub.commit, 'places/water/p1/photo.jpg');
     const stored = await blob.read();
-    expect(stored.equals(Buffer.from(original))).toBe(false);
-    const after = await sharp(stored).metadata();
-    expect(after.format).toBe('jpeg');
-    expect(after.exif).toBeUndefined();
-    expect(after.xmp).toBeUndefined();
-    expect(after.iptc).toBeUndefined();
-    expect(after.icc).toBeUndefined();
-    expect(after.orientation).toBeUndefined();
-    // Orientation 6 rotates the 8 × 4 image a quarter turn.
-    expect([after.width, after.height]).toEqual([4, 8]);
-    expect(stored.includes(Buffer.from('secret place'))).toBe(false);
-    expect(stored.includes(Buffer.from('Exif'))).toBe(false);
+    expect(stored.includes(FAKE_GPS)).toBe(false);
+    expect(stored.includes(SECRET)).toBe(false);
+    // Orientation 6 survives as the minimal big-endian Exif block, and the image data is unchanged.
+    expect(Buffer.from(stored).equals(Buffer.from(stripped))).toBe(true);
+    expect(stored.includes(Buffer.from('4d4d002a00000008000101120003000000010006', 'hex'))).toBe(true);
+    const stored_ = { hash: blobId(stripped), size: stripped.length };
+    expect(stored_.hash).not.toBe(blobId(original));
+    expect({ hash: blob.hash, size: blob.size }).toEqual(stored_);
+    // The detail route reports the stored blob.
+    const detail = json(await get(`/v0/submissions/${sub.id}`));
+    expect(detail.changes[0].attachments).toEqual([{ name: 'photo.jpg', status: 'added', before: null, after: stored_ }]);
+    // So do the record and the attachment read, once accepted.
+    expect((await app.inject({ method: 'POST', url: `/v0/submissions/${sub.id}/accept`, headers: { host: 'localhost' } })).statusCode).toBe(200);
+    const record = json(await get('/v0/sheets/places/records/water/p1'));
+    expect(record.attachments).toEqual([{ name: 'photo.jpg', mimeType: 'image/jpeg', ...stored_ }]);
+    const read = await get('/v0/sheets/places/records/water/p1/attachments/photo.jpg');
+    expect(read.statusCode).toBe(200);
+    expect(read.headers.etag).toBe(`"${stored_.hash}"`);
+    expect(read.headers['content-length']).toBe(String(stored_.size));
+    expect(read.rawPayload.equals(Buffer.from(stripped))).toBe(true);
+  });
+
+  it("metadata = 'keep' stores the file exactly as sent", async () => {
+    // PLACES ends in its [gitsheet.attachments] table.
+    await fx.repo.transact({ message: 'keep photo metadata' }, async (tx) => {
+      tx.writeFile('.gitsheets/places.toml', `${PLACES}metadata = 'keep'\n`);
+    });
+    const sheets = json(await get('/v0/sheets'));
+    expect(sheets.sheets.find((x: { name: string }) => x.name === 'places').policy.attachments).toMatchObject({ metadata: 'keep' });
+    const original = await exifJpeg();
+    const res = await postMultipart('/v0/submissions', multipart(place({ 'photo.jpg': 'f' }), [{ part: 'f', bytes: original, type: 'image/jpeg' }]));
+    expect(res.statusCode, res.body).toBe(201);
+    const blob = await fx.repo.readBlob(json(res).submission.commit, 'places/water/p1/photo.jpg');
+    expect(Buffer.from(await blob.read()).equals(Buffer.from(original))).toBe(true);
+    expect(blob.hash).toBe(blobId(original));
+  });
+
+  it('a file the strip rule cannot walk is 422 attachment_malformed, and nothing is written', async () => {
+    const refs = await fx.refs();
+    const truncated = (await exifJpeg()).subarray(0, 40);
+    const cases = [
+      multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: truncated, type: 'image/jpeg' }]),
+      multipart(place({ 'a.jpg': 'f' }), [{ part: 'f', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]), type: 'image/jpeg' }]),
+    ];
+    for (const mp of cases) {
+      const body = expectProblem(await postMultipart('/v0/submissions', mp), 422, 'attachment_malformed');
+      expect(body.title).toBe('Attachment malformed');
+      expect(body.issues).toEqual([
+        expect.objectContaining({ source: 'attachment', code: 'metadata', path: ['a.jpg'], change: 0, sheet: 'places', record: 'water/p1' }),
+      ]);
+      expect(body.detail).toMatch(/^changes\[0\]: places\/water\/p1: a\.jpg: a\.jpg: cannot strip metadata: segment at byte \d+ /);
+    }
+    // No commit and no branch (an unreferenced blob may stay until gc, as for any refused write).
+    expect(await fx.refs()).toEqual(refs);
+    expect(await fx.tip()).toBe(fx.seed);
+  });
+
+  it('the library checks a change\'s record before its files: an invalid record with a malformed file is validation_failed', async () => {
+    const bad = { changes: [{ op: 'upsert', sheet: 'places', record: { slug: 'p1', kind: 'water' }, attachments: { 'a.jpg': 'f' } }] };
+    const mp = multipart(bad, [{ part: 'f', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2]), type: 'image/jpeg' }]);
+    expectProblem(await postMultipart('/v0/submissions', mp), 422, 'validation_failed');
+    // The API's own checks still come first: the same record with a part whose Content-Type is not its extension's.
+    const wrongType = multipart(bad, [{ part: 'f', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2]), type: 'image/png' }]);
+    expectProblem(await postMultipart('/v0/submissions', wrongType), 415, 'attachment_type_refused');
+  });
+
+  it('applies no pixel bound: nothing is decoded, so a PNG whose header declares 100 megapixels is stored', async () => {
+    const huge = hugePngHeader(10_000, 10_000);
+    expect(huge.length).toBeLessThan(2000);
+    const res = await postMultipart('/v0/records', multipart(note({ 'big.png': 'f' }), [{ part: 'f', bytes: huge, type: 'image/png' }]));
+    expect(res.statusCode, res.body).toBe(201);
+    const blob = await fx.repo.readBlob(json(res).commit, 'notes/n2/big.png');
+    expect(Buffer.from(await blob.read()).equals(Buffer.from(huge))).toBe(true);
   });
 });
 
@@ -879,7 +954,7 @@ describe('POST /v0/submissions and the review routes', () => {
       { key: 'Actor-Slug', value: 'maintainer' },
       { key: 'Submission-Id', value: one.id },
     ]);
-    // The photo is in the target now, re-encoded.
+    // The photo is in the target now, stripped.
     const photo = json(await get('/v0/sheets/places/records/water/s1', reviewer));
     expect(photo.attachments.map((a: { name: string }) => a.name)).toEqual(['photo-1.jpg']);
 

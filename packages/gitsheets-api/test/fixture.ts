@@ -140,7 +140,14 @@ type = 'object'
 propertees = { id = { type = 'string' } }
 `;
 
-export const PHOTO = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 1, 2, 3, 4]);
+/**
+ * The smallest JPEG the library's strip rule walks: SOI, a JFIF APP0 with no
+ * thumbnail, EOI. It holds no metadata, so it is stored as given under the
+ * places sheet's policy (specs/behaviors/attachments.md § JPEG).
+ */
+export const PHOTO = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+]);
 
 export interface FixtureOptions {
   /** Add the `broken` sheet (its config does not open). Default false. */

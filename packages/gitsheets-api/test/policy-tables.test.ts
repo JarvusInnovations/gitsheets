@@ -59,7 +59,7 @@ describe('a sheet carrying [gitsheet.submissions] and a leftover [gitsheet.geome
     expect(withTables).toEqual(without);
     expect(withTables.records).toHaveLength(5);
     // The attachment policy is the library's, read on both branches.
-    expect(withTables.config.attachments).toEqual({ maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3 });
+    expect(withTables.config.attachments).toEqual({ maxSize: 1_048_576, types: ['image/jpeg', 'image/png'], maxCount: 3, metadata: 'strip' });
   });
 
   const GIT_SHEET = fileURLToPath(new URL('../../gitsheets/bin/gitsheets', import.meta.url));
