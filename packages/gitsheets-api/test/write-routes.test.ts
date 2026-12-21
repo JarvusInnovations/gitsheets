@@ -1368,7 +1368,7 @@ describe('a data repository per checkout (check 9)', () => {
     const apps: FastifyInstance[] = [];
     for (const dir of checkouts) {
       await fx.git('init', '-q', '-b', 'main', dir);
-      await fx.git('-C', dir, 'commit', '-q', '--allow-empty', '-m', 'app');
+      await fx.git('-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'app');
       await fx.git('-C', dir, 'config', 'core.hooksPath', '/dev/null');
       const { writeFile } = await import('node:fs/promises');
       await writeFile(`${dir}/.gitignore`, '.data/\n');
