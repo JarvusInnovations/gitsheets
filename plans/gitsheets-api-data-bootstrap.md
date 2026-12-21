@@ -87,6 +87,9 @@ it builds on: the bare-clone layout
       win, and with no bootstrap setting nothing changes from today.
 - [ ] `npm run build`, `npm run type-check` and `npm test` pass; README
       snippets type-check.
+- [ ] `specs/api/http.md § Where the repository comes from` no longer calls
+      the bootstrap planned: it states it as the contract, beside the
+      binding rules (deferred from [`gitsheets-api-spec`](gitsheets-api-spec.md)).
 
 ## Risks / unknowns
 

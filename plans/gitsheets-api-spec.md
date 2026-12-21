@@ -1,16 +1,17 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/api/http.md
+  - specs/api/conventions.md
+  - specs/README.md
   - specs/deferred.md
   - specs/architecture.md
   - specs/behaviors/distribution.md
   - specs/behaviors/attachments.md
   - specs/behaviors/geometry.md
-awaits:
-  - "the author's answers to the open questions below — on this draft planning PR"
 issues: [356, 398]
+pr: 397
 ---
 
 # Plan: specify gitsheets-api, the HTTP face
@@ -66,12 +67,12 @@ plans: [`trailers-repeated-keys`](trailers-repeated-keys.md),
 
 ## Validation
 
-- [ ] Every claim the spec makes about existing behaviour cites the spec it
+- [x] Every claim the spec makes about existing behaviour cites the spec it
       rests on, and the links resolve (checked offline with a relative-link
       and anchor checker over the changed files).
-- [ ] Each open question below is answered by the author, and the spec says
+- [x] Each open question below is answered by the author, and the spec says
       what was decided.
-- [ ] The downstream plans' `specs:` and Validation match the spec as merged.
+- [x] The downstream plans' `specs:` and Validation match the spec as merged.
 
 ## Risks / unknowns
 
@@ -296,8 +297,57 @@ Flagged for review; each is easy to change before code exists.
   `[gitsheet.geometry]` policy table is gone from the spec; `SheetInfo.geometry`
   and `format=geojson` read the library, and a leftover table is ignored.
 
+- **Closeout checks** (2026-12-21, at the closeout's parent commit):
+  - *Citations and links.* A relative-link and anchor checker (GitHub's
+    heading slugs, fenced code and code spans skipped) over every spec, plan
+    and README file this pull request changes: 0 broken. Then every line of
+    `specs/api/http.md` that states the library's behaviour (55 lines naming
+    the library, the core, `repo.*`, `sheet.*`, `openRepo`, `git sheet` or
+    `gitsheets-axi`) was checked for a citation in the line or its section:
+    four had none (metadata stripping in § beforeWrite, the write lock in
+    § Sync, `repo.push`'s credentials, `repo.transact` with a branch in
+    § `POST /v0/submissions`) and now cite their specs, in the
+    `docs(specs)` commit of 2026-12-21. A line-by-line scan, not a proof:
+    a claim worded without those names would not have been found.
+  - *Questions.* All eleven answered (Settled above). The spec says each
+    outcome where it has one: the bootstrap as planned in § Where the
+    repository comes from, the branch prefix in § `POST /v0/submissions`,
+    `check` against the current tip in the detail, the index in
+    `deferred.md`, the exemption in `api/conventions.md § Versioning`;
+    the domains need nothing in the spec.
+  - *Downstream plans.* Every path in the four plans' `specs:` exists. Each
+    spec file this pull request changes is claimed by a plan; two were not
+    listed where they were changed: `specs/README.md` and
+    `specs/api/conventions.md` (now in this plan's `specs:`), and
+    `specs/behaviors/distribution.md`, changed by
+    [`gitsheets-api-write`](gitsheets-api-write.md) (its `specs:` amended
+    in its own commit before the closeouts). The edits by the write and
+    mirror plans to `deferred.md` and `behaviors/attachments.md` are
+    cross-references, claimed here. Each Validation item of the three
+    downstream plans was read against the spec as merged; one is out of
+    date and was left as written, since it was true when checked:
+    [`gitsheets-api-read`](gitsheets-api-read.md)'s Bun item names
+    "Node ≥ 20", and the floor is now Node 22 (#406, recorded in that
+    plan's Notes).
+- **The `awaits:` entry is resolved**: the author's answers are in.
+- **Not the draft planning PR the Approach describes.** The downstream
+  plans were built on the same pull request (#397) instead of merging
+  `planned`, so all four close together.
+- **The choices listed under "Choices the spec makes that the design left
+  open"** were not part of the 2026-12-21 answer, which covered the six
+  questions. They stand as the spec states them, open to this pull
+  request's review like the rest of the spec.
+
 ## Follow-ups
 
-- **Masking output** (later work, not designed): the author's idea, "some way
-  to mask its output records/fields either at call time or with a sheet
-  config".
+- Deferred to [`gitsheets-api-data-bootstrap`](gitsheets-api-data-bootstrap.md)
+  — the Vite plugin and `serve` bootstrap the bare data clone (question 2),
+  with the setting names chosen in its spec change.
+- Tracked as: later work, not designed — **masking output**, the author's
+  idea, "some way to mask its output records/fields either at call time or
+  with a sheet config".
+- Tracked as: a possible later addition, not planned — "commits behind its
+  base" in a submission's detail (question 7).
+- Tracked as: [deferred.md § gitsheets-api: record index keyed by commit](../specs/deferred.md#gitsheets-api-record-index-keyed-by-commit)
+  — reads at scale (question 8); nothing was measured at tens of thousands
+  of records.
