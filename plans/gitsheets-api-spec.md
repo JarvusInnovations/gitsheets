@@ -77,40 +77,9 @@ plans: [`trailers-repeated-keys`](trailers-repeated-keys.md),
 
 ### Open questions
 
-For the author. The spec states one answer for each so it is complete and
-testable; each is a default to confirm or change, not a decision taken.
-Questions 1, 3, 4, 10 and 11 are settled (below); the rest keep their
-numbers.
-
-2. **Who owns the data-repo bootstrap?** With the layout settled (below), is the
-   bootstrap part of `gitsheets-api`, meaning its Vite plugin and `serve` read
-   an upstream and a ref from the environment and initialize a bare clone under
-   a gitignored directory on first start? Or is it each application's own code?
-   **Recommendation: `gitsheets-api` owns it**, so every app gets the same
-   per-checkout data repository with no code of its own. The spec as written
-   only binds to a git dir by the existing rules, and says an application may
-   point it at such a clone
-   ([api/http.md § Where the repository comes from](../specs/api/http.md#where-the-repository-comes-from)).
-   If the API owns it, its knobs follow
-   [principles.md § Behave like a first-party git extension](../specs/principles.md#behave-like-a-first-party-git-extension):
-   a flag, a `GITSHEETS_<KEY>` environment variable that a `.env` file can set,
-   and a `gitsheets.<key>` git config name. No names are chosen yet.
-5. **The two domains.** Do gitsheets.app (UI and API) and gitsheets.io
-   (contracts, [#271](https://github.com/JarvusInnovations/gitsheets/issues/271))
-   split that way? The spec avoids depending on either (problem `type` is a URN;
-   the default author host is `noreply.invalid`).
-6. **The branch prefix.** Is `gitsheets/submissions/<target>/<id>` the right
-   name?
-7. **Staleness.** When direct writes and open submissions share a target, the
-   target moves often. Accept already merges, so it works; how should review
-   show a submission as stale? The detail's `check` is computed against the
-   current tip, which is one answer.
-8. **Reads at scale.** A sheet of tens of thousands of records needs an index
-   keyed by commit (deferred). What shape, once in scope?
-9. **Experimental versus the versioning rule.** The design marks `/v0`
-   experimental; [api/conventions.md § Versioning](../specs/api/conventions.md#versioning)
-   says a breaking change to speced surface needs a major. The spec keeps the
-   existing rule. Should `/v0` be exempt until `/v1`?
+None remain. All eleven were answered by the author: 1, 3, 4, 10 and 11 on
+2026-12-20, and 2, 5, 6, 7, 8 and 9 on 2026-12-21, each recorded under
+Settled below with what changed.
 
 ### Settled
 
@@ -172,7 +141,62 @@ numbers.
   submissions. This is the existing bare-clone layout
   ([behaviors/default-branch.md § Bootstrapping](../specs/behaviors/default-branch.md#bootstrapping),
   `docs/recipes/headless-data.md` § Bare data clone). Who performs the
-  bootstrap is the new open question 2.
+  bootstrap became the new question 2, settled on 2026-12-21 (below).
+
+The last six (questions 2, 5, 6, 7, 8 and 9) were settled by the author on
+2026-12-21. Shown a recommendation and the alternatives for each, he
+answered: "your picks all sound right".
+
+- **`gitsheets-api` owns the data-repo bootstrap** (formerly open question
+  2), decided by the author on 2026-12-21. Its Vite plugin and `serve` will
+  read an upstream and a ref from the environment and initialize a bare
+  clone under a gitignored directory on first start, so every application
+  gets the same per-checkout data repository with no code of its own.
+  Decided, **not built**: the spec still describes binding by the existing
+  rules and says the bootstrap is planned
+  ([api/http.md § Where the repository comes from](../specs/api/http.md#where-the-repository-comes-from)),
+  and the work is plan
+  [`gitsheets-api-data-bootstrap`](gitsheets-api-data-bootstrap.md)
+  (`planned`). No setting names are chosen; they will follow
+  [principles.md § Behave like a first-party git extension](../specs/principles.md#behave-like-a-first-party-git-extension)
+  (a flag, a `GITSHEETS_<KEY>` environment variable, a `gitsheets.<key>` git
+  config name). The alternatives, each application's own code and a
+  separate export an application calls, are recorded in that plan.
+- **gitsheets.app for the UI and the API, gitsheets.io for contracts**
+  (formerly open question 5,
+  [#271](https://github.com/JarvusInnovations/gitsheets/issues/271)), decided
+  by the author on 2026-12-21. Recorded only: the spec depends on neither
+  domain (a problem's `type` is a URN; the default author host is
+  `noreply.invalid`), and nothing changed.
+- **The branch prefix stays `gitsheets/submissions/<target>/<id>`** (formerly
+  open question 6), decided by the author on 2026-12-21. A ref outside
+  `refs/heads/` (`refs/gitsheets/…`) was considered and loses: a GitHub pull
+  request needs a branch for its head, which the
+  [mirror](../specs/api/http.md#mirroring-submissions-to-github-pull-requests)
+  pushes. Nothing changed.
+- **Staleness as built** (formerly open question 7), decided by the author
+  on 2026-12-21. A submission's detail computes `check` against the target's
+  current tip, and accept merges, so a submission whose base the target has
+  moved past is merged into the moved target (or refused with the conflicts
+  the check already showed), and its review shows what an accept would find now
+  ([api/http.md § `GET /v0/submissions/{id}`](../specs/api/http.md#get-v0submissionsid)).
+  "Commits behind its base" in the detail is a possible later addition, not
+  planned. Nothing changed.
+- **Reads at scale are deferred** (formerly open question 8), decided by the
+  author on 2026-12-21. No index in this work and nothing measured at that
+  size; the index keyed by commit stays in
+  [deferred.md § gitsheets-api: record index keyed by commit](../specs/deferred.md#gitsheets-api-record-index-keyed-by-commit),
+  its shape open. Nothing changed.
+- **`/v0` is exempt from the major-bump rule until `/v1`** (formerly open
+  question 9), decided by the author on 2026-12-21. The spec changed
+  (`docs(specs)` commit on this branch):
+  [api/conventions.md § Versioning](../specs/api/conventions.md#versioning)
+  states the exemption (everything `api/http.md` specifies, until the
+  release that first serves `/v1`, and nothing else) and how a break is
+  signalled instead (at least a minor release, an "Upgrading from" section
+  in the package README and the release notes, the commit body without the
+  breaking mark), and
+  [api/http.md § Summary](../specs/api/http.md#summary) agrees.
 
 ### Choices the spec makes that the design left open
 
