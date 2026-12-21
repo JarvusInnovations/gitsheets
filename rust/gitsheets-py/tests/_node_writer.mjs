@@ -25,6 +25,8 @@
 //     whose trailers repeat keys (REPEATED_TRAILERS).
 //   merge-no-ff <gitDir> → { outcome, commit } — merges `import` into main
 //     with fastForward false and REPEATED_TRAILERS.
+//   strip-attachment <gitDir> <hex> → { hash, size, commitHash, treeHash } —
+//     a record + a JPEG on the 'users' sheet, whose policy strips metadata.
 //   bind <gitDir> [optsJson] → { ok, gitDir, branch, submodule } | { ok: false,
 //     name, code } — openRepo's binding resolution (packages/gitsheets/dist;
 //     { skipped: true } when it isn't built).
@@ -168,6 +170,32 @@ if (op === 'record-write') {
     tx.setAttachment('people', 'jane', 'avatar.bin', hash);
     const r = tx.finalize();
     out({ commitHash: r.commitHash, treeHash: r.treeHash, blobHash: hash });
+  } catch (err) {
+    tx.discard();
+    throw err;
+  }
+} else if (op === 'strip-attachment') {
+  // A record + one JPEG attachment on the 'users' sheet, whose policy strips
+  // metadata (test_cross_binding.py builds the repo and the same bytes): the
+  // stored blob and the commit must match Python's byte for byte.
+  const [gitDir, hex] = args;
+  const tx = binding.CoreTransaction.begin(gitDir, {
+    parent: undefined,
+    branch: 'refs/heads/main',
+    author: { name: 'Jane Doe', email: 'jane@x.org' },
+    committer: undefined,
+    message: 'users: jane + photo',
+    trailers: undefined,
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: 0,
+  });
+  try {
+    tx.openSheet('users', '.gitsheets/users.toml', '.', '');
+    tx.prepareUpsert('users', { slug: 'jane' });
+    tx.stageUpsert('users');
+    const stored = tx.setAttachment('users', 'jane', 'photo.jpg', binding.writeBlob(gitDir, Buffer.from(hex, 'hex')));
+    const r = tx.finalize();
+    out({ hash: stored.hash, size: stored.size, commitHash: r.commitHash, treeHash: r.treeHash });
   } catch (err) {
     tx.discard();
     throw err;

@@ -189,6 +189,7 @@ const VALIDATION_CODES: ReadonlySet<string> = new Set<ValidationErrorCode>([
   'reference_unresolved',
   'attachment_type_refused',
   'attachment_too_large',
+  'attachment_malformed',
   'attachment_count_exceeded',
 ]);
 

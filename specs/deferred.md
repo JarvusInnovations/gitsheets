@@ -89,6 +89,16 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 - **What:** The GeoJSON encoder in the Python binding ([api/python-binding.md](api/python-binding.md)).
 - **Why deferred:** Reading the marks and the effective-geometry accessor (`sheet_geometry`) are in the core, so Python already reads geometry; the encoder is an output format, written in the Node package next to the CLI formats. Moving it into the core (so both bindings share it) is the natural step when a Python consumer asks.
 
+### Stripping attachment metadata without a policy
+
+- **What:** A way to strip an attachment's metadata ([behaviors/attachments.md § Metadata stripping](behaviors/attachments.md#metadata-stripping)) on a sheet that declares no `[gitsheet.attachments]` table: a per-call option on `setAttachment(s)`, or an exported `stripAttachmentMetadata(bytes, type)` primitive in both bindings.
+- **Why deferred:** The strip is a property of the sheet's data (every writer must agree on it), so it is a key of the policy table, and a sheet that wants it declares a policy. A per-call option would let two writers to one sheet disagree. An exported primitive is cheap (the core function exists) and arrives when a consumer needs to strip bytes it does not store through a sheet.
+
+### Stripping metadata from non-image attachments
+
+- **What:** Metadata rules for types beyond JPEG, PNG and WebP (PDF document info and XMP, office documents, HEIC/AVIF, video).
+- **Why deferred:** The attachment type table holds only these three images; a type joins it with its extensions, signature and strip rule together ([behaviors/attachments.md § Attachment types](behaviors/attachments.md#attachment-types)). Container formats like PDF carry metadata inside compressed object streams, which a byte-level walk cannot reach without a parser well beyond this one.
+
 ### Persisted indexes
 
 - **What:** Allow secondary indices (currently in-memory only) to materialize to disk under a `.gitsheets/.indexes/` tree, so consumers don't pay rebuild cost across restarts.

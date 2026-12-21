@@ -37,6 +37,7 @@ const STATUS_BY_CODE = {
   reference_unresolved: 422,
   attachment_type_refused: 415,
   attachment_too_large: 413,
+  attachment_malformed: 422,
   attachment_count_exceeded: 422,
   transaction_in_progress: 409,
   transaction_required: 409,
@@ -98,6 +99,7 @@ export type ValidationErrorCode =
   | 'reference_unresolved'
   | 'attachment_type_refused'
   | 'attachment_too_large'
+  | 'attachment_malformed'
   | 'attachment_count_exceeded';
 
 interface ValidationErrorOptions extends GitsheetsErrorOptions {

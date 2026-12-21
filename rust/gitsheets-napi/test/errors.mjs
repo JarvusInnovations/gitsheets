@@ -51,7 +51,7 @@ test('validation_failed maps to ValidationError with structured issues', () => {
 });
 
 test('attachment policy codes are ValidationErrors with one attachment issue', () => {
-  for (const [code, status] of [['attachment_type_refused', 415], ['attachment_too_large', 413], ['attachment_count_exceeded', 422]]) {
+  for (const [code, status] of [['attachment_type_refused', 415], ['attachment_too_large', 413], ['attachment_malformed', 422], ['attachment_count_exceeded', 422]]) {
     const err = thrownFor(code);
     assert.ok(err instanceof ValidationError);
     assert.equal(err.code, code);
@@ -100,6 +100,7 @@ test('each code maps to its typed class, code, and status', () => {
     ['record_not_found', NotFoundError, 404],
     ['attachment_type_refused', ValidationError, 415],
     ['attachment_too_large', ValidationError, 413],
+    ['attachment_malformed', ValidationError, 422],
     ['attachment_count_exceeded', ValidationError, 422],
   ];
   for (const [code, Cls, status] of expected) {

@@ -275,15 +275,20 @@ class Transaction:
 
     def set_attachment(
         self, sheet: str, record_path: str, name: str, blob_hash: str
-    ) -> None:
-        """Stage a single attachment (`name → blob_hash`) for ``record_path``."""
-        self._inner.set_attachment(sheet, record_path, name, blob_hash)
+    ) -> str:
+        """Stage a single attachment (`name → blob_hash`) for ``record_path``.
+        Returns the stored blob's hash: under an attachment policy that strips
+        metadata (specs/behaviors/attachments.md "Metadata stripping") it is the
+        stripped bytes' hash, which differs from ``blob_hash`` when stripping
+        changed them."""
+        return self._inner.set_attachment(sheet, record_path, name, blob_hash)
 
     def set_attachments(
         self, sheet: str, record_path: str, attachments: dict[str, str]
-    ) -> None:
-        """Stage attachments (a ``{name: blob_hash}`` dict) for ``record_path``."""
-        self._inner.set_attachments(sheet, record_path, attachments)
+    ) -> dict[str, str]:
+        """Stage attachments (a ``{name: blob_hash}`` dict) for ``record_path``.
+        Returns the stored ``{name: hash}`` (see :meth:`set_attachment`)."""
+        return self._inner.set_attachments(sheet, record_path, attachments)
 
     def get_attachments(
         self, sheet: str, record_path: str

@@ -298,7 +298,7 @@ await sheet.deleteAttachments(record);               // idempotent — removes t
 
 Attachments are first-class: included in tree commits, deleted with their record (cascade-on-record-delete), **moved with their record when an upsert renames it** (load the record, change its key field, upsert the same object — a `delete` followed by an `upsert` is not a rename and loses them), accessible per-record via `sheet.getAttachments(record)` (blob map) or the `sheet.attachments(record)` iterator (`{name, mimeType, blob}` with `.read()` / `.stream()`). The iterator's `mimeType` is inferred from the filename extension, defaulting to `application/octet-stream`. By key path without loading the record: `repo.readBlob(ref, 'users/jane/avatar.jpg')`.
 
-A sheet may set an **attachment policy** in its config, `[gitsheet.attachments]` with `maxSize`, `types` and `maxCount`. Every attachment write is then checked: the type by the name's extension and the file's first bytes, the size, and how many attachments a write leaves the record with. A refused write stages nothing. Without the table there are no limits.
+A sheet may set an **attachment policy** in its config, `[gitsheet.attachments]` with `maxSize`, `types`, `maxCount` and optionally `metadata`. Every attachment write is then checked: the type by the name's extension and the file's first bytes, the size, and how many attachments a write leaves the record with. A refused write stages nothing. Unless the policy says `metadata = 'keep'`, each attachment's metadata (Exif and GPS, XMP, comments, thumbnails, trailing data) is also stripped before it is stored, without re-encoding the image and keeping its orientation. Without the table there are no limits and nothing is stripped.
 
 ## Merging branches of a data repo
 
