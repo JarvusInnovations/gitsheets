@@ -2071,11 +2071,11 @@
 </tr>
 <tr>
 <td><code>sheet.setAttachment(record, name, content)</code></td>
-<td>Add or replace — <code>content</code> may be raw bytes (<code>Buffer</code>/<code>Uint8Array</code>), a UTF-8 <code>string</code>, or a <code>BlobHandle</code></td>
+<td>Add or replace — <code>content</code> may be raw bytes (<code>Buffer</code>/<code>Uint8Array</code>), a UTF-8 <code>string</code>, or a <code>BlobHandle</code>. Resolves to the stored blob&rsquo;s <code>BlobHandle</code></td>
 </tr>
 <tr>
 <td><code>sheet.setAttachments(record, map)</code></td>
-<td>Bulk variant; values accept the same types, mixed freely</td>
+<td>Bulk variant; values accept the same types, mixed freely. Resolves to name → stored <code>BlobHandle</code></td>
 </tr>
 </tbody>
 </table>
@@ -2084,8 +2084,16 @@
 <span class="n">maxSize</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5_242_880</span><span class="w">                               </span><span class="c1"># bytes</span>
 <span class="n">types</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s1">'image/jpeg'</span><span class="p">,</span><span class="w"> </span><span class="s1">'image/png'</span><span class="p">,</span><span class="w"> </span><span class="s1">'image/webp'</span><span class="p">]</span><span class="w"> </span><span class="c1"># by the name's extension, checked against the file's first bytes</span>
 <span class="n">maxCount</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">6</span><span class="w">                                      </span><span class="c1"># a write may not add a name past this</span>
+<span class="n">metadata</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'strip'</span><span class="w">                                </span><span class="c1"># the default; 'keep' stores bytes as given</span>
 </code></pre></div>
-<p>Refusals are <code>ValidationError</code> with code <code>attachment_type_refused</code> (415), <code>attachment_too_large</code> (413) or <code>attachment_count_exceeded</code> (422) and one issue (<code>source: 'attachment'</code>). Without the table there are no limits; a malformed table is <code>config_invalid</code> when the sheet opens. Attachments already in the tree stay. <code>SheetConfig.attachments</code> carries the parsed policy.
+<p>Under <code>metadata = 'strip'</code>, the default whenever the table is present, every attachment written has its metadata removed before it is stored: Exif (camera, GPS, dates), XMP, IPTC, comments and text chunks, embedded thumbnails and extra images, and anything after the end of the image. Image data, the ICC colour profile, transparency and animation are kept byte for byte, and a photo&rsquo;s orientation is kept as a minimal Exif block. Nothing is decoded or re-encoded. The stored blob then differs from the bytes given, so use the handle <code>setAttachment</code> resolves to (or <code>setAttachments</code>&rsquo; map) for the stored <code>hash</code> and <code>size</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">stored</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">sheet</span><span class="p">.</span><span class="nx">setAttachment</span><span class="p">(</span><span class="s1">'jane'</span><span class="p">,</span><span class="w"> </span><span class="s1">'photo.jpg'</span><span class="p">,</span><span class="w"> </span><span class="nx">uploadedBuffer</span><span class="p">);</span>
+<span class="nx">reply</span><span class="p">.</span><span class="nx">send</span><span class="p">({</span><span class="w"> </span><span class="nx">hash</span><span class="o">:</span><span class="w"> </span><span class="kt">stored.hash</span><span class="p">,</span><span class="w"> </span><span class="nx">size</span><span class="o">:</span><span class="w"> </span><span class="kt">stored.size</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="c1">// the stripped bytes</span>
+</code></pre></div>
+<blockquote>
+<p><strong>Upgrading:</strong> a sheet that already declares <code>[gitsheet.attachments]</code> without <code>metadata</code> starts stripping when you upgrade. Add <code>metadata = 'keep'</code> to keep storing bytes as given. Attachments already stored are never rewritten.</p>
+</blockquote>
+<p>Refusals are <code>ValidationError</code> with code <code>attachment_type_refused</code> (415), <code>attachment_too_large</code> (413), <code>attachment_malformed</code> (422: under <code>strip</code>, a file too broken to walk, such as a truncated JPEG; it is never stored unstripped) or <code>attachment_count_exceeded</code> (422) and one issue (<code>source: 'attachment'</code>). <code>maxSize</code> is measured on the bytes given, before stripping. Without the table there are no limits and no stripping; a malformed table is <code>config_invalid</code> when the sheet opens. Attachments already in the tree stay. <code>SheetConfig.attachments</code> carries the parsed policy. The full per-format rules are in <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/attachments.md#metadata-stripping">specs/behaviors/attachments.md § Metadata stripping</a>.
 | <code>sheet.deleteAttachment(record, name)</code> | Remove a single attachment; throws <code>NotFoundError</code> if missing |
 | <code>sheet.deleteAttachments(record)</code> | Remove all attachments; idempotent no-op when no attachment dir |
 | <code>sheet.attachments(record)</code> | <code>AsyncGenerator&lt;AttachmentEntry&gt;</code> yielding <code>{name, mimeType, blob}</code> with <code>.read()</code> / <code>.stream()</code> |</p>
