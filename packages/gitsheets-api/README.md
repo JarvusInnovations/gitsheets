@@ -6,7 +6,7 @@ Every read names the commit it was read from, and a read by full commit id can b
 
 ## Status
 
-**Experimental.** Every route starts with `/v0`, and the surface may change before `/v1`. It serves reads (sheets, records as JSON, NDJSON, CSV or GeoJSON, and attachments), direct writes, and **submissions**: proposed writes, each on its own branch, that a reviewer accepts (a merge commit into the bound branch) or rejects.
+**Experimental.** Every route starts with `/v0`, and the surface may change before `/v1`. A release that breaks it is a minor release, never a patch, and this README gets an "Upgrading from" section saying what changed and what to do (as below). It serves reads (sheets, records as JSON, NDJSON, CSV or GeoJSON, and attachments), direct writes, and **submissions**: proposed writes, each on its own branch, that a reviewer accepts (a merge commit into the bound branch) or rejects.
 
 It is released in lockstep with `gitsheets` (the same version number). Pre-releases are published under the `next` dist-tag.
 
