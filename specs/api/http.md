@@ -33,10 +33,10 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 
 | Import | Exports |
 | --- | --- |
-| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `githubAppToken(opts)` ([Mirroring submissions to GitHub pull requests](#mirroring-submissions-to-github-pull-requests)), `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `AuthorizeTarget`, `BeforeWrite`, `WriteDraft`, `ChangeTarget`, `RequestFacts`, `LocalBackendOptions`, `LocalBackend`, `GithubMirrorOptions`, `GithubAppTokenOptions`, `GithubSyncReport`, `PullRequestLink`, `MirrorState`, `MirrorStatus`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `Submission`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
+| `gitsheets-api` | `gitsheetsApi` (the Fastify plugin), `localBackend(opts?)`, `githubAppToken(opts)` ([Mirroring submissions to GitHub pull requests](#mirroring-submissions-to-github-pull-requests)), `localAuthorize` and its checks (`isLocalRequest`, `isLoopbackAddress`, `isLoopbackHost`, `isSameOrigin`, `parseHost`; [The local authorize](#the-local-authorize)), and the types `GitsheetsApiOptions`, `Backend`, `Actor`, `Action`, `Authorize`, `AuthorizeTarget`, `BeforeWrite`, `WriteDraft`, `ChangeTarget`, `RequestFacts`, `LocalBackendOptions`, `LocalBackend`, `GithubMirrorOptions`, `GithubAppTokenOptions`, `GithubSyncReport`, `PullRequestLink`, `MirrorState`, `MirrorStatus`, `SheetInfo`, `SheetError`, `SheetListing`, `SheetPolicy`, `SheetGeometry`, `RecordEntry`, `AttachmentInfo`, `Attachment`, `WriteInput`, `CommitMeta`, `Change`, `ChangeFacts`, `ChangeSummary`, `Submission`, `SubmissionWithChanges`, `SubmissionDetail`, `ValidationIssue`, `MergeConflict`, `ProblemDocument` (and `Problem`, its earlier name) |
 | `gitsheets-api/node` | `createNodeHandler(opts)`: builds a Fastify instance with the plugin registered at `opts.prefix`, awaits `ready()`, and resolves to a Node `(req, res, next?) => void` handler that passes a request under the prefix to `fastify.routing(req, res)` and any other request to `next()` (or answers `404` when there is no `next`). The handler also carries `fastify` (the instance) and `close()`. `opts.authorize` is required, as for the plugin: a missing one rejects. For `node:http`, Express and Connect |
 | `gitsheets-api/vite` | `gitsheetsApiVite(opts?)`: a Vite plugin that mounts `createNodeHandler`'s handler under the prefix in the dev server (`configureServer`) and the preview server (`configurePreviewServer`), over a `localBackend` built from its options ([Where the repository comes from](#where-the-repository-comes-from)). Options: `prefix` (default `/api/gitsheets`), `authorize` (default `localAuthorize`, and then the server's log says so when it starts: [The local authorize](#the-local-authorize)), `beforeWrite`, `exposeErrors` (default on in the dev server, off in the preview server), and the `localBackend` options |
-| `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document (`problem`, a `ProblemDocument` whose `issues` are `ValidationIssue`s). The client exports the same types as the main entry, without importing Fastify or the library. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions`, `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Every method takes an optional last argument that carries `signal` (an `AbortSignal`) and `headers`, sent with that call only, over the client's own `headers` (a per-request credential, or a check header such as a form's fill time for the host's `authorize`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
+| `gitsheets-api/client` | `createClient({ baseUrl, fetch?, headers? })`: one method per route, returning parsed bodies; a problem response throws `GitsheetsApiError` carrying `status`, `code` and the problem document (`problem`, a `ProblemDocument` whose `issues` are `ValidationIssue`s). The client exports the same types as the main entry, without importing Fastify or the library. The read methods are `health`, `openapi`, `ref`, `sheets`, `records` (the JSON envelope), `recordsNdjson`, `recordsCsv` and `recordsGeojson` (each with the `Gitsheets-Commit` and `Gitsheets-Total-Count` values as `commit` and `total`), `record`, and `attachment` (the bytes with `commit`, `hash` and `mimeType`). The write methods are `write` (`POST /v0/records`), `submit` (`POST /v0/submissions`, with an optional `idempotencyKey`), `submissions` (with an optional `include`, an array of the names [`GET /v0/submissions`](#get-v0submissionspageperpageinclude) knows: its return type carries `changes` on each submission, as `SubmissionWithChanges`, only when `include` names `changes`), `submission`, `accept` and `reject`; `write` and `submit` take the request body and an optional map of file part name to `Blob` (or bytes with a `type`), and send `multipart/form-data` with `changes` first when there are files, JSON otherwise. Every method takes an optional last argument that carries `signal` (an `AbortSignal`) and `headers`, sent with that call only, over the client's own `headers` (a per-request credential, or a check header such as a form's fill time for the host's `authorize`). Browser-safe: `fetch` only, no Node imports. It may be generated from the [OpenAPI document](#get-v0openapijson) |
 
 ESM-only, like the library ([architecture.md](../architecture.md#stack)). No deep imports.
 
@@ -72,7 +72,7 @@ await app.register(gitsheetsApi, {
 **Schemas: what Fastify validates and what gitsheets validates.** Each route declares a static JSON Schema for what is the same on every request:
 
 - path parameters;
-- the query string (`ref`, `format` as an enum, `filter` as an array of strings, `sort`, `page` and `perPage` as bounded integers);
+- the query string (`ref`, `format` as an enum, `filter` and `include` as arrays of strings, `sort`, `page` and `perPage` as bounded integers);
 - the headers the route reads (`Idempotency-Key`);
 - the write body's envelope: `message`, and `changes` as an array of objects with `op` as an enum and the fields each `op` requires.
 
@@ -226,7 +226,7 @@ interface Backend {
   inspect(commit: string, changes: Change[]): Promise<ChangeFacts[]>;
   write(input: WriteInput, actor: Actor): Promise<{ commit: string | null }>;
   submit(input: WriteInput, actor: Actor, id: string): Promise<{ submission: Submission | null; created: boolean }>; // null: a no-op
-  submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
+  submissions(opts?: { page?: number; perPage?: number; changes?: boolean }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] }> }>;
   lookup(id: string): Promise<Submission | null>;
   submission(id: string): Promise<SubmissionDetail | null>;
   accept(id: string, actor: Actor, commit: CommitMeta): Promise<{ commit: string }>;
@@ -272,6 +272,12 @@ interface ChangeFacts {             // one per change, in order, at the commit i
   rollup: boolean;                 // the sheet is a rollup sheet
 }
 
+interface ChangeSummary {           // one record a submission changes (GET /v0/submissions?include=changes)
+  sheet: string;
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+}
+
 interface WriteInput {
   target: string;                  // the bound branch, qualified (refs/heads/<name>)
   parent: string;                  // the target's tip the plugin's checks ran against
@@ -297,6 +303,7 @@ The write methods, as the plugin uses them:
 
 - **`inspect`** gives the plugin the facts its policy needs, read at `commit` (the target's tip) and writing nothing: for each change, its record path and whether a record is there, and whether its sheet is a rollup sheet. An upsert's path is the one its record renders to; a patch's is the path given, after the backend has checked that a record is there (`404` `record_not_found`) and that the patched record renders to the same path (`400` `request_invalid`); a delete's is the path given, with a record there. An unknown sheet is `sheet_not_found`, and the library's own errors (a record whose path cannot be rendered) keep their codes.
 - **`write`** makes one commit on `input.target` from `input.parent`, and **`submit`** one commit on the new branch of submission `id` from `input.parent`. Each writes exactly `input.changes`, `input.files` and `input.commit`. When the target is not at `input.parent` as the write opens or as it commits, `write` refuses with the library's `parent_moved` and writes nothing, so the facts and checks the plugin ran still describe the commit that lands. `submit` with an `id` whose branch already exists returns that submission with `created: false`, without writing. A no-op returns `commit: null` / `submission: null`. A `ValidationError` raised while one change is applied (its record's schema and contracts, its attachments) carries that change's index as `change` on each of its issues; the plugin adds `sheet` and `record` ([Validation issues](#validation-issues)). The plugin derives `id` ([`POST /v0/submissions`](#post-v0submissions)); the backend only names the branch with it.
+- **`submissions`** lists the open submissions, paged. With `changes: true` it adds `changes` (`ChangeSummary[]`) to each submission of the page it returns, and to no other, as [`GET /v0/submissions`](#get-v0submissionspageperpageinclude) defines them; without it no submission carries `changes`. It never runs the accept check.
 - **`lookup`** finds a submission by id, open or accepted, without the review detail; **`submission`** adds it. `accept` and `reject` refuse an unknown id (`submission_not_found`) and an accepted submission (`submission_not_open`) themselves too, since the plugin's lookup and the backend's write are separate calls.
 
 **`localBackend(opts?)`** opens a repository with `openRepo` and implements every method with the library. Its options are `openRepo`'s binding options, with the same resolution: `gitDir`, `branch`, `submodule`, `stagePointer` ([api/repository.md § Construction](repository.md#construction), [behaviors/default-branch.md § Resolution](../behaviors/default-branch.md#resolution)). The bound default branch is the **target**: the only branch the API writes and the one submissions are made against. It is never stored in the repository ([Sheet policy config](#sheet-policy-config)). Its `github` option mirrors submissions to pull requests on GitHub ([Mirroring submissions to GitHub pull requests](#mirroring-submissions-to-github-pull-requests)); it returns a `LocalBackend`, a `Backend` with `sync()` and `close()`. A `github` backend, the same interface over GitHub's API with no local repository, is future work ([Hosted mapping](#hosted-mapping-informative)).
@@ -359,7 +366,7 @@ interface LocalBackend extends Backend {
 
 ##### The submission object, mirrored
 
-With `github`, the [submission object](#the-submission-object) (in the list, the detail, a submit's response and a lookup) carries two more members; without it, neither is present.
+With `github`, the [submission object](#the-submission-object) (in the list, with or without `include=changes`, the detail, a submit's response and a lookup) carries two more members; without it, neither is present.
 
 ```json
 { "…": "the submission object",
@@ -478,7 +485,7 @@ A ref that does not resolve is `404` `ref_not_found`. A read at an unborn target
 | GET | `/v0/sheets/{sheet}/records/{path}/attachments/{name}?ref=` | `read` | `sheet`, `path`, `attachment`, `ref`? | `200` |
 | POST | `/v0/records` | `write` | `{}` | `201`, or `200` for a no-op |
 | POST | `/v0/submissions` | `submit` | `{}` | `201`, or `200` for a retry or a no-op |
-| GET | `/v0/submissions?page=&perPage=` | `read` | `{}` | `200` |
+| GET | `/v0/submissions?page=&perPage=&include=` | `read` | `{}` | `200` |
 | GET | `/v0/submissions/{id}` | `read` | `submission` | `200` |
 | POST | `/v0/submissions/{id}/accept` | `accept` | `submission` | `200` |
 | POST | `/v0/submissions/{id}/reject` | `reject` | `submission` | `200` |
@@ -677,9 +684,24 @@ On success the write lands as one commit on a new branch, **`gitsheets/submissio
 
 **A branch with more than the API's commit.** A submission branch is a branch: anyone with access to the repository can add commits to it (a fix pushed on top, a merge of the target into it to bring it up to date, as GitHub's "Update branch" does). Such a branch is still a submission, listed and acceptable, as long as its submission commit is found. Everything about it that matters for review comes from the tree, never from trailers: `sheets`, the detail's `changes` and `check`, the [accept check](#post-v0submissionsidaccept), and the `changes` `beforeWrite` sees for an accept or a reject. `subject` and `actor` still come from the submission commit, and the detail says how many commits the branch carries over `base` and who wrote them ([below](#get-v0submissionsid)). Only the API's own commit vouches for the actor; the detail's `authors` is what git says about the rest.
 
-#### `GET /v0/submissions?page=&perPage=`
+#### `GET /v0/submissions?page=&perPage=&include=`
 
 `{ "target", "total", "submissions": [Submission, …] }`: every **open** submission against the target, newest `created` first, paged as the records route. `created` is to the second, so submissions made in the same second are ordered by `id`, ascending (by code point): the order is the same on every request, and a page boundary never splits or repeats one. A branch under the submissions branch prefix whose submission commit does not carry `Action: submission.create` and its own id as `Submission-Id`, or whose name after the prefix is not an id, is not a submission and is skipped (and its id, if any, is `404`).
+
+**`include=changes`: which records each submission changes.** With it, each submission in the page also carries `changes`: every record the submission changes, each as `{ "sheet", "path", "status" }` with exactly the values its [detail](#get-v0submissionsid)'s `changes` gives for that record, in the same order, and nothing else: no `before`, `after` or `attachments`, and no `outside`, `commits`, `authors` or `check`. It is the detail's `changes` with each entry reduced to those three members. So a record whose only change is to its attachments is listed, with the status the detail gives it (`modified` when its file did not change), and commits added to the branch by other means count, as in the detail ([A branch with more than the API's commit](#the-submission-object)). An application that shows records and open submissions side by side (a map that marks every place with a pending suggestion) reads them in one request instead of one detail per submission.
+
+```json
+{ "target": "refs/heads/main", "total": 1,
+  "submissions": [ { "…": "the submission object",
+                     "changes": [{ "sheet": "resources", "path": "water/def456", "status": "added" }] } ] }
+```
+
+- **Grammar.** `include` is a set of names, comma-separated; `/v0` knows one, `changes`. It may repeat (`include=changes&include=changes`): the names of every occurrence are taken together as one set, and a name given twice is the same as once. A name it does not know, an empty name (`include=`, `include=changes,`) or a known name in another case (`Changes`) is `400` `request_invalid`, as an unknown `format` is: never ignored, so a client that asks for a member the server does not give learns it at once instead of waiting for a member that never comes. `filter_unknown` stays for fields a sheet does not have.
+- **Without `include`** the response is exactly what it is without the parameter: no submission carries `changes`.
+- **Paging** is unchanged. `total` counts every open submission, and `changes` is computed only for the submissions of the page returned.
+- **Cost.** A submission's changes depend only on its `base` and its head (`commit`), two commit ids, so an implementation may cache them keyed by that pair: a commit added to the branch, or a target that moves the merge base, makes a new key, never a stale answer. Such a cache is derived from git, and any clone computes the same, so it is not a store in the sense of [Principles](#principles). The list never runs the [accept check](#post-v0submissionsidaccept) (no dry-run merge, no `checkRecords`), with `include` or without: `check` is the detail's, against the target's tip of the moment. The local backend keeps the changes of the last 1000 pairs in memory, a full page at the largest `perPage`.
+- **Authorization** is the list's: the `read` action and the target `{}`. Nothing is added to the target for `include`: the target names what a route addresses, and no option that shapes a response (`format`, `filter`, `sort`, paging) is in it; `authorize` sees the request's URL, `include` in it, as it sees those. What `include=changes` shows, the sheet and path of each record an open submission changes, is what each submission's detail shows under the same action, so a host that refuses some readers a submission's detail while letting them list submissions refuses them `include` on the list as well, from the URL.
+- **With the [GitHub mirror](#mirroring-submissions-to-github-pull-requests)** each submission carries `pullRequest` and `mirror` too, with `include` or without.
 
 #### `GET /v0/submissions/{id}`
 
