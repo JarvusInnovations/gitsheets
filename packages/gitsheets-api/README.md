@@ -154,7 +154,7 @@ An issue's `path` holds strings only (`["tags", "0"]`). A missing required field
 | --- | --- |
 | `POST /v0/records` | A direct write: one commit on the bound branch. `201`, or `200` with `commit: null` when nothing changed |
 | `POST /v0/submissions` | A proposed write: one commit on a new branch `gitsheets/submissions/<branch>/<id>`; the bound branch does not move. `201`; `200` for a retry with the same `Idempotency-Key` |
-| `GET /v0/submissions?page=&perPage=&include=` | The open submissions, newest first. With `include=changes`, each also lists the records it changes, as `{ sheet, path, status }` (its detail's `changes` without the records or the check), for the page returned |
+| `GET /v0/submissions?page=&perPage=&include=` | The open submissions, newest first. With `include=changes`, each also lists the records it changes, as `{ sheet, path, status }` (its detail's `changes` without the records or the check), for the page returned. A submission whose changes cannot be read (say, a record file pushed to its branch that does not parse) has `changes: null` and `changesError`, the problem its detail answers with; the rest of the page is unaffected |
 | `GET /v0/submissions/{id}` | One submission: each record before and after, its attachment changes, and what an accept would find now (`check`), all from the branch's tree, so commits someone added to the branch show too (`commits`, `authors`); paths that are no record (`outside`) make an accept refuse |
 | `POST /v0/submissions/{id}/accept` | Merge it: a two-parent merge commit on the bound branch. Optional body `{ "message": "…" }` |
 | `POST /v0/submissions/{id}/reject` | Delete its branch. Optional body `{ "reason": "…" }`, which the local backend does not store (the GitHub mirror posts it on the pull request): keep your own record of rejects if you need one |
@@ -239,7 +239,8 @@ const open = await review.submissions();
 const detail = await review.submission(open.submissions[0]!.id);
 // Or, for a map that marks every record with a pending suggestion, one request:
 const pending = await review.submissions({ include: ['changes'] });
-const marked = new Set(pending.submissions.flatMap((s) => s.changes.map((c) => `${c.sheet}/${c.path}`)));
+// changes is null, with changesError, for a submission whose changes could not be read.
+const marked = new Set(pending.submissions.flatMap((s) => (s.changes ?? []).map((c) => `${c.sheet}/${c.path}`)));
 if (detail.check?.ok) await review.accept(detail.id, { message: 'Add the spring' });
 else await review.reject(detail.id, { reason: 'duplicate' });
 ```
