@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [gitsheets-api-github-pull-requests]
 specs:
   - specs/api/http.md
+pr: 423
 ---
 
 # Plan: gitsheets-api, `GET /v0/submissions?include=changes`
@@ -98,22 +99,22 @@ a lookup (they are unchanged); a GitHub backend (there is none yet).
 
 Added for the review of #423:
 
-- [ ] A submission whose changes cannot be read (a record file on its branch
+- [x] A submission whose changes cannot be read (a record file on its branch
       that does not parse) does not fail the page: the list is `200`, that
       submission carries `changes: null` and `changesError` (the problem its
       detail answers with, `5xx` detail generic unless `exposeErrors`), and
       every other submission's `changes` still equals its detail's.
-- [ ] Such a failure, being the library's verdict on the commits, is cached
+- [x] Such a failure, being the library's verdict on the commits, is cached
       by `(base, head)`: a second list does not recompute it. A failure that
       is not a `GitsheetsError` is not cached.
-- [ ] A rejected computation removes its cache entry only while the entry is
+- [x] A rejected computation removes its cache entry only while the entry is
       still that computation (tested without timing).
-- [ ] `include=changes, changes` (whitespace around a name) is `400`
+- [x] `include=changes, changes` (whitespace around a name) is `400`
       `request_invalid`.
-- [ ] A backend that ignores `changes: true` gets no silent `200`: each
+- [x] A backend that ignores `changes: true` gets no silent `200`: each
       submission it returns without `changes` is answered `changes: null`
       with `changesError` `500` `internal_error` (a stub backend).
-- [ ] The OpenAPI schema, the client types and the README carry
+- [x] The OpenAPI schema, the client types and the README carry
       `changes: … | null` and `changesError`.
 
 ## Risks / unknowns
@@ -160,8 +161,40 @@ Added for the review of #423:
   API makes one; the list takes it from the same function as the detail), and
   a moved merge base as the cache's new key (a new head is tested).
 
+- **Review of #423** (reopened, fixed, closed again):
+  - *One unreadable submission failed the page* (reproduced: a commit
+    adding `tips/zz.toml` that does not parse on one branch gave the plain
+    list `200`, `include=changes` `500` `config_invalid`, and the detail of
+    that submission `500` `config_invalid`). Now that submission carries
+    `changes: null` and `changesError`, the problem its detail answers
+    with; the detail is unchanged and still that `500`. `problemFor` in
+    `src/errors.ts` applies the 5xx rule of `sendProblem` (log, generic
+    `detail` unless `exposeErrors`) to a body member.
+  - *Cache failures:* a `GitsheetsError` is cached by `(base, head)`; any
+    other failure rejects, is answered `internal_error`, and is computed
+    again next time.
+  - *Delete race:* `memo()` in `src/backend/lru.ts` removes a rejected entry
+    only while it is still the cached one (`Lru.deleteIf`); tested with
+    promises settled by hand, no timing. `src/backend/local.ts`'s sheet and
+    listing caches keep the old `p.catch(() => cache.delete(key))` pattern,
+    which has the same race; not changed here (Follow-ups).
+  - *Whitespace:* names are not trimmed (the code already refused them;
+    the spec now says so and a test covers it).
+  - *A backend that ignores `changes: true`:* each submission without
+    `changes` is answered `changes: null` with `500` `internal_error`
+    (stub backend test), consistent with the first fix, rather than a
+    whole-response `500`.
+  - Tests: 264 before the review, 269 after; build and type-check pass.
+
 ## Follow-ups
 
-- None required. Computing the three members without reading records would
+- Tracked as: an issue to file — a renamed record's old path (`from` on a
+  `renamed` entry, in the detail and in `include=changes`).
+- Tracked as: an issue to file — a renamed record's attachments show as
+  `added` in the detail (compared at the new path on both sides), a bug
+  older than this plan.
+- Tracked as: an issue to file — `localBackend`'s sheet and listing caches
+  delete a rejected entry unconditionally; `memo()` is the fix.
+- Not required: computing the three members without reading records would
   cut a cold list's cost behind the same contract, if a large repository
   shows the need.
