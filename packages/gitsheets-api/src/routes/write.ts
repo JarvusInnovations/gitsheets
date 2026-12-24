@@ -61,6 +61,31 @@ export function submissionChanges(detail: SubmissionDetail): ChangeTarget[] {
   });
 }
 
+/** The names `GET /v0/submissions?include=` knows. */
+const SUBMISSIONS_INCLUDE = new Set(['changes']);
+
+/**
+ * `include` as one set: comma-separated, repeatable. An empty or unknown
+ * name is refused, never ignored (§ GET /v0/submissions).
+ */
+export function submissionsInclude(values: readonly string[] | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const value of values ?? []) {
+    for (const name of value.split(',')) {
+      if (!SUBMISSIONS_INCLUDE.has(name)) {
+        throw new ApiError(
+          'request_invalid',
+          name === ''
+            ? 'include: an empty name; give changes, comma-separated.'
+            : `include: unknown name ${JSON.stringify(name)}; the one name known is changes.`,
+        );
+      }
+      names.add(name);
+    }
+  }
+  return names;
+}
+
 /** What runs between resolving a write's records and touching its files: the host's hook, if any. */
 type CheckChanges = (changes: ChangeTarget[]) => Promise<void>;
 
@@ -354,7 +379,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     },
   );
 
-  app.get<{ Querystring: { page?: number; perPage?: number } }>(
+  app.get<{ Querystring: { page?: number; perPage?: number; include?: string[] } }>(
     '/v0/submissions',
     {
       config: { gitsheetsAction: 'read', gitsheetsTarget: NO_TARGET },
@@ -363,8 +388,9 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     async (request, reply) => {
       const page = request.query.page ?? 1;
       const perPage = request.query.perPage ?? DEFAULT_PER_PAGE;
+      const include = submissionsInclude(request.query.include);
       const target = (await backend.resolve()).ref;
-      const { total, submissions } = await backend.submissions({ page, perPage });
+      const { total, submissions } = await backend.submissions(include.has('changes') ? { page, perPage, changes: true } : { page, perPage });
       return sendJson(reply, 200, { target, total, submissions });
     },
   );
