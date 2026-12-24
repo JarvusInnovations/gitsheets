@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [gitsheets-api-github-pull-requests]
 specs:
   - specs/api/http.md
@@ -67,33 +67,33 @@ a lookup (they are unchanged); a GitHub backend (there is none yet).
 
 ## Validation
 
-- [ ] Without `include`, the list's body is byte-for-byte what it was: equal
+- [x] Without `include`, the list's body is byte-for-byte what it was: equal
       as text to `{ target, total, submissions }` built from each submission's
       detail less the detail's own members, with no `changes` member anywhere,
       and the existing list tests pass unchanged.
-- [ ] With `include=changes`, each listed submission's `changes` deep-equals
+- [x] With `include=changes`, each listed submission's `changes` deep-equals
       its detail's `changes` mapped to `{ sheet, path, status }`, for: an added
       record, a patched record, a deleted record, a submission touching two
       sheets, a branch carrying an extra commit and a merge of the target, and
       an attachment-only change.
-- [ ] The list runs no accept check: `Repository.prototype.merge` and
+- [x] The list runs no accept check: `Repository.prototype.merge` and
       `Sheet.prototype.checkRecords` are not called by it, with or without
       `include` (spied).
-- [ ] An unknown name, a name in another case, an empty `include=` and an
+- [x] An unknown name, a name in another case, an empty `include=` and an
       empty name after a comma are `400` `request_invalid`, and the backend's
       list is not called; a repeated `include` and a repeated name are one set.
-- [ ] Paging with `include=changes`: `total` unchanged, each page's
+- [x] Paging with `include=changes`: `total` unchanged, each page's
       submissions carry their own `changes`, and changes are computed only for
       the page returned.
-- [ ] With the GitHub mirror (the fake), `pullRequest`, `mirror` and
+- [x] With the GitHub mirror (the fake), `pullRequest`, `mirror` and
       `changes` are all present.
-- [ ] The OpenAPI document lists the `include` query parameter and the
+- [x] The OpenAPI document lists the `include` query parameter and the
       optional `changes` member; the client sends `include=changes` and
       returns the changes.
-- [ ] The cache: a second list computes no changes again
+- [x] The cache: a second list computes no changes again
       (`Sheet.prototype.diffFrom` not called); a new commit on a submission
       branch changes that submission's entry.
-- [ ] `npm run build`, `npm run type-check` and the package's tests pass.
+- [x] `npm run build`, `npm run type-check` and the package's tests pass.
 
 ## Risks / unknowns
 
@@ -102,3 +102,45 @@ a lookup (they are unchanged); a GitHub backend (there is none yet).
   large submissions costs what that many details cost without their checks.
   The cache makes repeats cheap; computing the three members alone, without
   reading records, would be a later optimization behind the same contract.
+
+## Notes
+
+- **Decisions written into the spec** (`docs(specs)` commit on this branch):
+  `include` is a comma-separated set that may repeat, the occurrences taken
+  together; an unknown name, an empty one (`include=`, `include=changes,`)
+  or a known one in another case is `400` `request_invalid`, the code an
+  unknown `format` gets (`filter_unknown` stays for a field a sheet does not
+  have). An attachment-only record is listed with the detail's status
+  (`modified`), since the list is the detail's `changes` reduced. Nothing is
+  added to `AuthorizeTarget`: no response-shaping option is in it, and
+  `authorize` sees the URL. The cache by `(base, head)` is allowed because it
+  is derived from commits, which the "git is the only store" principle
+  permits; the list never runs the accept check.
+- **Equal by construction.** The detail's `changes` code moved into one
+  function (`recordChanges`) that both the detail and the list call; the list
+  maps its result to three members. The cost is the detail's minus the check:
+  records are read on both sides, which the cache amortizes (Risks).
+- **The cache** is an LRU of `MAX_PER_PAGE` (1000) promises keyed
+  `<base>..<head>`, dropped on rejection, as the commit caches are. The `Lru`
+  class moved from `src/backend/local.ts` to `src/backend/lru.ts`.
+- **The client's typing.** `submissions<const I extends readonly 'changes'[] = []>`
+  gives `SubmissionWithChanges` only when `include` names `changes`. A
+  non-literal `Array<'changes'>` types as including it even when empty at run
+  time; the client sends no `include` for an empty array, so such a call gets
+  submissions without `changes` while typed with them.
+- **Tests.** 256 package tests before, 264 after, all passing on Node
+  22.23.4: eight in `test/submissions-include.test.ts`, and the GitHub
+  mirror's first test extended (the list with `include=changes` carries
+  `pullRequest`, `mirror` and `changes`). Mutating the store (no cache, a
+  check in the list, deleted records dropped) failed three of them, as it
+  should. `npm run build` and `npm run type-check` pass for the workspace;
+  the README's new snippet type-checks against the package.
+- **Not covered by a test:** a `renamed` status (only a writer outside the
+  API makes one; the list takes it from the same function as the detail), and
+  a moved merge base as the cache's new key (a new head is tested).
+
+## Follow-ups
+
+- None required. Computing the three members without reading records would
+  cut a cold list's cost behind the same contract, if a large repository
+  shows the need.
