@@ -24,12 +24,17 @@ import {
 
 import { ApiError } from '../errors.js';
 import { compareCodePoints } from '../query.js';
-import type { Actor, Change, ChangeFacts, CommitMeta, Submission, SubmissionDetail, WriteInput } from '../types.js';
+import { MAX_PER_PAGE } from '../schemas/index.js';
+import type { Actor, Change, ChangeFacts, ChangeSummary, CommitMeta, Submission, SubmissionDetail, WriteInput } from '../types.js';
+import { Lru, memo } from './lru.js';
 import { isRecordPath } from '../write/envelope.js';
 import { issuesDetail, withChange } from '../write/issues.js';
 
 export const SUBMISSION_ID = /^[0-9a-f]{20}$/;
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** How many (base, head) pairs' changes the list keeps: a full page at the largest perPage. */
+const CHANGES_CACHE_SIZE = MAX_PER_PAGE;
 
 /** Run git against `gitDir` with no inherited GIT_* variables. Arguments never come from a request. */
 export function git(gitDir: string, args: readonly string[]): Promise<string> {
@@ -127,7 +132,12 @@ export interface SubmissionStore {
   inspect(commit: string, changes: Change[]): Promise<ChangeFacts[]>;
   write(input: WriteInput): Promise<{ commit: string | null }>;
   submit(input: WriteInput, id: string): Promise<{ submission: Submission | null; created: boolean }>;
-  submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
+  /** Open submissions, paged; `changes: true` adds each one's changes (from a cache by base and head), never the check. */
+  submissions(opts?: {
+    page?: number;
+    perPage?: number;
+    changes?: boolean;
+  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] | null; changesError?: unknown }> }>;
   lookup(id: string): Promise<Submission | null>;
   /** The detail; `check: false` skips the accept check (`check: null`). */
   submission(id: string, opts?: { check?: boolean }): Promise<SubmissionDetail | null>;
@@ -383,6 +393,72 @@ export function submissionStore(
     return out;
   };
 
+  /**
+   * Every record a submission changes, from its base to its head, as its
+   * detail lists them (specs/api/http.md § GET /v0/submissions/{id}).
+   */
+  const recordChanges = async (found: Found): Promise<SubmissionDetail['changes']> => {
+    const headSheets = await sheetsAt(found.commit);
+    const baseSheets = await sheetsAt(found.base);
+    const changes: SubmissionDetail['changes'] = [];
+    for (const name of found.sheets) {
+      const head = Object.prototype.hasOwnProperty.call(headSheets, name) ? headSheets[name] : undefined;
+      const base = Object.prototype.hasOwnProperty.call(baseSheets, name) ? baseSheets[name] : undefined;
+      const listed: SubmissionDetail['changes'] = [];
+      const seen = new Set<string>();
+      if (head !== undefined) {
+        for await (const d of head.diffFrom(found.base, { records: true })) {
+          seen.add(d.path);
+          listed.push({
+            sheet: name,
+            path: d.path,
+            status: d.status,
+            before: plain(d.src as Record<string, unknown> | undefined),
+            after: plain(d.dst as Record<string, unknown> | undefined),
+            attachments: await attachmentChanges(base, head, d.path, d.path),
+          });
+        }
+      }
+      // Record files the head's sheet cannot diff: the sheet is gone at the head.
+      for (const path of head === undefined ? found.touched.records.get(name) ?? [] : []) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const before = base === undefined ? null : plain(await base.get(path));
+        const after = head === undefined ? null : plain(await head.get(path));
+        if (before === null && after === null) continue;
+        const status = before === null ? 'added' : after === null ? 'deleted' : 'modified';
+        listed.push({ sheet: name, path, status, before, after, attachments: await attachmentChanges(base, head, path, path) });
+      }
+      // Records whose file did not change: attachments only.
+      for (const path of found.touched.attachments.get(name) ?? []) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const attachments = await attachmentChanges(base, head, path, path);
+        if (attachments.length === 0) continue;
+        const before = base === undefined ? null : plain(await base.get(path));
+        const after = head === undefined ? null : plain(await head.get(path));
+        listed.push({ sheet: name, path, status: before === null ? 'added' : after === null ? 'deleted' : 'modified', before, after, attachments });
+      }
+      listed.sort((a, b) => compareCodePoints(a.path, b.path));
+      changes.push(...listed);
+    }
+    return changes;
+  };
+
+  /**
+   * The detail's changes reduced to sheet, path and status, for the list's
+   * `include=changes`. They depend only on the base and the head, so they are
+   * kept by that pair (specs/api/http.md § GET /v0/submissions). Only a
+   * success stays cached: a failure rejects and `memo` drops it, because the
+   * core reports a failed object read with the same error classes as a
+   * verdict on the commits, and a cached one would pin a passing fault.
+   */
+  const changesCache = new Lru<Promise<ChangeSummary[]>>(CHANGES_CACHE_SIZE);
+  const changeSummary = (found: Found): Promise<ChangeSummary[]> =>
+    memo(changesCache, `${found.base}..${found.commit}`, () =>
+      recordChanges(found).then((changes) => changes.map(({ sheet, path, status }) => ({ sheet, path, status }))),
+    );
+
   return {
     async inspect(commit, changes) {
       const sheets = await sheetsAt(commit);
@@ -463,19 +539,31 @@ export function submissionStore(
       const { r, ref, short } = await target();
       const prefix = prefixOf(short);
       const out = await git(r.gitDir, ['for-each-ref', '--format=%(refname)%00%(objectname)', prefix]);
-      const open: Submission[] = [];
+      const open: Found[] = [];
       for (const line of out.split('\n')) {
         if (line === '') continue;
         const [name, head] = line.split('\u0000') as [string, string];
         const id = name.slice(prefix.length);
         if (!name.startsWith(prefix) || !SUBMISSION_ID.test(id) || !OBJECT_ID.test(head)) continue;
         const found = await build(r, ref, id, name, head);
-        if (found !== null && found.status === 'open') open.push(strip(found));
+        if (found !== null && found.status === 'open') open.push(found);
       }
       open.sort((a, b) => (a.created === b.created ? compareCodePoints(a.id, b.id) : a.created < b.created ? 1 : -1));
       const page = opts.page ?? 1;
       const perPage = opts.perPage ?? 100;
-      return { total: open.length, submissions: open.slice((page - 1) * perPage, page * perPage) };
+      const paged = open.slice((page - 1) * perPage, page * perPage);
+      // Changes only when asked, and only for the page returned.
+      if (opts.changes !== true) return { total: open.length, submissions: paged.map(strip) };
+      // One submission whose changes cannot be read does not fail the page.
+      const submissions: Array<Submission & { changes: ChangeSummary[] | null; changesError?: unknown }> = [];
+      for (const found of paged) {
+        try {
+          submissions.push({ ...strip(found), changes: await changeSummary(found) });
+        } catch (err) {
+          submissions.push({ ...strip(found), changes: null, changesError: err });
+        }
+      }
+      return { total: open.length, submissions };
     },
 
     async lookup(id) {
@@ -487,50 +575,7 @@ export function submissionStore(
       const found = await find(id);
       if (found === null) return null;
       const { r } = await target();
-      const headSheets = await sheetsAt(found.commit);
-      const baseSheets = await sheetsAt(found.base);
-      const changes: SubmissionDetail['changes'] = [];
-      for (const name of found.sheets) {
-        const head = Object.prototype.hasOwnProperty.call(headSheets, name) ? headSheets[name] : undefined;
-        const base = Object.prototype.hasOwnProperty.call(baseSheets, name) ? baseSheets[name] : undefined;
-        const listed: SubmissionDetail['changes'] = [];
-        const seen = new Set<string>();
-        if (head !== undefined) {
-          for await (const d of head.diffFrom(found.base, { records: true })) {
-            seen.add(d.path);
-            listed.push({
-              sheet: name,
-              path: d.path,
-              status: d.status,
-              before: plain(d.src as Record<string, unknown> | undefined),
-              after: plain(d.dst as Record<string, unknown> | undefined),
-              attachments: await attachmentChanges(base, head, d.path, d.path),
-            });
-          }
-        }
-        // Record files the head's sheet cannot diff: the sheet is gone at the head.
-        for (const path of head === undefined ? found.touched.records.get(name) ?? [] : []) {
-          if (seen.has(path)) continue;
-          seen.add(path);
-          const before = base === undefined ? null : plain(await base.get(path));
-          const after = head === undefined ? null : plain(await head.get(path));
-          if (before === null && after === null) continue;
-          const status = before === null ? 'added' : after === null ? 'deleted' : 'modified';
-          listed.push({ sheet: name, path, status, before, after, attachments: await attachmentChanges(base, head, path, path) });
-        }
-        // Records whose file did not change: attachments only.
-        for (const path of found.touched.attachments.get(name) ?? []) {
-          if (seen.has(path)) continue;
-          seen.add(path);
-          const attachments = await attachmentChanges(base, head, path, path);
-          if (attachments.length === 0) continue;
-          const before = base === undefined ? null : plain(await base.get(path));
-          const after = head === undefined ? null : plain(await head.get(path));
-          listed.push({ sheet: name, path, status: before === null ? 'added' : after === null ? 'deleted' : 'modified', before, after, attachments });
-        }
-        listed.sort((a, b) => compareCodePoints(a.path, b.path));
-        changes.push(...listed);
-      }
+      const changes = await recordChanges(found);
       const authors: string[] = [];
       const log = await git(r.gitDir, ['log', '--reverse', '--format=%an', `${assertObjectId(found.base)}..${assertObjectId(found.commit)}`]);
       const lines = log.split('\n').filter((l) => l !== '');

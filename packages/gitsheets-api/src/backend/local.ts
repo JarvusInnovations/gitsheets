@@ -22,6 +22,7 @@ import { readPolicy } from '../policy.js';
 import { compareCodePoints } from '../query.js';
 import { bundleSchema, composeSchema } from '../schema.js';
 import { queueOf } from '../write/commit.js';
+import { Lru, memo } from './lru.js';
 import { submissionStore } from './submissions.js';
 import type {
   Attachment,
@@ -51,31 +52,6 @@ export function isRefName(ref: string): boolean {
 
 /** How many commits' sheet handles and listings to keep warm. */
 const COMMIT_CACHE_SIZE = 16;
-
-/** A tiny LRU over a Map's insertion order. */
-class Lru<V> {
-  readonly #max: number;
-  readonly #map = new Map<string, V>();
-  constructor(max: number) {
-    this.#max = max;
-  }
-  get(key: string): V | undefined {
-    const v = this.#map.get(key);
-    if (v !== undefined) {
-      this.#map.delete(key);
-      this.#map.set(key, v);
-    }
-    return v;
-  }
-  delete(key: string): void {
-    this.#map.delete(key);
-  }
-  set(key: string, v: V): void {
-    this.#map.delete(key);
-    this.#map.set(key, v);
-    while (this.#map.size > this.#max) this.#map.delete(this.#map.keys().next().value as string);
-  }
-}
 
 function isTable(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
@@ -126,15 +102,8 @@ export function localBackend(opts: LocalBackendOptions = {}): LocalBackend {
   const listingCache = new Lru<Promise<SheetListing[]>>(COMMIT_CACHE_SIZE);
 
   /** Every sheet at `commit`, pinned (read-only), cached per commit. */
-  const sheetsAt = (commit: string): Promise<Record<string, Sheet>> => {
-    let p = sheetCache.get(commit);
-    if (p === undefined) {
-      p = repo().then((r) => r.openSheets({ ref: commit }));
-      sheetCache.set(commit, p);
-      p.catch(() => sheetCache.delete(commit));
-    }
-    return p;
-  };
+  const sheetsAt = (commit: string): Promise<Record<string, Sheet>> =>
+    memo(sheetCache, commit, () => repo().then((r) => r.openSheets({ ref: commit })));
 
   const sheetAt = async (commit: string, name: string): Promise<Sheet> => {
     const sheets = await sheetsAt(commit);
@@ -314,17 +283,11 @@ export function localBackend(opts: LocalBackendOptions = {}): LocalBackend {
     },
 
     async sheets(commit: string) {
-      let p = listingCache.get(commit);
-      if (p === undefined) {
-        p = (async () => {
-          const sheets = await sheetsAt(commit);
-          const names = Object.keys(sheets).sort();
-          return Promise.all(names.map((n) => describe(commit, n, sheets[n]!)));
-        })();
-        listingCache.set(commit, p);
-        p.catch(() => listingCache.delete(commit));
-      }
-      return p;
+      return memo(listingCache, commit, async () => {
+        const sheets = await sheetsAt(commit);
+        const names = Object.keys(sheets).sort();
+        return Promise.all(names.map((n) => describe(commit, n, sheets[n]!)));
+      });
     },
 
     async *records(commit: string, name: string, filter?: QueryFilter): AsyncIterable<RecordEntry> {

@@ -209,7 +209,13 @@ export const gitsheetsApi: FastifyPluginAsync<GitsheetsApiOptions> = async (app:
   await app.register(multipart, { limits: multipartLimits(maxBodyBytes), throwFileSizeLimit: false });
 
   await readRoutes(app, { backend: opts.backend, version: VERSION });
-  await writeRoutes(app, { backend: opts.backend, identity: identityOf(opts.identity), maxBodyBytes, beforeWrite: opts.beforeWrite });
+  await writeRoutes(app, {
+    backend: opts.backend,
+    identity: identityOf(opts.identity),
+    maxBodyBytes,
+    beforeWrite: opts.beforeWrite,
+    exposeErrors: expose,
+  });
   await openapiRoute(app);
 };
 

@@ -114,6 +114,16 @@ describe('submit', () => {
     expect(await remote.tip(branchOf(sub.id))).toBe(sub.commit);
     expect(await fx.git('cat-file', 'blob', `refs/gitsheets/github/main/${sub.id}`)).toBe('{"number":1,"url":"https://github.example/o/n/pull/1","state":"open"}');
 
+    // The list with include=changes carries the mirror's members and the changes.
+    const [withChanges] = json(await get('/v0/submissions?include=changes')).submissions;
+    expect(withChanges).toMatchObject({
+      id: sub.id,
+      pullRequest: { number: 1, url: 'https://github.example/o/n/pull/1', state: 'open' },
+      mirror: { state: 'ok', error: null },
+      changes: [{ sheet: 'places', path: 'water/s1', status: 'added' }],
+    });
+    expect(json(await get('/v0/submissions')).submissions[0]).not.toHaveProperty('changes');
+
     const listed = json(await get('/v0/submissions')).submissions;
     expect(listed[0]).toMatchObject({ id: sub.id, pullRequest: { number: 1, state: 'open' }, mirror: { state: 'ok', error: null } });
     const detail = json(await get(`/v0/submissions/${sub.id}`));

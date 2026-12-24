@@ -191,6 +191,20 @@ export function toProblem(err: unknown): { status: number; body: Problem; header
 export const GENERIC_DETAIL = 'The server could not complete the request. Its log has the details.';
 
 /**
+ * The problem document a route would answer `err` with, for a body member
+ * (`changesError`): a 5xx is logged with the full error, and its `detail` is
+ * generic unless `expose`, as sendProblem does for a response.
+ */
+export function problemFor(err: unknown, expose: boolean, log?: (err: unknown, message: string) => void): Problem {
+  const { status, body, unexpected } = toProblem(err);
+  if (status >= 500) {
+    log?.(err, unexpected ? 'gitsheets-api: unexpected error' : `gitsheets-api: ${body.code}`);
+    if (!expose) body.detail = GENERIC_DETAIL;
+  }
+  return body;
+}
+
+/**
  * JSON with BigInt integers written as JSON numbers, exactly, on every
  * supported runtime. `JSON.rawJSON` would do it where the runtime has it;
  * one path that needs no newer built-in serves everywhere: each BigInt becomes a placeholder string
