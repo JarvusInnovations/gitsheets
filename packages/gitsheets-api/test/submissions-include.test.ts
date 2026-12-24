@@ -4,7 +4,7 @@
 // § GET /v0/submissions?page=&perPage=&include=.
 
 import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify';
-import { Repository, Sheet } from 'gitsheets';
+import { ConfigError, Repository, Sheet } from 'gitsheets';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createClient } from '../src/client.js';
@@ -35,9 +35,12 @@ const get = (url: string, on: FastifyInstance = app) => on.inject({ method: 'GET
 const post = (url: string, payload: unknown) =>
   app.inject({ method: 'POST', url, headers: { host: 'localhost', 'content-type': 'application/json' }, payload: JSON.stringify(payload) });
 
-async function makeApp(opts: { exposeErrors?: boolean; wrap?: (b: LocalBackend) => Backend } = {}): Promise<{ app: FastifyInstance; backend: LocalBackend }> {
+async function makeApp(
+  opts: { exposeErrors?: boolean; wrap?: (b: LocalBackend) => Backend; logs?: string[] } = {},
+): Promise<{ app: FastifyInstance; backend: LocalBackend }> {
   const b = localBackend({ gitDir: fx.gitDir });
-  const a = Fastify();
+  const logs = opts.logs;
+  const a = logs === undefined ? Fastify() : Fastify({ logger: { level: 'error', stream: { write: (line: string) => void logs.push(line) } } });
   await a.register(gitsheetsApi, { backend: opts.wrap?.(b) ?? b, authorize: localAuthorize, ...(opts.exposeErrors === undefined ? {} : { exposeErrors: opts.exposeErrors }) });
   await a.ready();
   return { app: a, backend: b };
@@ -309,10 +312,12 @@ describe('include=changes when one submission\'s changes cannot be read', () => 
     }
     expect(byId.get(good.id).changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
 
-    // The library's verdict on those commits is cached: a second list reads nothing again.
+    // A failure is never cached: a second list computes the broken one again (and only it), to the same answer.
     const diffFrom = vi.spyOn(Sheet.prototype, 'diffFrom');
     expect(json(await get('/v0/submissions?include=changes'))).toEqual(json(res));
-    expect(diffFrom).not.toHaveBeenCalled();
+    expect(diffFrom).toHaveBeenCalled();
+    const computed = new Set(diffFrom.mock.calls.map((c) => c[0]));
+    expect(computed).toEqual(new Set([byId.get(bad.id).base]));
   });
 
   it('with exposeErrors, the problem carries the library\'s message', async () => {
@@ -331,17 +336,69 @@ describe('include=changes when one submission\'s changes cannot be read', () => 
     }
   });
 
-  it('a failure that is not the library\'s (I/O) is internal_error and is not cached: the next list computes again', async () => {
+  for (const [kind, error] of [
+    // The core folds a failed object read into a library class: a passing fault, not a verdict.
+    ['a library error (a transient read the core reports as config_invalid)', () => new ConfigError('config_invalid', 'could not open the object database')],
+    ['any other error (I/O)', () => new Error('EIO: the disk went away')],
+  ] as const) {
+    it(`${kind} is not cached: the next list computes again and gets the changes; logged once`, async () => {
+      const logs: string[] = [];
+      const logged = await makeApp({ logs });
+      try {
+        const sub = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'a' } }]);
+        const diffFrom = vi.spyOn(Sheet.prototype, 'diffFrom').mockImplementationOnce(async function* () {
+          throw error();
+        } as never);
+        const [failed] = json(await get('/v0/submissions?include=changes', logged.app)).submissions;
+        expect(failed).toMatchObject({ id: sub.id, changes: null, changesError: { status: 500, detail: GENERIC_DETAIL } });
+        expect(JSON.stringify(failed)).not.toMatch(/EIO|object database/);
+        expect(logs).toHaveLength(1);
+        const [again] = json(await get('/v0/submissions?include=changes', logged.app)).submissions;
+        expect(again.changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
+        expect(again).not.toHaveProperty('changesError');
+        expect(diffFrom).toHaveBeenCalledTimes(2);
+        // The success is cached, and nothing more is logged.
+        expect(json(await get('/v0/submissions?include=changes', logged.app)).submissions[0].changes).toEqual(again.changes);
+        expect(diffFrom).toHaveBeenCalledTimes(2);
+        expect(logs).toHaveLength(1);
+      } finally {
+        logged.backend.close();
+        await logged.app.close();
+      }
+    });
+  }
+
+  it('concurrent lists share one computation in flight, a failing one included', async () => {
     const sub = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'a' } }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const computing = new Promise<void>((resolve) => (entered = resolve));
     const diffFrom = vi.spyOn(Sheet.prototype, 'diffFrom').mockImplementationOnce(async function* () {
-      throw new Error('EIO: the disk went away');
+      entered();
+      await gate;
+      throw new ConfigError('config_invalid', 'could not open the object database');
     } as never);
-    const [failed] = json(await get('/v0/submissions?include=changes')).submissions;
-    expect(failed).toMatchObject({ id: sub.id, changes: null, changesError: { code: 'internal_error', status: 500, detail: GENERIC_DETAIL } });
-    expect(JSON.stringify(failed)).not.toContain('EIO');
-    const [again] = json(await get('/v0/submissions?include=changes')).submissions;
-    expect(again.changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
-    expect(again).not.toHaveProperty('changesError');
+    // The second list's lookup of the pair, seen without timing: the cache's own get.
+    const get0 = Lru.prototype.get;
+    let lookups = 0;
+    let joined!: () => void;
+    const secondLookup = new Promise<void>((resolve) => (joined = resolve));
+    vi.spyOn(Lru.prototype, 'get').mockImplementation(function (this: Lru<unknown>, key: string) {
+      if (key.includes('..') && ++lookups === 2) joined();
+      return get0.call(this, key);
+    });
+    const first = get('/v0/submissions?include=changes');
+    await computing;
+    const second = get('/v0/submissions?include=changes');
+    await secondLookup;
+    release();
+    const [a, b] = (await Promise.all([first, second])).map((r) => json(r).submissions[0]);
+    expect(a).toMatchObject({ id: sub.id, changes: null, changesError: { code: 'config_invalid' } });
+    expect(b).toEqual(a);
+    expect(diffFrom).toHaveBeenCalledTimes(1);
+    // Removed once settled: the next list computes, and succeeds.
+    expect(json(await get('/v0/submissions?include=changes')).submissions[0].changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
     expect(diffFrom).toHaveBeenCalledTimes(2);
   });
 
@@ -381,5 +438,26 @@ describe('the cache helper', () => {
     await expect(failing).rejects.toThrow('no');
     await new Promise((resolve) => setImmediate(resolve));
     expect(memo(cache, 'k2', async () => 'fresh')).not.toBe(failing);
+  });
+
+  it("localBackend's per-commit caches keep a newer entry when an evicted, older one rejects", async () => {
+    // openSheets held by hand for the first key; every other call has no sheets.
+    let rejectFirst!: (err: Error) => void;
+    const openSheets = vi
+      .spyOn(Repository.prototype, 'openSheets')
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectFirst = reject)))
+      .mockImplementation(async () => ({}));
+    const old = backend.sheets('k');
+    for (let i = 0; i < 16; i++) await backend.sheets(`evict-${i}`); // the caches hold 16 commits
+    const calls = openSheets.mock.calls.length;
+    expect(await backend.sheets('k')).toEqual([]);
+    expect(openSheets).toHaveBeenCalledTimes(calls + 1);
+    rejectFirst(new Error('late'));
+    await expect(old).rejects.toThrow('late');
+    await new Promise((resolve) => setImmediate(resolve));
+    // Both the listing and the sheets under 'k' are still the newer ones.
+    expect(await backend.sheets('k')).toEqual([]);
+    await backend.records('k', 'none')[Symbol.asyncIterator]().next().catch(() => undefined);
+    expect(openSheets).toHaveBeenCalledTimes(calls + 1);
   });
 });

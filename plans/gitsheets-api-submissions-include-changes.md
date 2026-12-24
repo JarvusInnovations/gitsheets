@@ -193,8 +193,11 @@ Added for the review of #423:
 - Tracked as: an issue to file — a renamed record's attachments show as
   `added` in the detail (compared at the new path on both sides), a bug
   older than this plan.
-- Tracked as: an issue to file — `localBackend`'s sheet and listing caches
-  delete a rejected entry unconditionally; `memo()` is the fix.
+- Done in #425 ([`gitsheets-api-include-changes-no-cached-errors`](gitsheets-api-include-changes-no-cached-errors.md)):
+  `localBackend`'s sheet and listing caches deleted a rejected entry
+  unconditionally; they use `memo()` now. The same PR stops caching a
+  `GitsheetsError` from the changes computation, since the core reports a
+  failed object read with those classes too.
 - Not required: computing the three members without reading records would
   cut a cold list's cost behind the same contract, if a large repository
   shows the need.
