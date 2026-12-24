@@ -10,7 +10,6 @@ import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 
 import {
-  GitsheetsError,
   mergePatch,
   NotFoundError,
   PathTemplateError,
@@ -449,20 +448,15 @@ export function submissionStore(
   /**
    * The detail's changes reduced to sheet, path and status, for the list's
    * `include=changes`. They depend only on the base and the head, so they are
-   * kept by that pair (specs/api/http.md § GET /v0/submissions).
+   * kept by that pair (specs/api/http.md § GET /v0/submissions). Only a
+   * success stays cached: a failure rejects and `memo` drops it, because the
+   * core reports a failed object read with the same error classes as a
+   * verdict on the commits, and a cached one would pin a passing fault.
    */
-  const changesCache = new Lru<Promise<{ changes: ChangeSummary[] } | { error: GitsheetsError }>>(CHANGES_CACHE_SIZE);
-  const changeSummary = (found: Found): Promise<{ changes: ChangeSummary[] } | { error: GitsheetsError }> =>
+  const changesCache = new Lru<Promise<ChangeSummary[]>>(CHANGES_CACHE_SIZE);
+  const changeSummary = (found: Found): Promise<ChangeSummary[]> =>
     memo(changesCache, `${found.base}..${found.commit}`, () =>
-      recordChanges(found).then(
-        (changes) => ({ changes: changes.map(({ sheet, path, status }) => ({ sheet, path, status })) }),
-        (err: unknown) => {
-          // The library's verdict on the commits is cached like a success;
-          // anything else (git that cannot run, I/O) rejects, and is not.
-          if (err instanceof GitsheetsError) return { error: err };
-          throw err;
-        },
-      ),
+      recordChanges(found).then((changes) => changes.map(({ sheet, path, status }) => ({ sheet, path, status }))),
     );
 
   return {
@@ -564,8 +558,7 @@ export function submissionStore(
       const submissions: Array<Submission & { changes: ChangeSummary[] | null; changesError?: unknown }> = [];
       for (const found of paged) {
         try {
-          const res = await changeSummary(found);
-          submissions.push('changes' in res ? { ...strip(found), changes: res.changes } : { ...strip(found), changes: null, changesError: res.error });
+          submissions.push({ ...strip(found), changes: await changeSummary(found) });
         } catch (err) {
           submissions.push({ ...strip(found), changes: null, changesError: err });
         }
