@@ -8,7 +8,9 @@ import { Repository, Sheet } from 'gitsheets';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createClient } from '../src/client.js';
-import { gitsheetsApi, localAuthorize, localBackend, type LocalBackend } from '../src/index.js';
+import { Lru, memo } from '../src/backend/lru.js';
+import { GENERIC_DETAIL } from '../src/errors.js';
+import { gitsheetsApi, localAuthorize, localBackend, type Backend, type LocalBackend } from '../src/index.js';
 import { submissionsInclude } from '../src/routes/write.js';
 import { makeWriteFixture, multipart, png, type WriteFixture } from './write-fixture.js';
 
@@ -33,10 +35,10 @@ const get = (url: string, on: FastifyInstance = app) => on.inject({ method: 'GET
 const post = (url: string, payload: unknown) =>
   app.inject({ method: 'POST', url, headers: { host: 'localhost', 'content-type': 'application/json' }, payload: JSON.stringify(payload) });
 
-async function makeApp(): Promise<{ app: FastifyInstance; backend: LocalBackend }> {
+async function makeApp(opts: { exposeErrors?: boolean; wrap?: (b: LocalBackend) => Backend } = {}): Promise<{ app: FastifyInstance; backend: LocalBackend }> {
   const b = localBackend({ gitDir: fx.gitDir });
   const a = Fastify();
-  await a.register(gitsheetsApi, { backend: b, authorize: localAuthorize });
+  await a.register(gitsheetsApi, { backend: opts.wrap?.(b) ?? b, authorize: localAuthorize, ...(opts.exposeErrors === undefined ? {} : { exposeErrors: opts.exposeErrors }) });
   await a.ready();
   return { app: a, backend: b };
 }
@@ -172,7 +174,7 @@ describe('GET /v0/submissions?include=changes', () => {
   it('refuses an unknown, empty or miscased name with 400 request_invalid before the backend lists; repeats are one set', async () => {
     await submit([{ op: 'upsert', sheet: 'tips', record: { id: 't1' } }]);
     const list = vi.spyOn(backend, 'submissions');
-    for (const q of ['include=outside', 'include=Changes', 'include=', 'include=changes,', 'include=,changes', 'include=changes,check', 'include=changes&include=']) {
+    for (const q of ['include=changes,%20changes', 'include=%20changes', 'include=outside', 'include=Changes', 'include=', 'include=changes,', 'include=,changes', 'include=changes,check', 'include=changes&include=']) {
       const res = await get(`/v0/submissions?${q}`);
       expect(res.statusCode, q).toBe(400);
       expect(res.headers['content-type'], q).toMatch(/^application\/problem\+json/);
@@ -247,7 +249,9 @@ describe('GET /v0/submissions?include=changes', () => {
     const list = doc.paths['/v0/submissions'].get;
     expect(list.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'include', in: 'query', schema: expect.objectContaining({ type: 'array' }) })]));
     const item = list.responses['200'].content['application/json'].schema.properties.submissions.items;
-    expect(item.properties.changes).toMatchObject({ type: 'array', items: { required: ['sheet', 'path', 'status'] } });
+    expect(item.properties.changes.anyOf).toEqual([{ type: 'null' }, expect.objectContaining({ type: 'array', items: expect.objectContaining({ required: ['sheet', 'path', 'status'] }) })]);
+    expect(item.properties.changesError).toMatchObject({ type: 'object', required: expect.arrayContaining(['code', 'status']) });
+    expect(item.required).not.toContain('changesError');
     expect(item.properties.changes.description).toMatch(/include=changes/);
     expect(item.required).not.toContain('changes');
     expect(item.properties).toHaveProperty('pullRequest');
@@ -270,5 +274,112 @@ describe('GET /v0/submissions?include=changes', () => {
     expect(without.submissions[0]).not.toHaveProperty('changes');
     await api.submissions({ include: [] });
     expect(urls).toEqual(['/v0/submissions?perPage=5&include=changes', '/v0/submissions', '/v0/submissions']);
+  });
+});
+
+/** A commit outside the API that puts a record file the library cannot parse on a submission's branch. */
+async function breakBranch(ref: string): Promise<void> {
+  await fx.repo.transact({ parent: ref, branch: ref, message: 'A broken record', author: jane, committer: jane }, async (tx) => {
+    tx.writeFile('tips/zz.toml', 'this = = not toml\n');
+  });
+}
+
+describe('include=changes when one submission\'s changes cannot be read', () => {
+  it('the page is 200: that submission carries changes null and the problem its detail answers with; the others are intact', async () => {
+    const good = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'a' } }], 'Good');
+    const other = await submit([{ op: 'patch', sheet: 'places', path: 'food/f1', patch: { hours: '9-5' } }], 'Hours');
+    const bad = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'b' } }], 'Broken later');
+    await breakBranch(bad.ref);
+
+    // The plain list was never affected; the detail of the broken one is its error.
+    expect((await get('/v0/submissions')).statusCode).toBe(200);
+    const detail = await get(`/v0/submissions/${bad.id}`);
+    expect(detail.statusCode).toBe(500);
+    const detailProblem = json(detail);
+    expect(detailProblem).toMatchObject({ code: 'config_invalid', status: 500, detail: GENERIC_DETAIL });
+
+    const res = await get('/v0/submissions?include=changes');
+    expect(res.statusCode, res.body).toBe(200);
+    const byId = new Map<string, any>(json(res).submissions.map((s: { id: string }) => [s.id, s]));
+    expect(byId.get(bad.id).changes).toBeNull();
+    expect(byId.get(bad.id).changesError).toEqual(detailProblem);
+    for (const sub of [good, other]) {
+      expect(byId.get(sub.id).changes).toEqual(summary(json(await get(`/v0/submissions/${sub.id}`))));
+      expect(byId.get(sub.id)).not.toHaveProperty('changesError');
+    }
+    expect(byId.get(good.id).changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
+
+    // The library's verdict on those commits is cached: a second list reads nothing again.
+    const diffFrom = vi.spyOn(Sheet.prototype, 'diffFrom');
+    expect(json(await get('/v0/submissions?include=changes'))).toEqual(json(res));
+    expect(diffFrom).not.toHaveBeenCalled();
+  });
+
+  it('with exposeErrors, the problem carries the library\'s message', async () => {
+    const bad = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'b' } }]);
+    await breakBranch(bad.ref);
+    const exposed = await makeApp({ exposeErrors: true });
+    try {
+      const [entry] = json(await get('/v0/submissions?include=changes', exposed.app)).submissions;
+      expect(entry.changes).toBeNull();
+      expect(entry.changesError.code).toBe('config_invalid');
+      expect(entry.changesError.detail).not.toBe(GENERIC_DETAIL);
+      expect(entry.changesError.detail).toBe(json(await get(`/v0/submissions/${bad.id}`, exposed.app)).detail);
+    } finally {
+      exposed.backend.close();
+      await exposed.app.close();
+    }
+  });
+
+  it('a failure that is not the library\'s (I/O) is internal_error and is not cached: the next list computes again', async () => {
+    const sub = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'a' } }]);
+    const diffFrom = vi.spyOn(Sheet.prototype, 'diffFrom').mockImplementationOnce(async function* () {
+      throw new Error('EIO: the disk went away');
+    } as never);
+    const [failed] = json(await get('/v0/submissions?include=changes')).submissions;
+    expect(failed).toMatchObject({ id: sub.id, changes: null, changesError: { code: 'internal_error', status: 500, detail: GENERIC_DETAIL } });
+    expect(JSON.stringify(failed)).not.toContain('EIO');
+    const [again] = json(await get('/v0/submissions?include=changes')).submissions;
+    expect(again.changes).toEqual([{ sheet: 'tips', path: 'a', status: 'added' }]);
+    expect(again).not.toHaveProperty('changesError');
+    expect(diffFrom).toHaveBeenCalledTimes(2);
+  });
+
+  it('a backend that ignores changes: true gets no silent 200: each such submission is changes null with internal_error', async () => {
+    const sub = await submit([{ op: 'upsert', sheet: 'tips', record: { id: 'a' } }]);
+    const ignoring = await makeApp({
+      wrap: (b) => ({ ...b, submissions: (o) => b.submissions(o === undefined ? undefined : { ...(o.page === undefined ? {} : { page: o.page }), ...(o.perPage === undefined ? {} : { perPage: o.perPage }) }) }),
+    });
+    try {
+      const res = await get('/v0/submissions?include=changes', ignoring.app);
+      expect(res.statusCode).toBe(200);
+      const [entry] = json(res).submissions;
+      expect(entry).toMatchObject({ id: sub.id, changes: null, changesError: { code: 'internal_error', status: 500, detail: GENERIC_DETAIL } });
+      // Without include, that backend's list is passed through as it is.
+      expect(json(await get('/v0/submissions', ignoring.app)).submissions[0]).not.toHaveProperty('changes');
+    } finally {
+      ignoring.backend.close();
+      await ignoring.app.close();
+    }
+  });
+});
+
+describe('the cache helper', () => {
+  it('a rejected entry is removed only while it is still the cached one', async () => {
+    const cache = new Lru<Promise<string>>(1);
+    let rejectOld!: (err: Error) => void;
+    const old = memo(cache, 'k', () => new Promise<string>((_resolve, reject) => (rejectOld = reject)));
+    memo(cache, 'other', async () => 'evicts k');
+    const newer = memo(cache, 'k', async () => 'newer');
+    expect(newer).not.toBe(old);
+    rejectOld(new Error('late'));
+    await expect(old).rejects.toThrow('late');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(memo(cache, 'k', async () => 'recomputed')).toBe(newer);
+    // And one still cached is removed when it rejects.
+    const failing = memo(cache, 'k2', async () => Promise.reject(new Error('no')));
+    await expect(failing).rejects.toThrow('no');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(memo(cache, 'k2', async () => 'fresh')).not.toBe(failing);
   });
 });
