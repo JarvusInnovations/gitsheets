@@ -1,5 +1,5 @@
 ---
-status: done
+status: in-progress
 depends: [gitsheets-api-github-pull-requests]
 specs:
   - specs/api/http.md
@@ -58,7 +58,8 @@ a lookup (they are unchanged); a GitHub backend (there is none yet).
    list's response schema documents `changes` as an optional member, as
    `pullRequest` and `mirror` are.
 5. **Client** (`src/client.ts`): `submissions` takes `include?: readonly
-   SubmissionInclude[]`, sent as one comma-separated value; a `const` type
+   'changes'[]` (no named type: `SubmissionsOptions<I>` carries it), sent as
+   one comma-separated value; a `const` type
    parameter makes the return type `SubmissionsBody<SubmissionWithChanges>`
    only when `include` names `changes`.
 6. **README**: the list row and the client section.
@@ -94,6 +95,26 @@ a lookup (they are unchanged); a GitHub backend (there is none yet).
       (`Sheet.prototype.diffFrom` not called); a new commit on a submission
       branch changes that submission's entry.
 - [x] `npm run build`, `npm run type-check` and the package's tests pass.
+
+Added for the review of #423:
+
+- [ ] A submission whose changes cannot be read (a record file on its branch
+      that does not parse) does not fail the page: the list is `200`, that
+      submission carries `changes: null` and `changesError` (the problem its
+      detail answers with, `5xx` detail generic unless `exposeErrors`), and
+      every other submission's `changes` still equals its detail's.
+- [ ] Such a failure, being the library's verdict on the commits, is cached
+      by `(base, head)`: a second list does not recompute it. A failure that
+      is not a `GitsheetsError` is not cached.
+- [ ] A rejected computation removes its cache entry only while the entry is
+      still that computation (tested without timing).
+- [ ] `include=changes, changes` (whitespace around a name) is `400`
+      `request_invalid`.
+- [ ] A backend that ignores `changes: true` gets no silent `200`: each
+      submission it returns without `changes` is answered `changes: null`
+      with `changesError` `500` `internal_error` (a stub backend).
+- [ ] The OpenAPI schema, the client types and the README carry
+      `changes: … | null` and `changesError`.
 
 ## Risks / unknowns
 
