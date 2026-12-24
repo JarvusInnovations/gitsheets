@@ -181,12 +181,14 @@ export interface Backend {
   /**
    * Open submissions, newest first. With `changes: true`, each submission of
    * the page carries the records it changes; the accept check never runs.
+   * One whose changes cannot be read carries `changes: null` and, as
+   * `changesError`, what `submission(id)` would throw for it.
    */
   submissions(opts?: {
     page?: number;
     perPage?: number;
     changes?: boolean;
-  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] }> }>;
+  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] | null; changesError?: unknown }> }>;
   /** A submission, open or accepted, without its review detail. */
   lookup(id: string): Promise<Submission | null>;
   /** A submission with what review needs. */

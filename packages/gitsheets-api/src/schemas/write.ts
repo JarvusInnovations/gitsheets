@@ -133,9 +133,12 @@ const listedSubmission = {
   properties: {
     ...submissionProperties,
     changes: {
-      description: "With include=changes only: every record the submission changes, in its detail's order.",
-      type: 'array',
-      items: changeSummary,
+      description: "With include=changes only: every record the submission changes, in its detail's order; null when they could not be read.",
+      anyOf: [{ type: 'null' }, { type: 'array', items: changeSummary }],
+    },
+    changesError: {
+      ...problemSchema,
+      description: 'With include=changes, beside changes null only: the problem the submission\'s detail answers with (a 5xx detail is generic).',
     },
   },
 } as const;

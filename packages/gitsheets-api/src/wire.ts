@@ -147,9 +147,15 @@ export interface ChangeSummary {
   status: 'added' | 'modified' | 'deleted' | 'renamed';
 }
 
-/** A listed submission with `include=changes`: every record it changes, in the detail's order. */
+/**
+ * A listed submission with `include=changes`: every record it changes, in
+ * the detail's order, or `null` when they could not be read, with the
+ * problem its detail answers with as `changesError`.
+ */
 export interface SubmissionWithChanges extends Submission {
-  changes: ChangeSummary[];
+  changes: ChangeSummary[] | null;
+  /** Only beside `changes: null`. */
+  changesError?: ProblemDocument;
 }
 
 /** A submission's pull request on GitHub, as last seen (specs/api/http.md § The submission object, mirrored). */

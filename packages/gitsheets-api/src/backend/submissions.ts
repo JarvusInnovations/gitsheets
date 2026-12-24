@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 
 import {
+  GitsheetsError,
   mergePatch,
   NotFoundError,
   PathTemplateError,
@@ -26,7 +27,7 @@ import { ApiError } from '../errors.js';
 import { compareCodePoints } from '../query.js';
 import { MAX_PER_PAGE } from '../schemas/index.js';
 import type { Actor, Change, ChangeFacts, ChangeSummary, CommitMeta, Submission, SubmissionDetail, WriteInput } from '../types.js';
-import { Lru } from './lru.js';
+import { Lru, memo } from './lru.js';
 import { isRecordPath } from '../write/envelope.js';
 import { issuesDetail, withChange } from '../write/issues.js';
 
@@ -137,7 +138,7 @@ export interface SubmissionStore {
     page?: number;
     perPage?: number;
     changes?: boolean;
-  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] }> }>;
+  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] | null; changesError?: unknown }> }>;
   lookup(id: string): Promise<Submission | null>;
   /** The detail; `check: false` skips the accept check (`check: null`). */
   submission(id: string, opts?: { check?: boolean }): Promise<SubmissionDetail | null>;
@@ -450,17 +451,19 @@ export function submissionStore(
    * `include=changes`. They depend only on the base and the head, so they are
    * kept by that pair (specs/api/http.md § GET /v0/submissions).
    */
-  const changesCache = new Lru<Promise<ChangeSummary[]>>(CHANGES_CACHE_SIZE);
-  const changeSummary = (found: Found): Promise<ChangeSummary[]> => {
-    const key = `${found.base}..${found.commit}`;
-    let p = changesCache.get(key);
-    if (p === undefined) {
-      p = recordChanges(found).then((changes) => changes.map(({ sheet, path, status }) => ({ sheet, path, status })));
-      changesCache.set(key, p);
-      p.catch(() => changesCache.delete(key));
-    }
-    return p;
-  };
+  const changesCache = new Lru<Promise<{ changes: ChangeSummary[] } | { error: GitsheetsError }>>(CHANGES_CACHE_SIZE);
+  const changeSummary = (found: Found): Promise<{ changes: ChangeSummary[] } | { error: GitsheetsError }> =>
+    memo(changesCache, `${found.base}..${found.commit}`, () =>
+      recordChanges(found).then(
+        (changes) => ({ changes: changes.map(({ sheet, path, status }) => ({ sheet, path, status })) }),
+        (err: unknown) => {
+          // The library's verdict on the commits is cached like a success;
+          // anything else (git that cannot run, I/O) rejects, and is not.
+          if (err instanceof GitsheetsError) return { error: err };
+          throw err;
+        },
+      ),
+    );
 
   return {
     async inspect(commit, changes) {
@@ -557,8 +560,16 @@ export function submissionStore(
       const paged = open.slice((page - 1) * perPage, page * perPage);
       // Changes only when asked, and only for the page returned.
       if (opts.changes !== true) return { total: open.length, submissions: paged.map(strip) };
-      const submissions: Array<Submission & { changes: ChangeSummary[] }> = [];
-      for (const found of paged) submissions.push({ ...strip(found), changes: await changeSummary(found) });
+      // One submission whose changes cannot be read does not fail the page.
+      const submissions: Array<Submission & { changes: ChangeSummary[] | null; changesError?: unknown }> = [];
+      for (const found of paged) {
+        try {
+          const res = await changeSummary(found);
+          submissions.push('changes' in res ? { ...strip(found), changes: res.changes } : { ...strip(found), changes: null, changesError: res.error });
+        } catch (err) {
+          submissions.push({ ...strip(found), changes: null, changesError: err });
+        }
+      }
       return { total: open.length, submissions };
     },
 
