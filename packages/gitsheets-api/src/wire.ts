@@ -137,6 +137,27 @@ export interface Submission {
   mirror?: MirrorStatus;
 }
 
+/**
+ * One record a submission changes: the members of the same name of its
+ * detail's `changes` entry (`GET /v0/submissions?include=changes`).
+ */
+export interface ChangeSummary {
+  sheet: string;
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+}
+
+/**
+ * A listed submission with `include=changes`: every record it changes, in
+ * the detail's order, or `null` when they could not be read, with the
+ * problem its detail answers with as `changesError`.
+ */
+export interface SubmissionWithChanges extends Submission {
+  changes: ChangeSummary[] | null;
+  /** Only beside `changes: null`. */
+  changesError?: ProblemDocument;
+}
+
 /** A submission's pull request on GitHub, as last seen (specs/api/http.md § The submission object, mirrored). */
 export interface PullRequestLink {
   number: number;
@@ -202,11 +223,11 @@ export interface SubmitResult {
   submission: Submission | null;
 }
 
-/** `GET /v0/submissions` */
-export interface SubmissionsBody {
+/** `GET /v0/submissions`; with `include=changes`, `SubmissionsBody<SubmissionWithChanges>`. */
+export interface SubmissionsBody<S extends Submission = Submission> {
   target: string;
   total: number;
-  submissions: Submission[];
+  submissions: S[];
 }
 
 /** `POST /v0/submissions/{id}/accept` */

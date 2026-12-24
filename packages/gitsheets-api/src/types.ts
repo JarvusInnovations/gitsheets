@@ -10,6 +10,7 @@ import type {
   Actor,
   AttachmentInfo,
   Change,
+  ChangeSummary,
   RecordEntry,
   SheetListing,
   Submission,
@@ -177,8 +178,17 @@ export interface Backend {
   write(input: WriteInput, actor: Actor): Promise<{ commit: string | null }>;
   /** One commit on submission `id`'s new branch from `input.parent`; an existing branch is returned, `created: false`. */
   submit(input: WriteInput, actor: Actor, id: string): Promise<{ submission: Submission | null; created: boolean }>;
-  /** Open submissions, newest first. */
-  submissions(opts?: { page?: number; perPage?: number }): Promise<{ total: number; submissions: Submission[] }>;
+  /**
+   * Open submissions, newest first. With `changes: true`, each submission of
+   * the page carries the records it changes; the accept check never runs.
+   * One whose changes cannot be read carries `changes: null` and, as
+   * `changesError`, what `submission(id)` would throw for it.
+   */
+  submissions(opts?: {
+    page?: number;
+    perPage?: number;
+    changes?: boolean;
+  }): Promise<{ total: number; submissions: Array<Submission & { changes?: ChangeSummary[] | null; changesError?: unknown }> }>;
   /** A submission, open or accepted, without its review detail. */
   lookup(id: string): Promise<Submission | null>;
   /** A submission with what review needs. */

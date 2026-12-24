@@ -12,8 +12,10 @@ import type {
   RefBody,
   RejectResult,
   SheetsBody,
+  Submission,
   SubmissionDetail,
   SubmissionsBody,
+  SubmissionWithChanges,
   SubmitResult,
   WriteBody,
   WriteResult,
@@ -112,8 +114,13 @@ export interface Client {
   write(body: WriteBody, opts?: WriteOptions): Promise<WriteResult>;
   /** `POST /v0/submissions`: a submission branch. `submission` is `null` when nothing changed. */
   submit(body: WriteBody, opts?: SubmitOptions): Promise<SubmitResult & { created: boolean }>;
-  /** `GET /v0/submissions`: the open submissions, newest first. */
-  submissions(opts?: CallOptions & { page?: number; perPage?: number }): Promise<SubmissionsBody>;
+  /**
+   * `GET /v0/submissions`: the open submissions, newest first. With
+   * `include: ['changes']`, each also carries the records it changes.
+   */
+  submissions<const I extends readonly 'changes'[] = []>(
+    opts?: SubmissionsOptions<I>,
+  ): Promise<SubmissionsBody<'changes' extends I[number] ? SubmissionWithChanges : Submission>>;
   /** `GET /v0/submissions/{id}`: one submission with its changes and the accept check. */
   submission<R = Record<string, unknown>>(id: string, opts?: CallOptions): Promise<SubmissionDetail<R>>;
   accept(id: string, opts?: CallOptions & { message?: string }): Promise<AcceptResult>;
@@ -123,6 +130,13 @@ export interface Client {
    * store it, so keep your own record when you need one.
    */
   reject(id: string, opts?: CallOptions & { reason?: string }): Promise<RejectResult>;
+}
+
+export interface SubmissionsOptions<I extends readonly 'changes'[] = readonly 'changes'[]> extends CallOptions {
+  page?: number;
+  perPage?: number;
+  /** What each submission also carries: `changes`, the records it changes as `{ sheet, path, status }`. */
+  include?: I;
 }
 
 /** A file for a write: a `Blob` (its `type` is the part's Content-Type), or bytes with a type. */
@@ -281,7 +295,11 @@ export function createClient(opts: ClientOptions): Client {
       const res = await request('/v0/submissions', o, { method: 'POST', ...send });
       return { ...((await res.json()) as SubmitResult), created: res.status === 201 };
     },
-    submissions: (o) => json(`/v0/submissions${query({ page: o?.page, perPage: o?.perPage })}`, o),
+    submissions: (o) =>
+      json(
+        `/v0/submissions${query({ page: o?.page, perPage: o?.perPage, include: o?.include === undefined || o.include.length === 0 ? undefined : o.include.join(',') })}`,
+        o,
+      ),
     submission: (id, o) => json(`/v0/submissions/${encodeURIComponent(id)}`, o),
     accept: (id, o) =>
       postJson(`/v0/submissions/${encodeURIComponent(id)}/accept`, o?.message === undefined ? undefined : { message: o.message }, o),

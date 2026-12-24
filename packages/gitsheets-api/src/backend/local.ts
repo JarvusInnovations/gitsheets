@@ -22,6 +22,7 @@ import { readPolicy } from '../policy.js';
 import { compareCodePoints } from '../query.js';
 import { bundleSchema, composeSchema } from '../schema.js';
 import { queueOf } from '../write/commit.js';
+import { Lru } from './lru.js';
 import { submissionStore } from './submissions.js';
 import type {
   Attachment,
@@ -51,31 +52,6 @@ export function isRefName(ref: string): boolean {
 
 /** How many commits' sheet handles and listings to keep warm. */
 const COMMIT_CACHE_SIZE = 16;
-
-/** A tiny LRU over a Map's insertion order. */
-class Lru<V> {
-  readonly #max: number;
-  readonly #map = new Map<string, V>();
-  constructor(max: number) {
-    this.#max = max;
-  }
-  get(key: string): V | undefined {
-    const v = this.#map.get(key);
-    if (v !== undefined) {
-      this.#map.delete(key);
-      this.#map.set(key, v);
-    }
-    return v;
-  }
-  delete(key: string): void {
-    this.#map.delete(key);
-  }
-  set(key: string, v: V): void {
-    this.#map.delete(key);
-    this.#map.set(key, v);
-    while (this.#map.size > this.#max) this.#map.delete(this.#map.keys().next().value as string);
-  }
-}
 
 function isTable(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);

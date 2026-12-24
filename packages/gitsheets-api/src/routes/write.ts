@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ConfigError, ValidationError } from 'gitsheets';
 
 import { NO_STORE } from '../caching.js';
-import { ApiError, toJson } from '../errors.js';
+import { ApiError, problemFor, toJson } from '../errors.js';
 import { typeOfName } from '../policy.js';
 import { DEFAULT_PER_PAGE } from '../schemas/index.js';
 import { NO_TARGET } from './read.js';
@@ -39,6 +39,8 @@ export interface WriteDeps {
   identity: Identity;
   maxBodyBytes: number;
   beforeWrite?: BeforeWrite | undefined;
+  /** A 5xx `changesError`'s detail carries the error's message (§ Errors). */
+  exposeErrors?: boolean;
 }
 
 /** Run the host's `beforeWrite` on a copy of the draft; any throw refuses the request (§ beforeWrite). */
@@ -59,6 +61,31 @@ export function submissionChanges(detail: SubmissionDetail): ChangeTarget[] {
     if (c.status === 'deleted') return { op: 'delete' as const, sheet: c.sheet, path: c.path, exists: true };
     return { op: 'upsert' as const, sheet: c.sheet, path: c.path, exists: c.status === 'modified' };
   });
+}
+
+/** The names `GET /v0/submissions?include=` knows. */
+const SUBMISSIONS_INCLUDE = new Set(['changes']);
+
+/**
+ * `include` as one set: comma-separated, repeatable. An empty or unknown
+ * name is refused, never ignored (§ GET /v0/submissions).
+ */
+export function submissionsInclude(values: readonly string[] | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const value of values ?? []) {
+    for (const name of value.split(',')) {
+      if (!SUBMISSIONS_INCLUDE.has(name)) {
+        throw new ApiError(
+          'request_invalid',
+          name === ''
+            ? 'include: an empty name; give changes, comma-separated.'
+            : `include: unknown name ${JSON.stringify(name)}; the one name known is changes.`,
+        );
+      }
+      names.add(name);
+    }
+  }
+  return names;
 }
 
 /** What runs between resolving a write's records and touching its files: the host's hook, if any. */
@@ -128,6 +155,7 @@ interface Prepared {
 
 export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promise<void> {
   const { backend, identity, maxBodyBytes, beforeWrite } = deps;
+  const expose = deps.exposeErrors === true;
   const queue = queueOf(backend);
 
   /** Per file part, how much to keep: the maxSize of its sheet's policy at the current tip, else nothing. */
@@ -354,7 +382,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     },
   );
 
-  app.get<{ Querystring: { page?: number; perPage?: number } }>(
+  app.get<{ Querystring: { page?: number; perPage?: number; include?: string[] } }>(
     '/v0/submissions',
     {
       config: { gitsheetsAction: 'read', gitsheetsTarget: NO_TARGET },
@@ -363,9 +391,24 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
     async (request, reply) => {
       const page = request.query.page ?? 1;
       const perPage = request.query.perPage ?? DEFAULT_PER_PAGE;
+      const include = submissionsInclude(request.query.include);
       const target = (await backend.resolve()).ref;
-      const { total, submissions } = await backend.submissions({ page, perPage });
-      return sendJson(reply, 200, { target, total, submissions });
+      if (!include.has('changes')) {
+        const { total, submissions } = await backend.submissions({ page, perPage });
+        return sendJson(reply, 200, { target, total, submissions });
+      }
+      const { total, submissions } = await backend.submissions({ page, perPage, changes: true });
+      const log = (err: unknown, message: string): void => request.log.error({ err }, message);
+      // Each submission carries its changes or null with the problem; never a silent 200 without them.
+      const listed = submissions.map(({ changes, changesError, ...sub }) => {
+        if (Array.isArray(changes)) return { ...sub, changes };
+        const err =
+          changes === null && changesError !== undefined
+            ? changesError
+            : new ApiError('internal_error', `The backend listed the submission ${sub.id} without its changes, though they were asked.`);
+        return { ...sub, changes: null, changesError: problemFor(err, expose, log) };
+      });
+      return sendJson(reply, 200, { target, total, submissions: listed });
     },
   );
 

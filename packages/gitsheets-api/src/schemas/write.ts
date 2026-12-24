@@ -29,6 +29,12 @@ export const submissionsQuery = {
   properties: {
     page: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
     perPage: { type: 'integer', minimum: 1, maximum: MAX_PER_PAGE, default: DEFAULT_PER_PAGE },
+    include: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'Comma-separated, repeatable: what each submission also carries. One name, changes: the records it changes, as { sheet, path, status }. An unknown or empty name is 400 request_invalid.',
+    },
   },
 } as const;
 
@@ -109,13 +115,41 @@ export const submitResult = {
   properties: { submission: { anyOf: [{ type: 'null' }, submission] } },
 } as const;
 
+/** One record a submission changes: its detail's change reduced to sheet, path and status. */
+const changeSummary = {
+  type: 'object',
+  required: ['sheet', 'path', 'status'],
+  properties: {
+    sheet: { type: 'string' },
+    path: { type: 'string' },
+    status: { type: 'string', enum: ['added', 'modified', 'deleted', 'renamed'] },
+  },
+} as const;
+
+/** A listed submission: the submission object, plus `changes` with `include=changes`. */
+const listedSubmission = {
+  type: 'object',
+  required: submissionRequired,
+  properties: {
+    ...submissionProperties,
+    changes: {
+      description: "With include=changes only: every record the submission changes, in its detail's order; null when they could not be read.",
+      anyOf: [{ type: 'null' }, { type: 'array', items: changeSummary }],
+    },
+    changesError: {
+      ...problemSchema,
+      description: 'With include=changes, beside changes null only: the problem the submission\'s detail answers with (a 5xx detail is generic).',
+    },
+  },
+} as const;
+
 export const submissionsBody = {
   type: 'object',
   required: ['target', 'total', 'submissions'],
   properties: {
     target: { type: 'string' },
     total: { type: 'integer' },
-    submissions: { type: 'array', items: submission },
+    submissions: { type: 'array', items: listedSubmission },
   },
 } as const;
 
