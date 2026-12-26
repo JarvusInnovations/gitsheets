@@ -197,13 +197,13 @@ describe('POST /v0/records: direct writes', () => {
     expect(await fx.tip()).toBe(fx.seed);
   });
 
-  it('a reference into a named source validates through the pin, and its issue carries targetSource', async () => {
+  it('a reference into a named source validates through its reconciled commit, and its issue carries targetSource', async () => {
     // A mirrored source on an unrelated branch, and a working sheet that refers into it.
     await fx.repo.transact({ message: 'mirror', parent: null, branch: 'mirror/crm' }, async (tx) => {
       tx.writeFile('.gitsheets/accounts.toml', "[gitsheet]\nroot = 'accounts'\npath = '${{ id }}'\n");
       tx.writeFile('accounts/a1.toml', 'id = "a1"\n');
     });
-    await fx.repo.transact({ message: 'visits', reconcile: { crm: 'mirror/crm' } }, async (tx) => {
+    await fx.repo.transact({ message: 'visits', reconcile: { crm: 'refs/heads/mirror/crm' } }, async (tx) => {
       tx.writeFile(
         '.gitsheets/visits.toml',
         "[gitsheet]\nroot = 'visits'\npath = '${{ id }}'\n\n[gitsheet.fields.account]\nreference = { source = 'crm', sheet = 'accounts' }\n\n[gitsheet.submissions]\nmode = 'direct'\n",
