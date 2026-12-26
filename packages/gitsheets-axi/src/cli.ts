@@ -31,6 +31,8 @@ import { headCommand, HEAD_HELP } from './commands/head.js';
 import {
   followCommand,
   FOLLOW_HELP,
+  migrateReferencesCommand,
+  MIGRATE_REFERENCES_HELP,
   reconcileCommand,
   RECONCILE_HELP,
   sourcesCommand,
@@ -47,13 +49,14 @@ const DESCRIPTION =
 const VERSION = readPackageVersion();
 
 export const TOP_HELP = `usage: gitsheets-axi [command] [args] [flags]
-commands[28]:
+commands[29]:
   (none)=home, sheets, query, count,
   distinct, aggregate, read, upsert, patch, rename,
   delete, check, diff, normalize,
   init, infer, migrate-config,
   attachment, contracts, push, setup, rollup,
-  commit, head, reconcile, sources, follow, usage
+  commit, head, reconcile, sources, follow, usage,
+  migrate-references
 commit flags (every committing command):
   --trailer 'Key: value'  Commit trailer (repeatable)
   --also-parent <c>       Additional parent (repeatable): what this was built on
@@ -87,7 +90,7 @@ examples:
   gitsheets-axi contracts verify
   gitsheets-axi setup hooks
   gitsheets-axi rollup transactions-monthly --check
-  gitsheets-axi reconcile crm=refs/remotes/origin/mirror/crm
+  gitsheets-axi reconcile crm
   gitsheets-axi follow deals d1 account
 `;
 
@@ -119,6 +122,7 @@ export const COMMAND_HELP: Record<string, string> = {
   sources: SOURCES_HELP,
   follow: FOLLOW_HELP,
   usage: USAGE_HELP,
+  'migrate-references': MIGRATE_REFERENCES_HELP,
 };
 
 type CommandFn = (args: string[], ctx: GitsheetsContext) => Promise<string | Record<string, unknown>>;
@@ -151,6 +155,7 @@ export const COMMANDS: Record<string, CommandFn> = {
   sources: sourcesCommand,
   follow: followCommand,
   usage: usageCommand,
+  'migrate-references': migrateReferencesCommand,
 };
 
 export async function main(): Promise<void> {

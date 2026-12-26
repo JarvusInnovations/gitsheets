@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -12,35 +12,57 @@ import { openSheetForCommand } from '../util/open-sheet.js';
 import { shapeOptions, takeCommitFlags } from '../util/commit-flags.js';
 
 // Named sources and reading through references: specs/api/axi.md
-// (`reconcile`, `sources`, `follow`, `usage`), specs/behaviors/sources.md,
+// (`reconcile`, `sources`, `follow`, `usage`, `migrate-references`),
+// specs/behaviors/sources.md,
 // specs/behaviors/references.md.
 
-export const RECONCILE_HELP = `usage: gitsheets-axi reconcile <source>=<commit-ish>... [--allow-unresolved] [--message m]
+export const RECONCILE_HELP = `usage: gitsheets-axi reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message m]
 flags[3]:
-  --allow-unresolved  Commit even when a moved pin loses records that working
-                      records still reference (they are listed under unresolved)
+  --allow-unresolved  Commit even when moving a source loses records that
+                      working records still reference (listed under unresolved)
   --message <m>       Commit message (default: Reconcile <source>, ...)
   + commit-shape flags (--trailer, --also-parent, --replace)
 examples:
-  gitsheets-axi reconcile crm=refs/remotes/origin/mirror/crm
-  gitsheets-axi reconcile crm=4f1c2e0 billing=mirror/billing --allow-unresolved
+  gitsheets-axi reconcile crm
+  gitsheets-axi reconcile crm=4f1c2e0 billing --allow-unresolved
+  gitsheets-axi reconcile erp=refs/remotes/origin/mirror/erp
 behavior:
-  One commit on the default branch that takes each source commit as an extra
-  parent, carries a Reconciled: <source>=<id> trailer per source, and writes
-  the pin to .gitsheets/sources/<source>.toml. The source's files are never
-  merged in. A commit-ish is resolved now; only the id is stored.
+  One commit on the default branch. A bare <source> moves to the commit its
+  declared ref (.gitsheets/sources/<source>.toml) names now; <source>=<rev>
+  moves to a commit that ref reaches. For an undeclared source, <rev> is the
+  full ref (or commit id) to declare it with, and the file is written in the
+  same commit. Each source that moves gets its commit as an extra parent and a
+  Reconciled: <source>=<id> trailer; its files are never merged in. A source
+  already at that commit is left out (a tag or commit declaration is frozen).
 `;
 
-export const SOURCES_HELP = `usage: gitsheets-axi sources [--check]
-flags[1]:
-  --check  Check the tip commit: each Reconciled trailer names a parent and
-           matches the pin, moved pins are recorded, pins are ancestors
+export const SOURCES_HELP = `usage: gitsheets-axi sources [--check] [--no-resolve]
+flags[2]:
+  --check       Check the tip commit: each Reconciled trailer names an extra
+                parent (or what a merged parent stood at), no merge dropped a
+                later reconcile, every reconciled commit is in the repository
+  --no-resolve  List declarations only, reading no history (shallow clones)
 examples:
   gitsheets-axi sources
   gitsheets-axi sources --check
 output:
-  sources{name,commit,description}; with --check, result: ok or
-  SOURCES_INVALID with each problem as <source>: <code>: <message>
+  sources{name,ref,commit,description} (commit: the nearest reconcile's);
+  with --check, result: ok or SOURCES_INVALID with each problem
+`;
+
+export const MIGRATE_REFERENCES_HELP = `usage: gitsheets-axi migrate-references <sheet> <config-file> [--message m]
+flags[1]:
+  --message <m>  Commit message
+  + commit-shape flags (--trailer, --also-parent, --replace)
+examples:
+  gitsheets-axi migrate-references deals ./deals.toml
+behavior:
+  Writes <config-file> as the sheet's config and rewrites every record whose
+  references the old declaration stored in a form the new one reads
+  differently (a widened or narrowed target list), in one commit. A config
+  change alone that leaves such records is refused, naming them.
+output:
+  result, commit, and rewritten{record}
 `;
 
 export const FOLLOW_HELP = `usage: gitsheets-axi follow <sheet> <path> <field> [--fields a,b]
@@ -73,7 +95,7 @@ function usageError(message: string, help: string): AxiError {
 export async function reconcileCommand(args: string[], ctx: GitsheetsContext): Promise<string> {
   if (args.length === 0 || args.includes('--help')) return RECONCILE_HELP;
   const { rest, shape } = takeCommitFlags(args, { allowEmpty: false });
-  const sources: Record<string, string> = {};
+  const sources: Record<string, string | null> = {};
   let message: string | undefined;
   let allowUnresolved = false;
   for (let i = 0; i < rest.length; i++) {
@@ -86,17 +108,17 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
     else if (arg.startsWith('-')) throw usageError(`Unknown flag: ${arg}`, 'reconcile');
     else {
       const eq = arg.indexOf('=');
-      if (eq <= 0 || eq === arg.length - 1) {
-        throw new AxiError(`reconcile expects <source>=<commit-ish>, got ${JSON.stringify(arg)}`, 'VALIDATION_ERROR', [
-          'Example: gitsheets-axi reconcile crm=refs/remotes/origin/mirror/crm',
+      if (eq === 0 || eq === arg.length - 1) {
+        throw new AxiError(`reconcile expects <source> or <source>=<commit-ish>, got ${JSON.stringify(arg)}`, 'VALIDATION_ERROR', [
+          'Example: gitsheets-axi reconcile crm',
         ]);
       }
-      const name = arg.slice(0, eq);
+      const name = eq === -1 ? arg : arg.slice(0, eq);
       if (name in sources) throw new AxiError(`source ${name} given twice`, 'VALIDATION_ERROR');
-      sources[name] = arg.slice(eq + 1);
+      sources[name] = eq === -1 ? null : arg.slice(eq + 1);
     }
   }
-  if (Object.keys(sources).length === 0) throw usageError('reconcile needs at least one <source>=<commit-ish>', 'reconcile');
+  if (Object.keys(sources).length === 0) throw usageError('reconcile needs at least one <source>', 'reconcile');
 
   const repo = await ctx.repo();
   try {
@@ -108,17 +130,15 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
     if (result.commitHash === null) {
       return joinBlocks(
         renderObject({ result: 'unchanged' }),
-        renderHelp(['Every source is already pinned there; nothing was committed']),
+        renderHelp(['Every source is already at that commit; nothing was committed']),
       );
     }
-    const pinned = await repo.sources({ ref: result.commitHash });
     const blocks = [
       renderObject({ result: 'reconciled', commit: result.commitHash }),
-      renderList(
-        'sources',
-        pinned.filter((s) => s.name in sources) as unknown as Array<Record<string, unknown>>,
-        [field('name'), field('commit')],
-      ),
+      renderList('sources', result.reconciled.map((r) => ({ name: r.source, commit: r.commit })), [
+        field('name'),
+        field('commit'),
+      ]),
     ];
     if (result.issues.length > 0) {
       blocks.push(
@@ -139,24 +159,31 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
 export async function sourcesCommand(args: string[], ctx: GitsheetsContext): Promise<string> {
   if (args.includes('--help')) return SOURCES_HELP;
   let check = false;
+  let resolve = true;
   for (const arg of args) {
     if (arg === '--check') check = true;
+    else if (arg === '--no-resolve') resolve = false;
     else throw usageError(`Unknown ${arg.startsWith('-') ? 'flag' : 'argument'}: ${arg}`, 'sources');
   }
   const repo = await ctx.repo();
   try {
     if (!check) {
-      const list = await repo.sources();
+      const list = await repo.sources({ resolve });
       if (list.length === 0) {
         return joinBlocks(
           renderObject({ sources: '0 sources declared' }),
-          renderHelp(['A source is declared by its first reconcile: `gitsheets-axi reconcile <source>=<commit-ish>`']),
+          renderHelp(['Declare one by its first reconcile: `gitsheets-axi reconcile <source>=refs/heads/<branch>`']),
         );
       }
       return renderList(
         'sources',
-        list.map((s) => ({ name: s.name, commit: s.commit, description: s.description ?? '' })),
-        [field('name'), field('commit'), field('description')],
+        list.map((s) => ({
+          name: s.name,
+          ref: s.ref,
+          commit: s.commit ?? (resolve ? 'unreconciled' : '-'),
+          description: s.description ?? '',
+        })),
+        [field('name'), field('ref'), field('commit'), field('description')],
       );
     }
     const report = await repo.checkSources();
@@ -167,6 +194,48 @@ export async function sourcesCommand(args: string[], ctx: GitsheetsContext): Pro
       `${report.problems.length} problem(s) with the sources of ${report.commit}`,
       'SOURCES_INVALID',
       report.problems.map((p) => `${p.source}: ${p.code}: ${p.message}`),
+    );
+  } catch (error) {
+    throw translateError(error);
+  }
+}
+
+export async function migrateReferencesCommand(args: string[], ctx: GitsheetsContext): Promise<string> {
+  if (args.length === 0 || args.includes('--help')) return MIGRATE_REFERENCES_HELP;
+  const { rest, shape } = takeCommitFlags(args, { allowEmpty: false });
+  const positional: string[] = [];
+  let message: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (arg === '--message') {
+      message = rest[++i];
+      if (message === undefined) throw new AxiError('--message expects a string', 'VALIDATION_ERROR');
+    } else if (arg.startsWith('--message=')) message = arg.slice('--message='.length);
+    else if (arg.startsWith('-')) throw usageError(`Unknown flag: ${arg}`, 'migrate-references');
+    else positional.push(arg);
+  }
+  if (positional.length !== 2) throw usageError('migrate-references takes <sheet> <config-file>', 'migrate-references');
+  const [sheetName, configFile] = positional as [string, string];
+  let text: string;
+  try {
+    text = readFileSync(configFile, 'utf8');
+  } catch (error) {
+    throw new AxiError(`cannot read ${configFile}: ${(error as Error).message}`, 'VALIDATION_ERROR');
+  }
+  const repo = await ctx.repo();
+  let rewritten: string[] = [];
+  try {
+    const result = await repo.transact(
+      { ...shapeOptions(shape), message: message ?? `Change the ${sheetName} declaration and migrate its references` },
+      async (tx) => {
+        const sheet = tx.sheet(sheetName);
+        tx.writeFile(sheet.configPath, text);
+        rewritten = await sheet.migrateReferences();
+      },
+    );
+    return joinBlocks(
+      renderObject({ result: result.commitHash === null ? 'unchanged' : 'migrated', commit: result.commitHash ?? '' }),
+      renderList('rewritten', rewritten.map((r) => ({ record: r })), [field('record')]),
     );
   } catch (error) {
     throw translateError(error);

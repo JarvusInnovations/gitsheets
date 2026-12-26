@@ -98,6 +98,18 @@ export function translateError(error: unknown): AxiError {
     return new AxiError(error.message, 'PARENT_NOT_FOUND', ['--also-parent must name a commit in this repository']);
   }
 
+  if (error instanceof RefError && error.code === 'source_history_incomplete') {
+    return new AxiError(error.message, 'SOURCE_HISTORY_INCOMPLETE', [
+      'Deepen the clone (git fetch --deepen=<n>, or --unshallow) so the nearest reconcile of the source is in the repository',
+    ]);
+  }
+
+  if (error instanceof RefError && error.code === 'source_objects_missing') {
+    return new AxiError(error.message, 'SOURCE_OBJECTS_MISSING', [
+      'Fetch the source commit the error names (git fetch <remote> <commit>), or the source\'s branch',
+    ]);
+  }
+
   if (error instanceof RefError) {
     return new AxiError(error.message, 'REF_ERROR', []);
   }
@@ -108,7 +120,7 @@ export function translateError(error: unknown): AxiError {
 
   if (error instanceof TransactionError && error.code === 'reconcile_invalid') {
     return new AxiError(error.message, 'RECONCILE_INVALID', [
-      'Move a pin only with `gitsheets-axi reconcile <source>=<commit-ish>`; a source name is letters, digits, `_`, `.`, `-`',
+      'Reconcile with `gitsheets-axi reconcile <source>` (its declared ref) or `<source>=<commit-ish>` (a commit that ref reaches, or the full ref that declares a new source); Reconciled trailers are never written by hand',
     ]);
   }
 
