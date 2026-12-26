@@ -12,7 +12,7 @@ A `Repository` can run an optional **push daemon** that asynchronously pushes ne
 
 ## Why the daemon is push-only
 
-A consumer process that writes to gitsheets is the *single writer* (see [behaviors/transactions.md](transactions.md)). A daemon that pulled on its own schedule would move the branch underneath open transactions and standing sheets — neither is recoverable cleanly. So the daemon never pulls. Why: [0009](../decisions/0009-push-daemon-never-pulls.md).
+A consumer process that writes to gitsheets is the *single writer* (see [behaviors/transactions.md](transactions.md)). A daemon that pulled on its own schedule would move the branch underneath open transactions and standing sheets — neither is recoverable cleanly. So the daemon never pulls.
 
 Incorporating changes from elsewhere (an importer, a person pushing to the data repo, a separate process) is a separate, **explicit, consumer-invoked** operation that runs under the write lock: [`repo.sync()`](#sync-opt-in-explicit) below. Without it the fallback is still: stop the consumer, pull, restart.
 
