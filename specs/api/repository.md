@@ -356,7 +356,7 @@ const missing = await repo.resolveRef('nope');      // → null
 
 ### `repo.reconcile(sources, opts?)`
 
-Make a [reconcile commit](../behaviors/sources.md#reconciling) that moves the pins of one or more sources and changes nothing else: `repo.transact({ message, reconcile: sources, … }, async () => {})`. `sources` maps each source name to a commit-ish. `opts` takes `message` (default `Reconcile <name>, <name>`), `allowUnresolved`, and the other transaction options (`parent`, `branch`, `author`, `trailers`, …). Returns the `TransactionResult`; a reconcile that moves no pin commits nothing (`commitHash: null`). To change records in the same commit, pass `reconcile` to `repo.transact` instead.
+Make a [reconcile commit](../behaviors/sources.md#reconciling) that moves one or more sources and changes nothing else: `repo.transact({ message, reconcile: sources, … }, async () => {})`. `sources` is a list of names (each moves to what its declared ref names now) or a map of name → commit-ish (`null`: the declared ref; otherwise a commit the declared ref reaches, or, for an undeclared source, the full ref to declare it with). `opts` takes `message` (default `Reconcile <name>, <name>`), `allowUnresolved`, and the other transaction options (`parent`, `branch`, `author`, `trailers`, …). Returns the `TransactionResult`, whose `reconciled` lists the sources moved; a reconcile that moves no source commits nothing (`commitHash: null`), so a source declared by a tag or commit is reconciled once. To change records in the same commit, pass `reconcile` to `repo.transact` instead.
 
 ```typescript
 const r = await repo.reconcile({ crm: 'refs/remotes/origin/mirror/crm' });
@@ -365,15 +365,15 @@ const r = await repo.reconcile({ crm: 'refs/remotes/origin/mirror/crm' });
 
 ### `repo.sources(opts?)`
 
-The [sources](../behaviors/sources.md) declared at a tree: `Array<{ name, description: string | null, commit }>`, sorted by name. `opts.ref` names the commit or tree (default: the default branch's tip). A source file that does not parse is `ConfigError` (`config_invalid`).
+The [sources](../behaviors/sources.md) declared at a commit: `Array<{ name, description: string | null, ref, commit: string | null }>`, sorted by name. `ref` is the declared channel; `commit` the commit the source stands at (its [nearest reconcile](../behaviors/sources.md#the-reconciled-commit); `null` when never reconciled). `opts.ref` names the commit (default: the default branch's tip). `opts.resolve: false` leaves `commit` null and reads no history, for a shallow clone; with it, a history cut before a reconcile is `RefError` (`source_history_incomplete`). A source file that does not parse is `ConfigError` (`config_invalid`).
 
 ### `repo.checkSources(opts?)`
 
-[Check one commit](../behaviors/sources.md#checking-a-commit) (default: the default branch's tip; `opts.ref` a commit-ish): that each `Reconciled` trailer names a parent and matches the pin, that each moved pin is recorded, and that every pin is an ancestor of the commit. Returns `{ commit, sources, problems }`, `problems` each `{ source, code, message }`; never throws for a problem it finds. A `ref` that does not resolve to a commit is `RefError` (`ref_not_found`).
+[Check one commit](../behaviors/sources.md#checking-a-commit) (default: the default branch's tip; `opts.ref` a commit-ish): that each `Reconciled` trailer names a declared source and an additional parent (or what a merged parent already stood at) that is in the repository, and that a merge did not drop a later reconcile from a merged parent. Returns `{ commit, sources, problems }`, `sources` each `{ name, description, ref, commit }`, `problems` each `{ source, code, message }` (codes `invalid`, `undeclared`, `not-a-parent`, `unreachable`, `unrecorded`); never throws for a problem it finds. A `ref` that does not resolve to a commit is `RefError` (`ref_not_found`).
 
 ### `repo.readReference(target, opts?)`
 
-Resolve one reference, `{ source?, sheet, key }`, at a tree (default: the default branch's tip; `opts.ref`) the way the reference pass does ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), and return `{ source, sheet, key, record }` (`source` `null` for a local sheet), or `null` when it does not resolve. A source-qualified target is read from the source as that tree pins it.
+Resolve one reference, `{ source?, sheet, key }`, at a tree (default: the default branch's tip; `opts.ref`) the way the reference pass does ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), and return `{ source, sheet, key, record }` (`source` `null` for a local sheet), or `null` when it does not resolve. A source-qualified target is read from the commit the source stands at for that commit (its nearest reconcile). `target` may include any part a declaration would fix; the result always spells out `source`, `sheet` and `key`.
 
 ### `repo.referenceUsage(target, opts?)`
 

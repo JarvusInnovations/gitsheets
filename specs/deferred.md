@@ -57,7 +57,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### References across repositories
 
 - **What:** A reference whose target sheet lives in another repository or a data submodule.
-- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative. A reference into another *branch* of the same repository is built, as a [named source](behaviors/sources.md) pinned by reconcile commits, which keep the source's objects reachable from the working branch; what stays deferred is a target whose objects this repository does not hold.
+- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative. A reference into another *branch* of the same repository is built, as a [named source](behaviors/sources.md) moved by reconcile commits, which keep the source's objects reachable from the working branch; what stays deferred is a target whose objects this repository does not hold.
 
 ### Reference checks on sync
 
