@@ -18,6 +18,7 @@
 - [infer](#infer) — scan records → starter JSON Schema
 - [migrate-config](#migrate-config) — pre-v1.0 fields → v1.0 schema
 - [merge](#merge-v28)
+- [reconcile, sources, follow, usage](#reconcile-sources-follow-usage) — named sources and reading through references
 - [Exit codes](#exit-codes)
 - [Error output](#error-output)
 
@@ -202,6 +203,17 @@ gitsheets merge <theirs> [--into <ours>] [--prefer ours|theirs] [--no-ff] [--mes
 (v2.19+) `--no-ff` always writes a merge commit, which carries `--message`, every `--trailer` (in order) and `--author-*`. A merge that would leave a reference dangling exits 22 with nothing written (`--dry-run` reports the same issues, exit 22).
 
 Sheet-aware merge: record files changed on both sides are field-merged and written canonically (no mixed serializations); non-record files merge as git would. Conflicts (field / delete-modify / blob) are listed on stderr and exit 1 with nothing written unless `--prefer` picks a side. `--dry-run` prints the merged tree hash and moves nothing. Prefer this over a plain `git merge` of a data repo — or run `gitsheets merge --install-driver` once per clone so `git merge` / `rebase` / `cherry-pick` do it: it sets the `merge.gitsheets.*` git-config keys and adds a `<root>/**/*<ext> merge=gitsheets` line per sheet to `.gitattributes` (idempotent; commit the file). Fresh clones need the config step again — put `--install-driver` in the project's setup script.
+
+### reconcile, sources, follow, usage
+
+```bash
+gitsheets reconcile crm=refs/remotes/origin/mirror/crm [billing=mirror/billing] [--allow-unresolved] [--message m]
+gitsheets sources [--check] [--ref <rev>]
+gitsheets follow <sheet> <path> <field> [--format json|toml]
+gitsheets usage <[source:]sheet> [--json]
+```
+
+`reconcile` makes one commit per call: each source commit as an extra parent, a `Reconciled: <source>=<id>` trailer per source, the pin in `.gitsheets/sources/<source>.toml`; prints the commit or `no change`. Refused (exit 22) when the new pin loses a record a working record references, unless `--allow-unresolved` (tolerated issues on stderr). `sources` lists `<name> <commit> [description]`; `--check` prints `<source>: <code>: <message>` per problem, exit 22. `follow` prints one JSON line `{ path, target, record }` per reference (exit 22 when one does not resolve). `usage` prints `total … unreferenced … once … multiple …` then the unreferenced and multiply-referenced keys.
 
 ## Exit codes
 

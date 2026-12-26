@@ -166,7 +166,7 @@ Notes:
 
 ## `[gitsheet.fields.<name>]`
 
-Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Two keys: `sort` (array order on write) and `reference` (the field names records of another sheet, checked at commit).
+Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Two keys: `sort` (array order on write) and `reference` (the field names records of another sheet, of one of several sheets, or of a sheet in a named source; checked at commit).
 
 ### `reference`
 
@@ -181,7 +181,25 @@ reference = { sheet = 'people' }                          # by key: the record p
 - A string or integer is one reference; an array is one per element; an absent field is none; `""` must resolve like any value.
 - Checked when a transaction commits, against the resulting tree: records it writes must resolve; a target it deletes, renames or re-identifies must not still be referenced. Failure: `ValidationError` code `reference_unresolved`, issues with `source: 'reference'`, `record`, `sheet`, `target`, `value`. No cascades: rewrite the referrers in the same transaction.
 - Untouched records are not checked, so references can be added over existing data; `sheet.checkRecords()` / `gitsheets check <sheet>` (no file) lists what dangles.
-- Never put a reference in `[gitsheet.schema]` — strict mode rejects unknown keywords. Merge, sync and plain `git commit` don't run the check.
+- Never put a reference in `[gitsheet.schema]` — strict mode rejects unknown keywords. `repo.merge` runs the check; sync and plain `git commit` don't.
+
+**Several possible targets** — never one field per possible parent, never an unchecked string like `"invoice:2026-014"`:
+
+```toml
+[gitsheet.fields.subject]
+reference = { targets = ['invoices', 'estimates'] }   # also '*' (any sheet), 'crm:accounts', 'crm:*'
+```
+
+The value is a table `{ sheet, key, source? }` (a list: an array of them, `[[links]]`): `subject = { sheet = "invoices", key = "2026-014" }`. Canonical TOML writes it as a sorted `[subject]` section. A disallowed sheet, a missing `key`, an unknown key: `reference_unresolved`.
+
+**Sources** — records on another branch (a mirror a sync tool maintains), never resolved by branch name:
+
+- Declared in `.gitsheets/sources/<name>.toml`: `[source]` with `commit` (the pin, a full id) and optional `description`. Name: letters, digits, `_ . -`.
+- Referenced as `reference = { source = 'crm', sheet = 'accounts' }` (bare key values) or via `targets = ['crm:accounts']` (tables with `source = "crm"`).
+- Resolved from the working commit only: pin → that commit's tree → its own `.gitsheets/<sheet>.toml` → key. Records added upstream after the pin don't resolve until a reconcile.
+- The pin moves only by a **reconcile**: `repo.reconcile({ crm: 'refs/remotes/origin/mirror/crm' })`, `transact({ reconcile: {...} }, …)`, `git sheet reconcile crm=<rev>`, `gitsheets-axi reconcile crm=<rev>`. One commit: source commit as extra parent + `Reconciled: crm=<id>` trailer + pin written. Writing the pin any other way is `reconcile_invalid`. Never merge the source's files into the working tree.
+- A reconcile whose new pin lost a referenced record is refused (`reference_unresolved`, naming the referrers); fix them in the same transaction, or `allowUnresolved: true` / `--allow-unresolved` to land it and get the issues back in `result.issues`.
+- `repo.checkSources()` / `git sheet sources --check` verifies trailers, parents and pins agree on any commit. Read through with `sheet.follow(path, field)` / `repo.readReference(...)` / `follow <sheet> <path> <field>`; prove coverage of a mirror with `repo.referenceUsage({ source, sheet })` / `usage crm:accounts` (unreferenced / once / multiple).
 
 ### `sort`
 

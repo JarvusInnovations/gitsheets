@@ -370,6 +370,27 @@ printf 'users/**/*.toml merge=gitsheets\n' >> .gitattributes
 
 The driver resolves the sheet owning `<path>` from HEAD's configs, field-merges the three files, and writes the canonical result over `<ours>` (exit 0). On a field conflict — or a path no sheet owns — it falls back to `git merge-file`, leaving git's usual markers, and exits 1.
 
+### `gitsheets reconcile <source>=<commit-ish>...`
+
+Move the pins of one or more [sources](references.md#references-into-a-source) in one reconcile commit: each source commit becomes an additional parent, a `Reconciled: <source>=<id>` trailer is added per source, and `.gitsheets/sources/<source>.toml` is written. Prints the commit, or `no change`. A reconcile whose new pin lost a record a working record still references exits 22 listing the referrers; `--allow-unresolved` commits anyway and lists them on stderr. Takes `--message` and the commit-shape flags.
+
+```bash
+gitsheets reconcile crm=refs/remotes/origin/mirror/crm
+gitsheets reconcile crm=4f1c2e0 billing=mirror/billing --allow-unresolved
+```
+
+### `gitsheets sources [--check]`
+
+List the declared sources at `--ref` (default: the default branch) as `<name> <commit> [description]`. `--check` checks that commit instead: every `Reconciled` trailer names a parent and matches the pin, every moved pin is recorded, every pinned commit is an ancestor; one `<source>: <code>: <message>` line per problem, exit 22 when there are any.
+
+### `gitsheets follow <sheet> <path> <field>`
+
+Read through the references the record at `<path>` holds in `<field>`, local or into a source: one JSON line `{ path, target, record }` per reference (`--format toml` prints each target record as TOML after a `# [source:]sheet/key` comment). Exit 22 when a reference does not resolve.
+
+### `gitsheets usage <[source:]sheet>`
+
+Which records of the target sheet the working records reference: `total … unreferenced … once … multiple …`, then `unreferenced <key>` and `multiple <key> <sheet>/<record>,…` lines. `--json` prints the whole object.
+
 ### `gitsheets contracts <subcommand>`
 
 Manage [schema contracts](contracts.md) — vendored, immutable JSON Schema documents that sheets declare via `implements` and that compose into write-time validation. All writes land under `.gitsheets/contracts/`; sheet configs are never rewritten by tooling.
