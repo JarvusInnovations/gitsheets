@@ -197,6 +197,26 @@ describe('POST /v0/records: direct writes', () => {
     expect(await fx.tip()).toBe(fx.seed);
   });
 
+  it('a reference into a named source validates through the pin, and its issue carries targetSource', async () => {
+    // A mirrored source on an unrelated branch, and a working sheet that refers into it.
+    await fx.repo.transact({ message: 'mirror', parent: null, branch: 'mirror/crm' }, async (tx) => {
+      tx.writeFile('.gitsheets/accounts.toml', "[gitsheet]\nroot = 'accounts'\npath = '${{ id }}'\n");
+      tx.writeFile('accounts/a1.toml', 'id = "a1"\n');
+    });
+    await fx.repo.transact({ message: 'visits', reconcile: { crm: 'mirror/crm' } }, async (tx) => {
+      tx.writeFile(
+        '.gitsheets/visits.toml',
+        "[gitsheet]\nroot = 'visits'\npath = '${{ id }}'\n\n[gitsheet.fields.account]\nreference = { source = 'crm', sheet = 'accounts' }\n\n[gitsheet.submissions]\nmode = 'direct'\n",
+      );
+    });
+    const before = await fx.tip();
+    const bad = expectProblem(await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'visits', record: { id: 'v1', account: 'a9' } }] }), 422, 'reference_unresolved');
+    expect(bad.issues[0]).toMatchObject({ source: 'reference', sheet: 'visits', record: 'v1', change: 0, target: 'accounts', targetSource: 'crm', value: 'a9' });
+    expect(await fx.tip()).toBe(before);
+    const ok = await post('/v0/records', { changes: [{ op: 'upsert', sheet: 'visits', record: { id: 'v1', account: 'a1' } }] });
+    expect(ok.statusCode, ok.body).toBeLessThan(300);
+  });
+
   it('a write of several changes names the change, sheet and record of each issue (§ Validation issues)', async () => {
     const two = {
       changes: [
