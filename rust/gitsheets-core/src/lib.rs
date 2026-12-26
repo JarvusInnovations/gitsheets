@@ -162,6 +162,8 @@ pub fn example_error(code: &str) -> Option<Error> {
         "sheet_derived" => Error::SheetDerived { message: msg },
         "trailer_invalid" => Error::TrailerInvalid { message: msg },
         "reconcile_invalid" => Error::ReconcileInvalid { message: msg },
+        "source_history_incomplete" => Error::SourceHistoryIncomplete { message: msg },
+        "source_objects_missing" => Error::SourceObjectsMissing { message: msg },
         "tip_mismatch" => Error::TipMismatch {
             message: msg,
             expected: "0000000000000000000000000000000000000001".into(),
@@ -252,6 +254,8 @@ mod tests {
             "contract_unsatisfied",
             "aggregation_failed",
             "reconcile_invalid",
+            "source_history_incomplete",
+            "source_objects_missing",
         ] {
             let err = example_error(code).expect("known code");
             assert_eq!(err.code(), code);

@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use holo_tree::{Context, MutableTree, ObjectId};
+use indexmap::IndexMap;
 
 use crate::canonical;
 use crate::codec;
@@ -350,6 +351,14 @@ fn held(record: &Value, d: &Decl) -> Vec<(Vec<String>, Held)> {
         match &d.kind {
             DeclKind::One { tgt, .. } => match Key::of(item) {
                 Some(k) => Held::Ok(tgt.clone(), k),
+                None if matches!(item, Value::Table(_)) => Held::Bad {
+                    tgt: tgt.clone(),
+                    value: "<table>".into(),
+                    message: format!(
+                        "this field names one fixed target ({}), so a reference is the key alone; this table does not match it",
+                        tgt.label()
+                    ),
+                },
                 None => Held::Bad {
                     tgt: tgt.clone(),
                     value: describe(item),
@@ -377,36 +386,64 @@ fn allowed_list(targets: &[TargetPattern]) -> String {
     targets.iter().map(TargetPattern::render).collect::<Vec<_>>().join(", ")
 }
 
-/// Read one reference table `{ sheet, key, source? }` against the allowed
-/// targets.
+/// The single source every target of a several-target declaration shares
+/// (`Some(None)`: all in this tree), or `None` when the targets span more
+/// than one place.
+fn shared_source(targets: &[TargetPattern]) -> Option<Option<String>> {
+    let first = targets.first()?.source.clone();
+    targets.iter().all(|t| t.source == first).then_some(first)
+}
+
+fn place(source: &Option<String>) -> String {
+    match source {
+        Some(s) => format!("source {s:?}"),
+        None => "this tree".to_string(),
+    }
+}
+
+/// Read one reference table against the allowed targets
+/// (`references.md` "One canonical form"): `{ sheet, key }` when every target
+/// is in one place, `{ source?, sheet, key }` (no `source`: this tree)
+/// otherwise.
 fn reference_table(item: &Value, targets: &[TargetPattern], d: &Decl) -> Held {
     let bad = |value: String, message: String| Held::Bad {
         tgt: d.default_target(),
         value,
         message,
     };
+    let shared = shared_source(targets);
+    let shape = if shared.is_some() { "{ sheet, key }" } else { "{ source, sheet, key } (no source: this tree)" };
     let Value::Table(t) = item else {
         return bad(
             describe(item),
-            format!(
-                "{} cannot name a record: a reference to one of several targets is a table {{ sheet, key, source? }}",
-                describe(item)
-            ),
+            format!("{} cannot name a record: a reference to one of several targets is a table {shape}", describe(item)),
         );
     };
     if let Some(other) = t.keys().find(|k| !matches!(k.as_str(), "sheet" | "key" | "source")) {
         return bad(
             String::from("<table>"),
-            format!("reference table has unknown key {other:?} (expected sheet, key and optionally source)"),
+            format!("reference table has unknown key {other:?} (expected {shape})"),
         );
     }
     let sheet = match t.get("sheet") {
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
         _ => return bad("<table>".into(), "reference table needs `sheet`, a non-empty string".into()),
     };
-    let src = match t.get("source") {
-        None => None,
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+    let src = match (t.get("source"), &shared) {
+        (None, Some(s)) => s.clone(),
+        (None, None) => None,
+        (Some(Value::String(given)), Some(s)) => {
+            let tgt = Tgt { source: Some(given.clone()), sheet };
+            return Held::Bad {
+                value: t.get("key").map(|k| Key::of(k).map(|k| k.render()).unwrap_or_else(|| describe(k))).unwrap_or_default(),
+                message: format!(
+                    "names source {given:?}, but every target of this field is in {}: a reference leaves `source` out",
+                    place(s)
+                ),
+                tgt,
+            };
+        }
+        (Some(Value::String(s)), None) if !s.is_empty() => Some(s.clone()),
         _ => return bad("<table>".into(), "reference table's `source` must be a non-empty string".into()),
     };
     let tgt = Tgt { source: src, sheet };
@@ -432,6 +469,143 @@ fn reference_table(item: &Value, targets: &[TargetPattern], d: &Decl) -> Held {
         };
     }
     Held::Ok(tgt, key)
+}
+
+// ── the canonical form ───────────────────────────────────────────────────────
+
+/// Read one stored or given reference value leniently: any form whose fixed
+/// parts (those the declaration leaves no choice in) match. Returns the full
+/// target and the key value as given; `None` when the value names nothing
+/// under `d`.
+fn decode_lenient(d: &Decl, item: &Value) -> Option<(Tgt, Value)> {
+    let table_parts = |t: &IndexMap<String, Value>| -> Option<(Option<String>, Option<String>, Value)> {
+        if t.keys().any(|k| !matches!(k.as_str(), "sheet" | "key" | "source")) {
+            return None;
+        }
+        let key = t.get("key").filter(|k| Key::of(k).is_some())?.clone();
+        let sheet = match t.get("sheet") {
+            None => None,
+            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+            _ => return None,
+        };
+        let source = match t.get("source") {
+            None => None,
+            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+            _ => return None,
+        };
+        Some((sheet, source, key))
+    };
+    match &d.kind {
+        DeclKind::One { tgt, .. } => match item {
+            Value::Table(t) => {
+                let (sheet, source, key) = table_parts(t)?;
+                let sheet_ok = sheet.as_ref().is_none_or(|s| *s == tgt.sheet);
+                let source_ok = source.is_none() || source == tgt.source;
+                (sheet_ok && source_ok).then(|| (tgt.clone(), key))
+            }
+            v if Key::of(v).is_some() => Some((tgt.clone(), v.clone())),
+            _ => None,
+        },
+        DeclKind::Many { targets } => {
+            let Value::Table(t) = item else { return None };
+            let (sheet, source, key) = table_parts(t)?;
+            let sheet = sheet?;
+            let source = match shared_source(targets) {
+                Some(shared) => match source {
+                    None => shared,
+                    Some(s) if Some(&s) == shared.as_ref() => shared,
+                    Some(_) => return None,
+                },
+                None => source,
+            };
+            Some((Tgt { source, sheet }, key))
+        }
+    }
+}
+
+/// The canonical value of a reference to `tgt` under `d`: the bare key when
+/// the declaration fixes source and sheet; `{ sheet, key }` when every
+/// target is in one place; `{ source, sheet, key }` (`source` left out for
+/// this tree) otherwise.
+fn encode(d: &Decl, tgt: &Tgt, key: &Value) -> Value {
+    match &d.kind {
+        DeclKind::One { .. } => key.clone(),
+        DeclKind::Many { targets } => {
+            let mut t = IndexMap::new();
+            t.insert("key".to_string(), key.clone());
+            t.insert("sheet".to_string(), Value::String(tgt.sheet.clone()));
+            if shared_source(targets).is_none() {
+                if let Some(s) = &tgt.source {
+                    t.insert("source".to_string(), Value::String(s.clone()));
+                }
+            }
+            Value::Table(t)
+        }
+    }
+}
+
+/// Map every reference value of `record` through `f` (a value or each array
+/// element), keeping anything `f` returns `None` for.
+fn map_references(config: &SheetConfig, record: &Value, mut f: impl FnMut(&Decl, &Value) -> Option<Value>) -> Value {
+    let Value::Table(t) = record else { return record.clone() };
+    let mut out = t.clone();
+    for d in decls_of(config) {
+        let Some(v) = t.get(&d.field) else { continue };
+        let mapped = match v {
+            Value::Array(items) => Value::Array(items.iter().map(|i| f(&d, i).unwrap_or_else(|| i.clone())).collect()),
+            other => f(&d, other).unwrap_or_else(|| other.clone()),
+        };
+        out.insert(d.field.clone(), mapped);
+    }
+    Value::Table(out)
+}
+
+/// Bring a record's reference values to their canonical form under
+/// `config`: a part the declaration fixes is dropped when it matches, so
+/// `{ source = "crm", sheet = "accounts", key = "a1" }` written to a field
+/// fixed on `crm:accounts` is stored as `"a1"`. A value whose fixed parts do
+/// not match is left as given, for the reference pass to refuse.
+pub fn normalize_references(config: &SheetConfig, record: &Value) -> Value {
+    map_references(config, record, |d, item| {
+        let (tgt, key) = decode_lenient(d, item)?;
+        Some(encode(d, &tgt, &key))
+    })
+}
+
+/// Re-encode a record's references written for `old` (the field's previous
+/// declaration) in the canonical form of `new`: each value is read with the
+/// old declaration's meaning and written as the new one stores that target.
+/// A value the new declaration cannot name is left as it was
+/// (`references.md` "Changing a declaration").
+pub fn migrate_references(old: &SheetConfig, new: &SheetConfig, record: &Value) -> Value {
+    let old_decls: HashMap<String, Decl> = decls_of(old).into_iter().map(|d| (d.field.clone(), d)).collect();
+    map_references(new, record, |d, item| {
+        let (tgt, key) = match old_decls.get(&d.field) {
+            Some(od) => decode_lenient(od, item)?,
+            None => decode_lenient(d, item)?,
+        };
+        d.may_name(&tgt).then(|| encode(d, &tgt, &key))
+    })
+}
+
+/// Whether `rec`'s value for `d.field` is in the canonical form of the
+/// field's previous declaration `od` and is not the canonical form of the
+/// same target under `d` (a record a declaration change left behind: it
+/// reads differently, not at all, or with a part `d` now fixes).
+fn written_for_previous(od: &Decl, d: &Decl, rec: &Value) -> bool {
+    let Value::Table(t) = rec else { return false };
+    let Some(v) = t.get(&d.field) else { return false };
+    let items: Vec<&Value> = match v {
+        Value::Array(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    items.iter().any(|item| match decode_lenient(od, item) {
+        Some((tgt, key)) if encode(od, &tgt, &key) == **item => match decode_lenient(d, item) {
+            Some((now, k)) => now != tgt || encode(d, &now, &k) != **item,
+            None => true,
+        },
+        _ => false,
+    })
 }
 
 fn describe(v: &Value) -> String {
@@ -466,6 +640,9 @@ type Resolved<T> = std::result::Result<T, String>;
 /// life of the resolver (one pass).
 struct Resolver<'a> {
     local: Option<&'a BTreeMap<String, SheetInfo>>,
+    /// The commit each source stands at, walked lazily: a source is resolved
+    /// only when a reference into it is checked or read.
+    pins: &'a mut source::Pins,
     open_root: String,
     tree_id: ObjectId,
     tree: MutableTree,
@@ -480,9 +657,10 @@ struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(local: Option<&'a BTreeMap<String, SheetInfo>>, tree: ObjectId, open_root: &str) -> Self {
+    fn new(local: Option<&'a BTreeMap<String, SheetInfo>>, pins: &'a mut source::Pins, tree: ObjectId, open_root: &str) -> Self {
         Resolver {
             local,
+            pins,
             open_root: open_root.to_string(),
             tree_id: tree,
             tree: MutableTree::new(tree),
@@ -500,20 +678,19 @@ impl<'a> Resolver<'a> {
                     "source {name:?} is not declared in this tree (no {})",
                     source::source_path(&self.open_root, name)
                 )),
-                Some(decl) => match record::parse_object_id(&decl.commit)
-                    .ok()
-                    .and_then(|id| source::commit_tree(ctx.repo, id))
-                {
-                    None => Err(format!(
-                        "source {name:?} pins commit {}, which is not in this repository",
-                        decl.commit
+                Some(_) => match self.pins.get(ctx.repo, name)? {
+                    source::Pin::Never => Err(format!(
+                        "source {name:?} has not been reconciled at this commit (no Reconciled trailer for it on the first-parent history)"
                     )),
-                    Some(tree_id) => Ok(SourceState {
-                        pin: decl.commit,
-                        tree_id,
-                        tree: MutableTree::new(tree_id),
-                        sheets: HashMap::new(),
-                    }),
+                    source::Pin::At(id) => {
+                        let tree_id = source::pinned_tree(ctx.repo, name, id)?;
+                        Ok(SourceState {
+                            pin: id.to_string(),
+                            tree_id,
+                            tree: MutableTree::new(tree_id),
+                            sheets: HashMap::new(),
+                        })
+                    }
                 },
             };
             self.sources.insert(name.to_string(), state);
@@ -557,7 +734,7 @@ impl<'a> Resolver<'a> {
                 let pin = short(&state.pin).to_string();
                 Ok(state.sheets[&tgt.sheet]
                     .clone()
-                    .ok_or_else(|| format!("source {src:?} has no sheet {:?} at the pinned commit {pin}", tgt.sheet)))
+                    .ok_or_else(|| format!("source {src:?} has no sheet {:?} at the reconciled commit {pin}", tgt.sheet)))
             }
         }
     }
@@ -619,7 +796,7 @@ impl<'a> Resolver<'a> {
     fn pin_note(&self, tgt: &Tgt) -> String {
         match &tgt.source {
             Some(src) => match self.sources.get(src) {
-                Some(Ok(s)) => format!(" at the pinned commit {}", short(&s.pin)),
+                Some(Ok(s)) => format!(" at the reconciled commit {}", short(&s.pin)),
                 _ => String::new(),
             },
             None => String::new(),
@@ -728,10 +905,34 @@ fn check_record(
     written: bool,
     issues: &mut Vec<Found>,
 ) -> Result<()> {
+    check_record_skipping(ctx, resolver, sheet_name, decls, record_path, rec, written, issues, None)
+}
+
+/// A source reference held, unchanged, by the record's previous version.
+type Prior = HashSet<(String, Tgt, Key)>;
+
+/// [`check_record`], leaving out source references in `skip` (held by the
+/// record's previous version, into a source this commit does not move: valid
+/// at the parent, so nothing new to prove and nothing to resolve).
+#[allow(clippy::too_many_arguments)]
+fn check_record_skipping(
+    ctx: &Context<'_>,
+    resolver: &mut Resolver<'_>,
+    sheet_name: &str,
+    decls: &[Decl],
+    record_path: &str,
+    rec: &Value,
+    written: bool,
+    issues: &mut Vec<Found>,
+    skip: Option<&Prior>,
+) -> Result<()> {
     for d in decls {
         for (path, h) in held(rec, d) {
             match h {
                 Held::Ok(tgt, key) => {
+                    if tgt.source.is_some() && skip.is_some_and(|p| p.contains(&(d.field.clone(), tgt.clone(), key.clone()))) {
+                        continue;
+                    }
                     let tf = d.target_field();
                     match resolver.resolves(ctx, &tgt, tf, &key)? {
                         Ok(true) => {}
@@ -953,6 +1154,8 @@ pub fn run_pass(
     new: ObjectId,
     open_root: &str,
     tolerate: &[String],
+    old_pins: &mut source::Pins,
+    new_pins: &mut source::Pins,
 ) -> Result<Vec<ValidationIssue>> {
     let mut new_tree = MutableTree::new(new);
     let Some(sheets) = load_sheets(ctx, &mut new_tree, open_root)? else {
@@ -968,36 +1171,29 @@ pub fn run_pass(
         Ok(config_blob(ctx, o, &info.config_path)? != config_blob(ctx, new, &info.config_path)?)
     };
 
-    // Moved pins: source → (old pinned tree, new pinned tree). A source whose
-    // file was removed, or whose pinned tree cannot be read on either side,
-    // is lost: every referrer that may name it is checked in full.
+    // Sources this commit moves (a reconcile, a merge) and those whose
+    // declaration it removes. Only these are resolved up front; everything
+    // else is resolved when a reference that needs it is checked.
+    let moving: HashSet<String> = new_pins.moved().into_iter().map(|(n, _)| n).collect();
     let mut moved: BTreeMap<String, (ObjectId, ObjectId)> = BTreeMap::new();
     let mut lost: BTreeSet<String> = BTreeSet::new();
     if let Some(o) = old {
-        let tree_of = |pin: &Option<String>| {
-            pin.as_deref()
-                .and_then(|p| record::parse_object_id(p).ok())
-                .and_then(|id| source::commit_tree(ctx.repo, id))
-        };
-        for change in source::pin_changes(ctx, Some(o), new, open_root)? {
-            match (&change.old, &change.new) {
-                (Some(_), None) => {
-                    lost.insert(change.name.clone());
+        let old_names = source::source_names(ctx, &mut MutableTree::new(o), open_root)?;
+        let new_names = source::source_names(ctx, &mut new_tree, open_root)?;
+        lost.extend(old_names.iter().filter(|n| !new_names.contains(n)).cloned());
+        for (name, b) in new_pins.moved() {
+            if !new_names.contains(&name) {
+                continue;
+            }
+            if let source::Pin::At(a) = old_pins.get(ctx.repo, &name)? {
+                if a != b {
+                    moved.insert(name.clone(), (source::pinned_tree(ctx.repo, &name, a)?, source::pinned_tree(ctx.repo, &name, b)?));
                 }
-                (Some(_), Some(_)) => match (tree_of(&change.old), tree_of(&change.new)) {
-                    (Some(a), Some(b)) => {
-                        moved.insert(change.name.clone(), (a, b));
-                    }
-                    _ => {
-                        lost.insert(change.name.clone());
-                    }
-                },
-                _ => {}
             }
         }
     }
 
-    let mut resolver = Resolver::new(Some(&sheets), new, open_root);
+    let mut resolver = Resolver::new(Some(&sheets), new_pins, new, open_root);
     let mut issues: Vec<Found> = Vec::new();
     // Referrer → records this transaction wrote.
     let mut written: HashMap<String, HashSet<String>> = HashMap::new();
@@ -1064,21 +1260,68 @@ pub fn run_pass(
             Some(o) => changed_records(ctx, o, new, info, true)?.into_iter().collect(),
             None => HashSet::new(),
         };
-        if full || old.is_none() {
-            for (rel, text) in record::list_record_texts(ctx, &mut new_tree, &info.base, info.ext)? {
-                let rec = codec::parse_header_only(&text, &info.format)?;
-                let w = old.is_none() || done.contains(&rel);
-                check_record(ctx, &mut resolver, name, &info.refs, &rel, &rec, w, &mut issues)?;
+        // A changed declaration: the previous one, to tell records it left
+        // behind (stored in its canonical form) from ones that are wrong.
+        let previous: HashMap<String, Decl> = match old {
+            Some(o) if local_config_changed(info)? => match read_config(ctx, &mut MutableTree::new(o), &info.config_path)? {
+                Some(Ok(cfg)) => decls_of(&cfg).into_iter().map(|d| (d.field.clone(), d)).collect(),
+                _ => HashMap::new(),
+            },
+            _ => HashMap::new(),
+        };
+        let check_one = |resolver: &mut Resolver<'_>, rel: &str, rec: &Value, w: bool, skip: Option<&Prior>, issues: &mut Vec<Found>| -> Result<()> {
+            let mut decls: Vec<Decl> = Vec::new();
+            for d in &info.refs {
+                // A record this commit wrote is read with the new declaration;
+                // one it did not is held in the form the old one gave it.
+                match previous.get(&d.field) {
+                    Some(od) if !w && written_for_previous(od, d, rec) => {
+                        let message = format!(
+                            "stored in the form of this field's previous declaration, which the new one reads differently; rewrite the sheet's references with the new declaration in the same commit (git sheet migrate-references {name} <config>, or sheet.migrateReferences)"
+                        );
+                        let tgt = d.default_target();
+                        issues.push((issue(name, rel, &tgt, vec![d.field.clone()], String::from("<previous form>"), message), w));
+                    }
+                    _ => decls.push(d.clone()),
+                }
             }
-            full_checked.insert((*name).clone());
-        } else {
+            check_record_skipping(ctx, resolver, name, &decls, rel, rec, w, issues, skip)
+        };
+        let partial_against = if full { None } else { old };
+        if let Some(o) = partial_against {
+            // Source references the previous versions held — of the records
+            // written, and of any the commit removed or moved away — need no
+            // resolving when their source does not move.
+            let mut prior: Prior = HashSet::new();
+            let mut old_side = MutableTree::new(o);
+            let mut previous_paths: Vec<String> = done.iter().cloned().collect();
+            previous_paths.extend(changed_records(ctx, o, new, info, false)?);
+            for rel in previous_paths {
+                let Some(rec) = read_header(ctx, &mut old_side, info, &rel)? else { continue };
+                for d in &info.refs {
+                    for (_, h) in held(&rec, d) {
+                        if let Held::Ok(tgt, key) = h {
+                            if tgt.source.as_ref().is_some_and(|s| !moving.contains(s)) {
+                                prior.insert((d.field.clone(), tgt, key));
+                            }
+                        }
+                    }
+                }
+            }
             let mut sorted: Vec<&String> = done.iter().collect();
             sorted.sort();
             for rel in sorted {
                 if let Some(rec) = read_header(ctx, &mut new_tree, info, rel)? {
-                    check_record(ctx, &mut resolver, name, &info.refs, rel, &rec, true, &mut issues)?;
+                    check_one(&mut resolver, rel, &rec, true, Some(&prior), &mut issues)?;
                 }
             }
+        } else {
+            for (rel, text) in record::list_record_texts(ctx, &mut new_tree, &info.base, info.ext)? {
+                let rec = codec::parse_header_only(&text, &info.format)?;
+                let w = old.is_none() || done.contains(&rel);
+                check_one(&mut resolver, &rel, &rec, w, None, &mut issues)?;
+            }
+            full_checked.insert((*name).clone());
         }
         written.insert((*name).clone(), done);
     }
@@ -1207,7 +1450,7 @@ pub fn run_pass(
                                     how(tf.as_deref())
                                 ),
                                 Some(src) => format!(
-                                    "{value:?} is still referenced; the {} record it named ({}) is gone at the new pin of source {src:?}",
+                                    "{value:?} is still referenced; the {} record it named ({}) is gone at the commit source {src:?} is reconciled to now",
                                     tgt.label(),
                                     how(tf.as_deref())
                                 ),
@@ -1259,6 +1502,7 @@ pub fn check_records(
     tree: &mut MutableTree,
     sheet: &Sheet,
     open_root: &str,
+    pins: &mut source::Pins,
 ) -> Result<Vec<ValidationIssue>> {
     let mut issues = Vec::new();
     let ext = if sheet.rollup.is_some() { ROLLUP_EXTENSION } else { sheet.config.format.extension() };
@@ -1268,7 +1512,7 @@ pub fn check_records(
     let mut scan = MutableTree::new(tree_id);
     let sheets = load_sheets(ctx, &mut scan, open_root)?;
     let decls = decls_of(&sheet.config);
-    let mut resolver = sheets.as_ref().map(|s| Resolver::new(Some(s), tree_id, open_root));
+    let mut resolver = sheets.as_ref().map(|s| Resolver::new(Some(s), pins, tree_id, open_root));
 
     let mut found: Vec<Found> = Vec::new();
     for (rel, text) in texts {
@@ -1302,6 +1546,47 @@ pub fn check_records(
     Ok(issues)
 }
 
+// ── changing a declaration ───────────────────────────────────────────────────
+
+/// Rewrite every record of `sheet` in `tree` whose references were written
+/// for `previous` (the sheet's config before a declaration change) into the
+/// canonical form of the sheet's current declaration
+/// (`references.md` "Changing a declaration"). Returns the paths rewritten,
+/// sorted. Writes into `tree` only; the caller commits.
+pub fn migrate_sheet_references(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    sheet: &mut Sheet,
+    previous: &SheetConfig,
+) -> Result<Vec<String>> {
+    let ext = sheet.config.format.extension();
+    let base = sheet.base.clone();
+    let mut out = Vec::new();
+    for (rel, text) in record::list_record_texts(ctx, tree, &base, ext)? {
+        let rec = codec::parse(&text, &sheet.config.format)?;
+        let migrated = migrate_references(previous, &sheet.config, &rec);
+        let normalized = sheet.normalize_record(&migrated)?;
+        let next = codec::serialize(&normalized, &sheet.config.format)?;
+        if next != text {
+            tree.write_child(ctx, &format!("{}{ext}", join_path(&[&base, &rel])), &next)
+                .map_err(record::map_ht)?;
+            out.push(rel);
+        }
+    }
+    Ok(out)
+}
+
+/// The sheet config at `config_path` in the tree `tree` (`config_missing`
+/// when absent).
+pub fn config_at(ctx: &Context<'_>, tree: ObjectId, config_path: &str) -> Result<SheetConfig> {
+    match read_config(ctx, &mut MutableTree::new(tree), config_path)? {
+        Some(c) => c,
+        None => Err(Error::ConfigMissing {
+            message: format!("no sheet config at {config_path} in tree {tree}"),
+        }),
+    }
+}
+
 // ── reading through a reference ──────────────────────────────────────────────
 
 /// One reference read through (`references.md` "Reading through a
@@ -1328,6 +1613,7 @@ pub fn follow(
     open_root: &str,
     rel: &str,
     field: &str,
+    pins: &mut source::Pins,
 ) -> Result<Vec<Followed>> {
     let Some(r) = sheet.config.fields.get(field).and_then(|f| f.reference.as_ref()) else {
         return Err(Error::ConfigInvalid {
@@ -1351,7 +1637,7 @@ pub fn follow(
     let rec = codec::parse_header_only(&text, &sheet.config.format)?;
 
     let tree_id = tree.write(ctx).map_err(record::map_ht)?;
-    let mut resolver = Resolver::new(None, tree_id, open_root);
+    let mut resolver = Resolver::new(None, pins, tree_id, open_root);
     let mut out = Vec::new();
     for (path, h) in held(&rec, &d) {
         let followed = match h {
@@ -1396,9 +1682,10 @@ pub fn read_reference(
     source: Option<&str>,
     sheet: &str,
     key: &str,
+    pins: &mut source::Pins,
 ) -> Result<Option<Value>> {
     let tree_id = tree.write(ctx).map_err(record::map_ht)?;
-    let mut resolver = Resolver::new(None, tree_id, open_root);
+    let mut resolver = Resolver::new(None, pins, tree_id, open_root);
     let tgt = Tgt {
         source: source.map(str::to_string),
         sheet: sheet.to_string(),
@@ -1454,11 +1741,12 @@ pub fn usage(
     open_root: &str,
     source: Option<&str>,
     sheet: &str,
+    pins: &mut source::Pins,
 ) -> Result<Usage> {
     let tree_id = tree.write(ctx).map_err(record::map_ht)?;
     let mut scan = MutableTree::new(tree_id);
     let sheets = load_sheets(ctx, &mut scan, open_root)?;
-    let mut resolver = Resolver::new(sheets.as_ref(), tree_id, open_root);
+    let mut resolver = Resolver::new(sheets.as_ref(), pins, tree_id, open_root);
     let tgt = Tgt {
         source: source.map(str::to_string),
         sheet: sheet.to_string(),
