@@ -106,6 +106,12 @@ export function translateError(error: unknown): AxiError {
     return new AxiError(error.message, 'TRAILER_INVALID', ["Trailers are 'Key: value' with an HTTP-header-style key and a one-line value"]);
   }
 
+  if (error instanceof TransactionError && error.code === 'reconcile_invalid') {
+    return new AxiError(error.message, 'RECONCILE_INVALID', [
+      'Move a pin only with `gitsheets-axi reconcile <source>=<commit-ish>`; a source name is letters, digits, `_`, `.`, `-`',
+    ]);
+  }
+
   if (error instanceof TransactionError && error.code === 'tip_mismatch') {
     return new AxiError(
       `${error.message} (expected ${error.expected ?? '?'}, actual ${error.actual ?? 'none'})`,
