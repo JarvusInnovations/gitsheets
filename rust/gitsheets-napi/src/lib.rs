@@ -363,6 +363,9 @@ pub struct JsValidationIssue {
     /// the referring sheet, the target sheet, and the unresolved value.
     pub sheet: Option<String>,
     pub target: Option<String>,
+    /// The target's source, for a reference into a named source
+    /// (specs/behaviors/sources.md).
+    pub target_source: Option<String>,
     pub value: Option<String>,
 }
 
@@ -379,6 +382,7 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         record: issue.record,
         sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
         target: issue.reference.as_ref().map(|r| r.target.clone()),
+        target_source: issue.reference.as_ref().and_then(|r| r.target_source.clone()),
         value: issue.reference.map(|r| r.value),
     }
 }
@@ -1845,6 +1849,9 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
             if let Some(r) = &issue.reference {
                 io.set_named_property("sheet", env.create_string(&r.sheet)?)?;
                 io.set_named_property("target", env.create_string(&r.target)?)?;
+                if let Some(src) = &r.target_source {
+                    io.set_named_property("targetSource", env.create_string(src)?)?;
+                }
                 io.set_named_property("value", env.create_string(&r.value)?)?;
             }
             arr.set_element(i as u32, io)?;
@@ -1940,6 +1947,19 @@ pub struct JsTransactionOptions {
     pub replace: Option<String>,
     /// Commit even when nothing changed.
     pub allow_empty: Option<bool>,
+    /// Reconcile these sources, in order (specs/behaviors/sources.md).
+    pub reconcile: Option<Vec<JsReconcile>>,
+    /// With `reconcile`: land the commit when moving a pin loses records that
+    /// unwritten working records still reference; the issues come back in
+    /// the result's `issues`.
+    pub allow_unresolved: Option<bool>,
+}
+
+/// One source a transaction reconciles: its name and a commit-ish.
+#[napi(object)]
+pub struct JsReconcile {
+    pub source: String,
+    pub commit: String,
 }
 
 /// The outcome of [`CoreTransaction::finalize`]. A no-op (no mutation, or the
@@ -1951,6 +1971,9 @@ pub struct JsTransactionResult {
     pub ref_name: Option<String>,
     pub parent_commit_hash: Option<String>,
     pub replaced_commit_hash: Option<String>,
+    /// A reconcile with `allowUnresolved`: the reference issues the commit
+    /// landed with; empty otherwise.
+    pub issues: Vec<JsValidationIssue>,
 }
 
 /// The outcome of [`CoreTransaction::stage_upsert`].
@@ -2020,6 +2043,13 @@ impl CoreTransaction {
             also_parents: opts.also_parents,
             replace: opts.replace,
             allow_empty: opts.allow_empty.unwrap_or(false),
+            reconcile: opts
+                .reconcile
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| (r.source, r.commit))
+                .collect(),
+            allow_unresolved: opts.allow_unresolved.unwrap_or(false),
         };
         match Transaction::begin(&git_dir, core_opts) {
             Ok(tx) => Ok(CoreTransaction {
@@ -2705,7 +2735,34 @@ impl CoreTransaction {
                 ref_name: r.ref_name,
                 parent_commit_hash: r.parent_commit_hash,
                 replaced_commit_hash: r.replaced_commit_hash,
+                issues: r.issues.into_iter().map(issue_to_js).collect(),
             }),
+            Err(err) => Err(raise_core_error(&env, &err)),
+        }
+    }
+
+    /// Read through the references an opened sheet's record holds in
+    /// `field`, against this transaction's tree
+    /// (specs/behaviors/references.md "Reading through a reference").
+    #[napi]
+    pub fn follow_reference(
+        &mut self,
+        env: Env,
+        name: String,
+        open_root: String,
+        path: String,
+        field: String,
+    ) -> Result<Vec<JsFollowed>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        match gitsheets_core::reference::follow(&ctx, tree, sheet, &open_root, &path, &field) {
+            Ok(list) => Ok(list.into_iter().map(followed_to_js).collect()),
             Err(err) => Err(raise_core_error(&env, &err)),
         }
     }
@@ -2928,6 +2985,191 @@ pub fn check_records(
     let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
     match gitsheets_core::reference::check_records(&ctx, &mut tree, &sheet, &open_root) {
         Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+// ── sources and reading through references (specs/behaviors/sources.md) ───────
+
+/// One declared source.
+#[napi(object)]
+pub struct JsSource {
+    pub name: String,
+    pub description: Option<String>,
+    pub commit: String,
+}
+
+/// One problem `checkSources` found.
+#[napi(object)]
+pub struct JsSourceProblem {
+    pub source: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// What `checkSources` reports for one commit.
+#[napi(object)]
+pub struct JsSourceReport {
+    pub commit: String,
+    pub sources: Vec<JsSource>,
+    pub problems: Vec<JsSourceProblem>,
+}
+
+/// One reference read through.
+#[napi(object)]
+pub struct JsFollowed {
+    pub path: Vec<String>,
+    pub source: Option<String>,
+    pub sheet: String,
+    pub key: String,
+    pub record: Option<JsValue>,
+    pub problem: Option<String>,
+}
+
+fn followed_to_js(f: gitsheets_core::reference::Followed) -> JsFollowed {
+    JsFollowed {
+        path: f.path,
+        source: f.source,
+        sheet: f.sheet,
+        key: f.key,
+        record: f.record.map(JsValue),
+        problem: f.problem,
+    }
+}
+
+/// One reference that names a target key.
+#[napi(object)]
+pub struct JsReferenceHolder {
+    pub sheet: String,
+    pub record: String,
+    pub path: Vec<String>,
+}
+
+/// One target key and the references that name it.
+#[napi(object)]
+pub struct JsUsageEntry {
+    pub key: String,
+    pub by: Vec<JsReferenceHolder>,
+}
+
+fn source_to_js(d: gitsheets_core::source::SourceDecl) -> JsSource {
+    JsSource {
+        name: d.name,
+        description: d.description,
+        commit: d.commit,
+    }
+}
+
+/// The sources declared at `treeRef` (`repo.sources`).
+#[napi]
+pub fn list_sources(env: Env, git_dir: String, tree_ref: String, open_root: String) -> Result<Vec<JsSource>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    match gitsheets_core::source::list_sources(&ctx, &mut tree, &open_root) {
+        Ok(list) => Ok(list.into_iter().map(source_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Check one commit's reconcile records (`repo.checkSources`).
+#[napi]
+pub fn check_sources(env: Env, git_dir: String, rev: String, open_root: String) -> Result<JsSourceReport> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    match gitsheets_core::source::check_commit(&repo, &rev, &open_root) {
+        Ok(r) => Ok(JsSourceReport {
+            commit: r.commit,
+            sources: r.sources.into_iter().map(source_to_js).collect(),
+            problems: r
+                .problems
+                .into_iter()
+                .map(|p| JsSourceProblem {
+                    source: p.source,
+                    code: p.code,
+                    message: p.message,
+                })
+                .collect(),
+        }),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Read through the references a record holds in `field`, at `treeRef`
+/// (`sheet.follow`).
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn follow_reference(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+    path: String,
+    field: String,
+) -> Result<Vec<JsFollowed>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    match gitsheets_core::reference::follow(&ctx, &mut tree, &sheet, &open_root, &path, &field) {
+        Ok(list) => Ok(list.into_iter().map(followed_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Resolve one reference `{ source?, sheet, key }` at `treeRef` and read the
+/// record it names, or `null` (`repo.readReference`).
+#[napi]
+pub fn read_reference(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    open_root: String,
+    source: Option<String>,
+    sheet: String,
+    key: String,
+) -> Result<Option<JsValue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    match gitsheets_core::reference::read_reference(&ctx, &mut tree, &open_root, source.as_deref(), &sheet, &key) {
+        Ok(r) => Ok(r.map(JsValue)),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Every key of a target sheet with the references that name it
+/// (`repo.referenceUsage`), sorted by key.
+#[napi]
+pub fn reference_usage(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    open_root: String,
+    source: Option<String>,
+    sheet: String,
+) -> Result<Vec<JsUsageEntry>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    match gitsheets_core::reference::usage(&ctx, &mut tree, &open_root, source.as_deref(), &sheet) {
+        Ok(u) => Ok(u
+            .keys
+            .into_iter()
+            .map(|(key, holders)| JsUsageEntry {
+                key,
+                by: holders
+                    .into_iter()
+                    .map(|h| JsReferenceHolder {
+                        sheet: h.sheet,
+                        record: h.record,
+                        path: h.path,
+                    })
+                    .collect(),
+            })
+            .collect()),
         Err(err) => Err(raise_core_error(&env, &err)),
     }
 }
