@@ -17,9 +17,14 @@ The **specops** skill carries the full methodology — invoke it (the skill trig
   `docs(specs):` commits and the plan (draft PR is fine), add the implementation on the same
   branch, and merge only when the plan is complete. The one exception is a draft planning PR
   for a whole design arc, which merges with its plan set and is then drained promptly.
+- **Write down the options you weigh.** When planning weighs real alternatives, draft a
+  decision record in `specs/decisions/` during that conversation, before the spec change,
+  and have the human review it. It holds the reasoning and the rejected options; the spec
+  holds the rule. Read a rule's linked record before proposing to change the rule. No
+  real alternative, no record.
 - **`plans/` is the planning system — not your built-in plan mode.** Every chunk of work
   lands as a file in `plans/` that freezes to `done` as the durable record of what got
-  built. One feature branch carries spec → plan → code → closeout and merges with the plan
+  built. One feature branch carries decision record → spec → plan → code → closeout and merges with the plan
   complete; the issue tracker, not `plans/`, is the backlog. Don't let an ephemeral plan
   substitute for a plan file, and don't skip it for "small" changes. (Classic trap: an
   ad-hoc plan of "write spec X, then build it" that ends with neither a reviewed spec nor a
@@ -43,6 +48,7 @@ Start at [specs/README.md](specs/README.md). The spec index:
 - [specs/deferred.md](specs/deferred.md) — features intentionally out of scope for v1.0 (do NOT silently implement these)
 - [specs/api/](specs/api/) — per-symbol API contracts (Repository, Sheet, Transaction, Store, Errors, CLI)
 - [specs/behaviors/](specs/behaviors/) — cross-cutting rules (path templates, validation, normalization, transactions, freshness, default branch / submodule mode, indexing, aggregation, rollups, merge, push sync, attachments, patch semantics, contracts, references, geometry)
+- [specs/decisions/](specs/decisions/) — decision records: the options weighed for a choice and why the others lost (reasoning only; the specs say what is true). List them with `.claude/skills/specops/scripts/specops decisions`
 
 Plans live in [plans/](plans/) — see [plans/README.md](plans/README.md).
 
