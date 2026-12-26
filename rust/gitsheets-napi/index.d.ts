@@ -437,14 +437,23 @@ export interface JsTransactionOptions {
   /** Reconcile these sources, in order (specs/behaviors/sources.md). */
   reconcile?: Array<JsReconcile>
   /**
-   * With `reconcile`: land the commit when moving a pin loses records that
+   * With `reconcile`: land the commit when moving a source loses records that
    * unwritten working records still reference; the issues come back in
    * the result's `issues`.
    */
   allowUnresolved?: boolean
 }
-/** One source a transaction reconciles: its name and a commit-ish. */
+/**
+ * One source a transaction reconciles: its name and, optionally, the
+ * commit-ish to reconcile to (default: its declared ref's commit now; for an
+ * undeclared source, the ref to declare it with).
+ */
 export interface JsReconcile {
+  source: string
+  commit?: string
+}
+/** A source a commit moved, and the commit it now stands at. */
+export interface JsReconciled {
   source: string
   commit: string
 }
@@ -463,6 +472,8 @@ export interface JsTransactionResult {
    * landed with; empty otherwise.
    */
   issues: Array<JsValidationIssue>
+  /** The sources the commit moved. */
+  reconciled: Array<JsReconciled>
 }
 /** The outcome of [`CoreTransaction::stage_upsert`]. */
 export interface JsStageOutcome {
@@ -538,12 +549,16 @@ export declare function sheetGeometry(gitDir: string, treeRef: string, name: str
  * The whole-sheet check (schema + references) at `treeRef` — `git sheet
  * check <sheet>` / `sheet.checkRecords()`. Writes nothing.
  */
-export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsValidationIssue>
-/** One declared source. */
+export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, history?: string | undefined | null): Array<JsValidationIssue>
+/**
+ * One declared source: its declaration, and the commit it stands at (the
+ * nearest reconcile; null when never reconciled).
+ */
 export interface JsSource {
   name: string
   description?: string
-  commit: string
+  ref: string
+  commit?: string
 }
 /** One problem `checkSources` found. */
 export interface JsSourceProblem {
@@ -577,25 +592,29 @@ export interface JsUsageEntry {
   key: string
   by: Array<JsReferenceHolder>
 }
-/** The sources declared at `treeRef` (`repo.sources`). */
-export declare function listSources(gitDir: string, treeRef: string, openRoot: string): Array<JsSource>
+/**
+ * The sources declared at `treeRef` (`repo.sources`), each with the commit
+ * it stands at when `resolve` (which reads history: a shallow clone may not
+ * have it).
+ */
+export declare function listSources(gitDir: string, treeRef: string, openRoot: string, history?: string | undefined | null, resolve?: boolean | undefined | null): Array<JsSource>
 /** Check one commit's reconcile records (`repo.checkSources`). */
 export declare function checkSources(gitDir: string, rev: string, openRoot: string): JsSourceReport
 /**
  * Read through the references a record holds in `field`, at `treeRef`
  * (`sheet.follow`).
  */
-export declare function followReference(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, path: string, field: string): Array<JsFollowed>
+export declare function followReference(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, path: string, field: string, history?: string | undefined | null): Array<JsFollowed>
 /**
  * Resolve one reference `{ source?, sheet, key }` at `treeRef` and read the
  * record it names, or `null` (`repo.readReference`).
  */
-export declare function readReference(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string, key: string): JsValue | null
+export declare function readReference(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string, key: string, history?: string | undefined | null): JsValue | null
 /**
  * Every key of a target sheet with the references that name it
  * (`repo.referenceUsage`), sorted by key.
  */
-export declare function referenceUsage(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string): Array<JsUsageEntry>
+export declare function referenceUsage(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string, history?: string | undefined | null): Array<JsUsageEntry>
 /** Options for [`sync_branch`]. */
 export interface JsSyncOptions {
   /** Local branch (bare name or qualified ref). */
@@ -1015,6 +1034,13 @@ export declare class CoreTransaction {
    * (specs/behaviors/references.md "Reading through a reference").
    */
   followReference(name: string, openRoot: string, path: string, field: string): Array<JsFollowed>
+  /**
+   * Rewrite an opened sheet's references that this transaction's config
+   * change left in the previous declaration's form
+   * (specs/behaviors/references.md "Changing a declaration"). Returns the
+   * record paths rewritten.
+   */
+  migrateReferences(name: string, configPath: string): Array<string>
   /** Discard without committing (handler threw). Releases the writer slot. */
   discard(): void
 }
