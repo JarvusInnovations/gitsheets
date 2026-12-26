@@ -205,11 +205,15 @@ Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or
 
 #### `reconcile`
 
-`reconcile <source>=<commit-ish>... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the default branch (`--branch`), with the commit-shape flags. Output: `result: reconciled` with `commit` and one `sources` row per source (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad name or a moved pin without a reconcile is `RECONCILE_INVALID`.
+`reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the default branch (`--branch`), with the commit-shape flags. A bare `<source>` moves to what its declared ref names now; `=<commit-ish>` to a commit that ref reaches, or declares an undeclared source with that full ref. Output: `result: reconciled` with `commit` and one `sources` row per source moved (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad reconcile is `RECONCILE_INVALID`.
 
 #### `sources`
 
-`sources [--check]` lists the [sources](../behaviors/sources.md) declared at the default branch's tip (`name`, `commit`, `description`). With `--check` it runs `repo.checkSources` on that commit: clean is `result: ok`; otherwise `SOURCES_INVALID` (exit `1`) whose `help` lists each problem as `<source>: <code>: <message>`.
+`sources [--check] [--no-resolve]` lists the [sources](../behaviors/sources.md) declared at the default branch's tip (`name`, `ref`, `commit`, `description`; `commit` is the nearest reconcile's, `unreconciled` when none, `-` with `--no-resolve`, which reads no history). With `--check` it runs `repo.checkSources` on that commit: clean is `result: ok`; otherwise `SOURCES_INVALID` (exit `1`) whose `help` lists each problem as `<source>: <code>: <message>`.
+
+#### `migrate-references`
+
+`migrate-references <sheet> <config-file> [--message m]` writes the file as the sheet's config and rewrites every record whose references the change leaves in the previous declaration's form, in one commit ([behaviors/references.md § Changing a declaration](../behaviors/references.md#changing-a-declaration)), with the commit-shape flags. Output: `result: migrated` with `commit`, and a `rewritten` row per record (`record`), or `result: unchanged`.
 
 #### `follow`
 
@@ -303,7 +307,9 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | `PARENT_NOT_FOUND` | An `--also-parent` that does not resolve to a commit (`RefError` `parent_not_found`) |
 | `TIP_MISMATCH` | `--replace` named a commit that is not the branch tip (`TransactionError` `tip_mismatch`); the message names the expected and actual tips, and the help suggests `gitsheets-axi head` |
 | `TIP_PUBLISHED` | `--replace` on a tip a remote-tracking ref already contains (`TransactionError` `tip_published`) |
-| `RECONCILE_INVALID` | `TransactionError` `reconcile_invalid`: a bad source name in `reconcile`, or a commit that moves a pin without reconciling it |
+| `RECONCILE_INVALID` | `TransactionError` `reconcile_invalid`: a bad `reconcile` (name, undeclared source, off-channel commit, unresolvable declared ref), or a hand-written `Reconciled` trailer |
+| `SOURCE_HISTORY_INCOMPLETE` | `RefError` `source_history_incomplete`: a source had to be resolved and the history ends before its nearest reconcile; the help says to deepen |
+| `SOURCE_OBJECTS_MISSING` | `RefError` `source_objects_missing`: the source commit the nearest reconcile names is not in the repository; the help says to fetch it |
 | `SOURCES_INVALID` | `sources --check` found problems |
 | `REFERENCE_UNRESOLVED` | `follow` found a reference that does not resolve |
 | `TRANSACTION_ERROR` | Any other `TransactionError` |

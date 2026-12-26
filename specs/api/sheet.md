@@ -107,7 +107,11 @@ It never throws for a bad record: a record that fails to parse is an issue at pa
 
 ### `sheet.follow(path, field)`
 
-Returns `Promise<FollowedReference[]>`: every reference the record at `path` holds in `field`, resolved in order to the record it names ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)). Local and source-qualified references read alike; a source-qualified one is read from the source as the sheet's snapshot pins it.
+Returns `Promise<FollowedReference[]>`: every reference the record at `path` holds in `field`, resolved in order to the record it names ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)). Local and source-qualified references read alike; a source-qualified one is read from the commit the source stands at for the sheet's snapshot (its nearest reconcile), which needs that history ([behaviors/sources.md § Shallow clones](../behaviors/sources.md#shallow-clones)). `target` is always the full `{ source, sheet, key }`, whatever form the record stores.
+
+### `sheet.migrateReferences()`
+
+Returns `Promise<string[]>`. On a transaction-bound sheet only (`TypeError` otherwise): rewrites the references of every record whose stored form the sheet's config change in this transaction left behind, reading each value with the previous declaration (from the first parent's config) and writing it as the new declaration stores that target; returns the record paths rewritten. Write the new config in the same transaction first ([behaviors/references.md § Changing a declaration](../behaviors/references.md#changing-a-declaration)).
 
 ```typescript
 interface FollowedReference {

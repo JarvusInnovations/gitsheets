@@ -69,9 +69,9 @@ Before a transaction's tree is committed, gitsheets regenerates the rollup recor
 
 After the rollup pass, and before the tree is written, gitsheets checks the [references](references.md) the transaction could have broken: every reference held by a record it wrote must resolve in the resulting tree, and every target it removed or re-identified must no longer be referenced. A failure is `ValidationError` (`reference_unresolved`) and aborts the commit like any other: no commit, no ref movement. A tree in which no sheet declares a reference costs one scan of the sheet configs. As with the rollup pass, "removed" and "written" are measured against the new commit's **first parent**; in [replace mode](#replacing-the-tip) that is the replaced tip's first parent, so the replaced commit's own changes are checked again.
 
-### Pin rule
+### Reconciled trailers
 
-Every transaction compares the [source](sources.md) files in its tree with its first parent's. A source pin that is added or changed must be one the transaction reconciles (`reconcile`, below), to exactly that commit; otherwise the commit is refused with `TransactionError` (`reconcile_invalid`). See [sources.md § The pin rule at commit](sources.md#the-pin-rule-at-commit).
+A `Reconciled` trailer is written only by `reconcile` (below): caller trailers with that key are refused with `TransactionError` (`reconcile_invalid`), so every such trailer names an actual additional parent. A source file is otherwise an ordinary file: changing its declared ref is an ordinary edit ([sources.md § Changing the declaration](sources.md#changing-the-declaration)).
 
 ## Commit message format
 
@@ -214,7 +214,7 @@ A transaction may give its commit **additional parents** after the first with `a
 
 ## Reconciling a source
 
-`reconcile: { <source>: <commit-ish>, … }` makes the commit a **reconcile commit** ([sources.md](sources.md#reconciling)): each commit is added as an additional parent after any `alsoParents`, a `Reconciled: <source>=<commit id>` trailer is appended after the caller's trailers, and the pin is written to `.gitsheets/sources/<source>.toml`, all in the one commit the transaction makes, together with whatever the handler changed. A reconcile counts as a mutation. `allowUnresolved: true` lets a reconcile land when moving a pin loses records that unwritten working records still reference; those issues come back in `TransactionResult.issues` ([sources.md § When a reconcile would leave a reference dangling](sources.md#when-a-reconcile-would-leave-a-reference-dangling)). Unlike a plain additional parent, a reconcile parent has behaviour: the reference pass reads the pin it sets.
+`reconcile: ['<source>', …]` or `{ <source>: <commit-ish> | null, … }` makes the commit a **reconcile commit** ([sources.md](sources.md#reconciling)): each source moves to its declared ref's commit (or the given one, which that ref must reach; for an undeclared source, the full ref that declares it, written in this commit). Each source that moves gets its commit as an additional parent after any `alsoParents` and a `Reconciled: <source>=<commit id>` trailer after the caller's trailers, in the one commit the transaction makes, together with whatever the handler changed; one already at its commit is left out. A reconcile that moves a source commits even with an unchanged tree. `allowUnresolved: true` lets a reconcile land when moving a source loses records that unwritten working records still reference; those issues come back in `TransactionResult.issues` ([sources.md § When a reconcile would leave a reference dangling](sources.md#when-a-reconcile-would-leave-a-reference-dangling)). Unlike a plain additional parent, a reconcile parent has behaviour: the [nearest reconcile](sources.md#the-reconciled-commit) on the first-parent chain is how every later commit resolves the source.
 
 ## Replacing the tip
 

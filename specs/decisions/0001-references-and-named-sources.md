@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: proposed
 date: 2026-12-26
 supersedes: []
 superseded_by:
@@ -14,8 +14,8 @@ governs:
 
 How does a record name another record when the target may be in one of several
 sheets, and when it may live on a branch that shares no history with the
-working branch (data mirrored from an outside system by a sync tool)? And how
-is such a reference checked, now and at any past commit?
+working branch (data mirrored from an outside system by a sync tool)? How is
+such a reference written, and how is it checked, now and at any past commit?
 
 ## Constraints
 
@@ -24,100 +24,91 @@ is such a reference checked, now and at any past commit?
   with a rule that only one of them is set.
 - The existing one-sheet reference (`reference = { sheet, field? }`) has data
   and users, and must keep working unchanged.
-- A branch is a movable pointer. It is not part of a commit's lineage, so
-  anything resolved through a branch name can change meaning without any
-  commit on the working branch changing.
-- Whoever has the working branch should have everything its references need,
-  with no remote, no other branch and no network.
+- A branch is a movable pointer outside a commit's lineage, so anything
+  resolved through a branch name at read time can change meaning with no commit
+  on the working branch.
 - Mirrored data is machine-driven; the working branch is human work. The two
   should not be mixed in one tree.
 - A sync tool needs to find what changed upstream since it last reconciled.
 
 ## Options
 
-### A: A reference type naming sheet and key, plus named sources pinned three ways
+### A: A declared channel, with the reconciled commit read from the graph
 
-A reference field may allow several target sheets (any sheet, or a list). Its
-value names the record as a tuple of sheet and key, with an optional source.
-A source is declared by name in a committed file beside the sheet configs,
-holding the commit of the source the working data was last reconciled to (the
-pin). A reconcile commit on the working branch takes that source commit as an
-additional parent (its tree stays the working tree), carries a
-`Reconciled: <source>=<commit>` trailer, and writes the pin. A source-qualified
-reference is resolved from the working commit alone: name, to pin, to that
-commit's tree, to the sheet as that tree configures it, to the key.
+A reference field may allow several target sheets. A source is declared by
+name in a committed file that holds the channel: a ref to follow (or a fixed
+commit or tag). A reconcile commit takes the source commit it reconciles to as
+an additional parent, with a `Reconciled: <source>=<commit>` trailer. The
+commit a source stands at, for any working commit, is the one named by the
+nearest reconcile in that commit's history. A reference value holds only the
+parts its field's declaration leaves open.
 
-- **Buys:** every reference checkable from one commit, the same at any past
-  commit; the source's objects travel with the working branch; merge base finds
-  what changed upstream since the last reconcile; resolution needs one file
-  read, not a history walk; one-sheet references are the special case of one
-  allowed sheet and no source.
-- **Costs:** three things to keep in agreement (parent, trailer, file), so the
-  library has to write them together and ship a check that they agree.
+- **Buys:** every reference means the same thing at every commit, because what
+  it resolves through is in the commit graph; the source's objects stay
+  reachable; merge base finds what changed upstream; each fact has one home.
+- **Costs:** resolving a source reads history, so a tree alone, or a shallow
+  clone cut before the nearest reconcile, cannot resolve one; a commit pass
+  that needs a source walks back to its reconcile once.
 
-### B: Resolve a source by branch name, or by a stored remote-plus-branch mapping
+### B: A commit id stored in the source file
 
-- **Buys:** no pin to maintain; references always see the latest mirror.
-- **Costs:** a branch is a movable pointer outside the lineage, so a reference
-  can silently change meaning, or stop resolving, with no commit on the working
-  branch. A past commit cannot be checked against what it saw. A clone without
-  that branch or remote cannot check anything.
+The file holds the commit last reconciled to, rewritten by each reconcile.
 
-### C: A trailer alone
+- **Buys:** resolution from the tree alone, no history walk.
+- **Costs:** a third copy of a fact the parent and trailer already record. Every
+  reconcile bumps the file, which is noise in diffs and a conflict between
+  branches that reconciled separately, and a rule is needed just to keep the
+  copies in step.
 
-- **Buys:** the link is recorded in the commit that made it, with no extra file
-  or parent.
-- **Costs:** does not keep the source's objects reachable, so a clone of the
-  working branch may not have them; reading the current pin means walking
-  history to the last trailer.
+### C: Resolve a source by branch name at read time
 
-### D: A pin file alone
+- **Buys:** nothing to reconcile; references always see the latest mirror.
+- **Costs:** a reference can silently change meaning, or stop resolving, with no
+  commit on the working branch, and a past commit cannot be checked against
+  what it saw.
 
-- **Buys:** immediate resolution from the tree.
-- **Costs:** does not keep the source's objects reachable; garbage collection
-  or a partial clone can leave a pin naming a commit nobody has; no merge base
-  for "what changed since the last reconcile".
+### D: A compact string form for a reference, such as `source:sheet:key`
 
-### E: Merge the source's files into the working tree
+- **Buys:** short values, one string per reference.
+- **Costs:** keys are paths and may contain both `:` and `/`, so no separator
+  splits every value unambiguously.
 
-- **Buys:** plain same-tree references; nothing new to resolve.
-- **Costs:** mixes machine-driven state with human work in one tree: every sync
-  rewrites files beside human edits, conflicts become routine, and the history
-  of the human work drowns in mirror churn.
+### E: A configurable default source or sheet for an omitted part
 
-### F: One field per possible parent sheet
+- **Buys:** shorter values in fields that allow several targets.
+- **Costs:** an omitted part would have more than one possible meaning, and
+  editing the default would silently repoint existing records.
 
-- **Buys:** each field is a plain one-sheet reference the store already checks.
-- **Costs:** invalid states are representable (two set, none set), and a rule
-  outside the store has to forbid them; a new parent sheet is a schema change.
+### F: Merge the source's files into the working tree
 
-### G: Unvalidated string references
+- **Buys:** plain same-tree references.
+- **Costs:** mixes machine-driven state with human work: every sync rewrites
+  files beside human edits, and conflicts become routine.
 
-- **Buys:** nothing to build.
-- **Costs:** nothing checks them; a typo or an upstream deletion dangles
-  silently.
+### G: One field per possible parent sheet, or unvalidated strings
+
+- **Buys:** nothing new to build.
+- **Costs:** invalid states are representable (two parents set, none set), or
+  nothing is checked at all.
 
 ## Choice
 
-A. The owner decided it: a reference must be checkable from the working commit
-alone and must mean the same thing at every commit, which rules out anything
-resolved through a branch. Each of the three records does a job the others
-cannot: the parent keeps the source's objects reachable and gives merge base;
-the trailer says which parent is which source when one commit reconciles
-several; the file makes resolution immediate without walking history.
+A, with the encoding rule that a value carries exactly the parts its field's
+declaration leaves open: one canonical form, and no default among
+alternatives. The owner chose it. It keeps each fact in one place, the commit
+graph, and keeps every reference meaning the same thing at every commit.
 
-- B lost because a branch is a movable pointer outside the lineage, so a
-  reference could silently change meaning.
-- C lost because a trailer neither keeps the objects reachable nor can be read
-  without walking history.
-- D lost because a file alone does not keep the source's objects reachable.
-- E lost because it mixes machine-driven state with human work.
-- F lost because it makes invalid states representable.
-- G lost because nothing checks it.
+- B lost because it stores a third copy of what the parent and trailer say.
+- C lost because a branch moves outside the lineage.
+- D lost because keys can contain any separator.
+- E lost because an omitted part must have exactly one possible meaning, and a
+  config edit must not repoint records.
+- F lost because it mixes machine-driven state with human work.
+- G lost because it leaves references unchecked.
 
 ## Revisit if
 
-- git gains a way to keep objects reachable from a commit without a parent
-  (then the parent could go, and the trailer with it).
+- Checking source references in shallow or partial clones becomes a common
+  need that the walk to the nearest reconcile cannot serve.
 - A consumer needs a reference into a source that is not in this repository's
   object database at all (another repository, fetched on demand).
