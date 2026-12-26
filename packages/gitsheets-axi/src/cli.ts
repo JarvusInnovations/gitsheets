@@ -28,6 +28,16 @@ import { setupCommand, SETUP_HELP } from './commands/setup.js';
 import { rollupCommand, ROLLUP_HELP } from './commands/rollup.js';
 import { commitCommand, COMMIT_HELP } from './commands/commit.js';
 import { headCommand, HEAD_HELP } from './commands/head.js';
+import {
+  followCommand,
+  FOLLOW_HELP,
+  reconcileCommand,
+  RECONCILE_HELP,
+  sourcesCommand,
+  SOURCES_HELP,
+  usageCommand,
+  USAGE_HELP,
+} from './commands/sources.js';
 import { withCommitShape } from './util/commit-flags.js';
 
 const DESCRIPTION =
@@ -37,13 +47,13 @@ const DESCRIPTION =
 const VERSION = readPackageVersion();
 
 export const TOP_HELP = `usage: gitsheets-axi [command] [args] [flags]
-commands[24]:
+commands[28]:
   (none)=home, sheets, query, count,
   distinct, aggregate, read, upsert, patch, rename,
   delete, check, diff, normalize,
   init, infer, migrate-config,
   attachment, contracts, push, setup, rollup,
-  commit, head
+  commit, head, reconcile, sources, follow, usage
 commit flags (every committing command):
   --trailer 'Key: value'  Commit trailer (repeatable)
   --also-parent <c>       Additional parent (repeatable): what this was built on
@@ -77,6 +87,8 @@ examples:
   gitsheets-axi contracts verify
   gitsheets-axi setup hooks
   gitsheets-axi rollup transactions-monthly --check
+  gitsheets-axi reconcile crm=refs/remotes/origin/mirror/crm
+  gitsheets-axi follow deals d1 account
 `;
 
 export const COMMAND_HELP: Record<string, string> = {
@@ -103,6 +115,10 @@ export const COMMAND_HELP: Record<string, string> = {
   rollup: ROLLUP_HELP,
   commit: COMMIT_HELP,
   head: HEAD_HELP,
+  reconcile: RECONCILE_HELP,
+  sources: SOURCES_HELP,
+  follow: FOLLOW_HELP,
+  usage: USAGE_HELP,
 };
 
 type CommandFn = (args: string[], ctx: GitsheetsContext) => Promise<string | Record<string, unknown>>;
@@ -131,6 +147,10 @@ export const COMMANDS: Record<string, CommandFn> = {
   rollup: withCommitShape(rollupCommand),
   commit: commitCommand,
   head: headCommand,
+  reconcile: reconcileCommand,
+  sources: sourcesCommand,
+  follow: followCommand,
+  usage: usageCommand,
 };
 
 export async function main(): Promise<void> {
