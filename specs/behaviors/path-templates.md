@@ -45,7 +45,7 @@ path = "${{ contentPath/** }}"
 
 ## Date-bucket references
 
-A date-bucket reference partitions records by a date-typed field:
+A date-bucket reference partitions records by a date-typed field. Why the bucket lives in the template: [0004](../decisions/0004-date-buckets-in-the-path-template.md).
 
 ```toml
 path = '${{ publishedAt: YYYY/MM/DD }}/${{ slug }}'   # day partitioning

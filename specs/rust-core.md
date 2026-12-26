@@ -182,7 +182,7 @@ The accepted trade-off is boa's divergence risk vs the `node:vm` baseline it rep
 real divergence on actual snippets before adoption. Flip to `rquickjs` only if
 parity fails on real snippets or a use case needs `Intl`/advanced built-ins. As
 boa evolves quickly, its **version is pinned** (per the contract constraint
-below) and upgraded deliberately.
+below) and upgraded deliberately. Why: [0001](decisions/0001-embedded-engine-boa.md).
 
 > **Shipped status.** Both halves are live in `gitsheets-core` for every
 > binding. Declarative substitution, `{field: dir}` directives, JSON-Schema

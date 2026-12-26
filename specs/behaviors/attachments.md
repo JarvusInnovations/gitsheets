@@ -249,7 +249,7 @@ metadata = 'strip'                                # or 'keep'; absent means 'str
 | `image/png` | `.png` | `89 50 4E 47 0D 0A 1A 0A` |
 | `image/webp` | `.webp` | `52 49 46 46` (`RIFF`), any four bytes, `57 45 42 50` (`WEBP`) |
 
-An attachment's type is the one its name's extension gives (the text after the last `.`, compared case-insensitively), as the [iterator's `mimeType`](#iterator-api) is inferred, and its bytes must begin with that type's signature. The bytes are never sniffed to choose a type: a PNG named `photo.jpg` is refused, not re-typed. The table is short on purpose: a type joins it when a writer needs it, with its extensions, its signature **and its [metadata rule](#metadata-stripping)**. There is no "pass through" rule: a type without a written strip rule cannot join the table, so under `metadata = 'strip'` no attachment is ever stored unstripped because its type was not understood.
+An attachment's type is the one its name's extension gives (the text after the last `.`, compared case-insensitively), as the [iterator's `mimeType`](#iterator-api) is inferred, and its bytes must begin with that type's signature. The bytes are never sniffed to choose a type: a PNG named `photo.jpg` is refused, not re-typed (why: [0003](../decisions/0003-attachment-type-by-extension.md)). The table is short on purpose: a type joins it when a writer needs it, with its extensions, its signature **and its [metadata rule](#metadata-stripping)**. There is no "pass through" rule: a type without a written strip rule cannot join the table, so under `metadata = 'strip'` no attachment is ever stored unstripped because its type was not understood.
 
 ### What is checked
 
@@ -279,7 +279,7 @@ The error message is `<sheet>/<record>: <issue message>`. Raw bytes given to `se
 
 ## Metadata stripping
 
-Under a policy whose `metadata` is `'strip'` (the default), every attachment that passes the [checks](#what-is-checked) has its metadata blocks removed before it is stored. Stripping is a **byte-level edit of the container**: whole metadata blocks are cut out, a few header fields that name them are adjusted, and every byte of image data is copied unchanged. Pixels are never decoded or re-encoded, so stripping loses no quality, takes time linear in the file's size, and needs no image codec.
+Under a policy whose `metadata` is `'strip'` (the default), every attachment that passes the [checks](#what-is-checked) has its metadata blocks removed before it is stored. Stripping is a **byte-level edit of the container**: whole metadata blocks are cut out, a few header fields that name them are adjusted, and every byte of image data is copied unchanged. Pixels are never decoded or re-encoded, so stripping loses no quality, takes time linear in the file's size, and needs no image codec. Why: [0002](../decisions/0002-strip-attachment-metadata-without-re-encoding.md).
 
 "Metadata" here is everything a viewer does not need to draw the image as its author saw it: camera and location data (Exif, GPS), XMP and IPTC/Photoshop blocks, text and comment chunks, timestamps, embedded thumbnails and previews (a thumbnail can hold the uncropped original), extra images (multi-picture and gain-map images, motion-photo video), and any bytes after the end of the image. What **stays** is what changes how the image is drawn: its image data, its colour information (an embedded ICC profile included), transparency, animation, and its orientation.
 
