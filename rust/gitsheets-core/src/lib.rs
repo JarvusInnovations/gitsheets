@@ -38,6 +38,7 @@ pub mod reference;
 pub mod rollup;
 pub mod schema_refs;
 pub mod sheet;
+pub mod source;
 pub mod store;
 pub mod sync;
 pub mod transaction;
@@ -49,7 +50,7 @@ pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
 pub use config::{
     AttachmentMetadata, AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind,
-    ReferenceConfig, SheetConfig, SortDir, SortRule,
+    valid_source_name, ReferenceConfig, SheetConfig, SortDir, SortRule, TargetPattern,
 };
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
@@ -114,6 +115,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 reference: Some(ReferenceIssue {
                     sheet: "datasets".into(),
                     target: "organizations".into(),
+                    target_source: None,
                     value: "Nobody".into(),
                 }),
             }],
@@ -159,6 +161,7 @@ pub fn example_error(code: &str) -> Option<Error> {
         "transaction_closed" => Error::TransactionClosed { message: msg },
         "sheet_derived" => Error::SheetDerived { message: msg },
         "trailer_invalid" => Error::TrailerInvalid { message: msg },
+        "reconcile_invalid" => Error::ReconcileInvalid { message: msg },
         "tip_mismatch" => Error::TipMismatch {
             message: msg,
             expected: "0000000000000000000000000000000000000001".into(),
@@ -248,6 +251,7 @@ mod tests {
             "contract_invalid",
             "contract_unsatisfied",
             "aggregation_failed",
+            "reconcile_invalid",
         ] {
             let err = example_error(code).expect("known code");
             assert_eq!(err.code(), code);
