@@ -360,13 +360,17 @@ fn reference_check(
     repo: &gix::Repository,
     ours_tree: ObjectId,
     tree: ObjectId,
+    theirs: ObjectId,
     open_root: &str,
     commit: bool,
 ) -> Result<Vec<ValidationIssue>> {
     let cache = TreeCache::new();
     let ctx = Context::new(repo, &cache);
-    match reference::run_pass(&ctx, Some(ours_tree), tree, open_root) {
-        Ok(()) => Ok(Vec::new()),
+    // A pin the merge brings in must come from theirs' history
+    // (specs/behaviors/sources.md "Pins on merge").
+    crate::source::check_merge_pins(&ctx, ours_tree, tree, theirs, open_root)?;
+    match reference::run_pass(&ctx, Some(ours_tree), tree, open_root, &[]) {
+        Ok(_) => Ok(Vec::new()),
         Err(Error::ReferenceUnresolved { issues, .. }) if !commit => Ok(issues),
         Err(e) => Err(e),
     }
@@ -444,6 +448,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
             repo,
             tree_of(repo, ours)?,
             theirs_tree,
+            theirs,
             &opts.open_root,
             opts.commit,
         )?;
@@ -626,7 +631,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
     )?;
 
     // 5. The reference pass on the final tree, against ours'.
-    result.issues = reference_check(repo, ours_tree, tree_id, &opts.open_root, opts.commit)?;
+    result.issues = reference_check(repo, ours_tree, tree_id, theirs, &opts.open_root, opts.commit)?;
 
     // 6. Commit.
     result.tree = Some(tree_id.to_string());

@@ -69,6 +69,9 @@ pub struct ReferenceIssue {
     pub sheet: String,
     /// The target sheet.
     pub target: String,
+    /// The target's source, for a source-qualified reference
+    /// (`specs/behaviors/sources.md`); `None` for a local one.
+    pub target_source: Option<String>,
     /// The unresolved value, rendered as a string.
     pub value: String,
 }
@@ -175,6 +178,10 @@ pub enum Error {
     SheetDerived { message: String },
     /// `trailer_invalid` — a malformed trailer key or value.
     TrailerInvalid { message: String },
+    /// `reconcile_invalid` — a malformed `reconcile` option, or a commit that
+    /// moves a source pin without reconciling it
+    /// (`specs/behaviors/sources.md`).
+    ReconcileInvalid { message: String },
     /// `tip_mismatch` — replace mode: the branch tip is not the commit the
     /// caller expected to replace. `actual` is `None` for an unborn branch.
     TipMismatch {
@@ -274,6 +281,7 @@ impl Error {
             Error::TransactionClosed { .. } => "transaction_closed",
             Error::SheetDerived { .. } => "sheet_derived",
             Error::TrailerInvalid { .. } => "trailer_invalid",
+            Error::ReconcileInvalid { .. } => "reconcile_invalid",
             Error::TipMismatch { .. } => "tip_mismatch",
             Error::TipPublished { .. } => "tip_published",
             Error::ReplaceDaemonRunning { .. } => "replace_daemon_running",
@@ -310,6 +318,7 @@ impl Error {
             | Error::TransactionClosed { .. }
             | Error::SheetDerived { .. }
             | Error::TrailerInvalid { .. }
+            | Error::ReconcileInvalid { .. }
             | Error::TipMismatch { .. }
             | Error::TipPublished { .. }
             | Error::ReplaceDaemonRunning { .. } => ErrorClass::TransactionError,
@@ -346,6 +355,7 @@ impl Error {
             | Error::ContractUnsatisfied { .. }
             | Error::AggregationFailed { .. }
             | Error::TrailerInvalid { .. }
+            | Error::ReconcileInvalid { .. }
             | Error::AttachmentMalformed { .. }
             | Error::AttachmentCountExceeded { .. } => 422,
             Error::AttachmentTooLarge { .. } => 413,
@@ -384,6 +394,7 @@ impl Error {
             | Error::TransactionClosed { message }
             | Error::SheetDerived { message }
             | Error::TrailerInvalid { message }
+            | Error::ReconcileInvalid { message }
             | Error::TipMismatch { message, .. }
             | Error::TipPublished { message }
             | Error::ReplaceDaemonRunning { message }
