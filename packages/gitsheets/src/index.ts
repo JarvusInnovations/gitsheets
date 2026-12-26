@@ -19,6 +19,13 @@ export type {
   PushResult,
   CommitInfo,
   TreeEntry,
+  SourceInfo,
+  SourceProblem,
+  SourceReport,
+  ReferenceTarget,
+  ReadReferenceResult,
+  ReferenceHolder,
+  ReferenceUsage,
 } from './repository.js';
 
 export { Sheet, RECORD_PATH_KEY, RECORD_SHEET_KEY } from './sheet.js';
@@ -50,6 +57,7 @@ export type {
   AttachmentContent,
   AttachmentEntry,
   GeoJSONQueryOptions,
+  FollowedReference,
 } from './sheet.js';
 
 export {

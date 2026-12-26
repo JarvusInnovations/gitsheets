@@ -77,11 +77,15 @@ export interface SheetFieldConfig {
   /** Optional sort rule for array-valued fields (canonical normalization). */
   readonly sort?: SortRule;
   /**
-   * Optional reference: the field's values name records of `sheet`, by its
-   * key or by `field`. Checked at commit by the core. See
-   * specs/behaviors/references.md.
+   * Optional reference. One target: the field's values name records of
+   * `sheet` (of `source`, when given), by its key or by `field`. Several
+   * targets: the values are tables `{ sheet, key, source? }` naming one of
+   * `targets` (`'<sheet>'`, `'*'`, `'<source>:<sheet>'`, `'<source>:*'`).
+   * Checked at commit by the core. See specs/behaviors/references.md.
    */
-  readonly reference?: { readonly sheet: string; readonly field?: string };
+  readonly reference?:
+    | { readonly sheet: string; readonly field?: string; readonly source?: string }
+    | { readonly targets: readonly string[] };
 }
 
 export interface SheetConfig {
@@ -137,6 +141,18 @@ export interface MaterializeResult {
 }
 
 /** A rollup partition that is not fresh (`git sheet rollup --check`). */
+/** One reference read through by `sheet.follow` (specs/api/sheet.md). */
+export interface FollowedReference {
+  /** The reference's place in the record: `[field]` or `[field, index]`. */
+  readonly path: string[];
+  /** The reference spelled out. */
+  readonly target: { readonly source: string | null; readonly sheet: string; readonly key: string };
+  /** The target record, body included, or `null` when it does not resolve. */
+  readonly record: Record<string, unknown> | null;
+  /** Why the reference did not resolve. */
+  readonly problem?: string;
+}
+
 export interface RollupStatusEntry {
   readonly path: string;
   readonly status: 'stale' | 'missing' | 'orphaned';
@@ -486,9 +502,17 @@ function parseConfigEntry(
       // The core validates the shape at open; carried here for introspection.
       const reference = (fcfg as RecordLike)['reference'];
       if (reference !== undefined && typeof reference === 'object' && reference !== null) {
-        const { sheet, field } = reference as RecordLike;
-        if (typeof sheet === 'string') {
-          Object.assign(entry, { reference: typeof field === 'string' ? { sheet, field } : { sheet } });
+        const { sheet, field, source, targets } = reference as RecordLike;
+        if (Array.isArray(targets) && targets.every((t) => typeof t === 'string')) {
+          Object.assign(entry, { reference: { targets: [...(targets as string[])] } });
+        } else if (typeof sheet === 'string') {
+          Object.assign(entry, {
+            reference: {
+              sheet,
+              ...(typeof field === 'string' ? { field } : {}),
+              ...(typeof source === 'string' ? { source } : {}),
+            },
+          });
         }
       }
       fieldsClean[fname] = entry;
@@ -2381,6 +2405,42 @@ export class Sheet<T extends RecordLike = RecordLike> {
             ),
           );
     return issues.map(coreReportIssueToIssue);
+  }
+
+  /**
+   * Read through every reference the record at `path` holds in `field`,
+   * local or into a named source, against the sheet's read snapshot (a
+   * transaction-bound sheet: the transaction's tree). See specs/api/sheet.md
+   * and specs/behaviors/references.md "Reading through a reference".
+   */
+  async follow(path: string, field: string): Promise<FollowedReference[]> {
+    const raw =
+      this.#transaction !== undefined
+        ? (this.#ensureCoreSheetOpened(),
+          callCore(() =>
+            this.#transaction!.coreTx.followReference(this.#name, openRootFromConfigPath(this.#configPath), path, field),
+          ))
+        : callCore(() =>
+            addon.followReference(
+              this.#gitDir,
+              this.#readRef ?? EMPTY_TREE_HASH,
+              this.#name,
+              this.#configPath,
+              openRootFromConfigPath(this.#configPath),
+              this.#prefix,
+              path,
+              field,
+            ),
+          );
+    return raw.map((f) => {
+      const out: FollowedReference = {
+        path: [...f.path],
+        target: { source: f.source ?? null, sheet: f.sheet, key: f.key },
+        record: (f.record ?? null) as Record<string, unknown> | null,
+        ...(f.problem != null ? { problem: f.problem } : {}),
+      };
+      return out;
+    });
   }
 
   /**
