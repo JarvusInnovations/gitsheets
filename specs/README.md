@@ -59,10 +59,11 @@ specs/
 │   ├── contracts.md
 │   ├── geometry.md
 │   ├── references.md
+│   ├── sources.md
 │   ├── merge.md
 │   ├── patch-semantics.md
 │   └── distribution.md
-└── decisions/            # Decision records (NNNN-slug.md), created with the first one
+└── decisions/            # Decision records (NNNN-slug.md): the reasoning and rejected options behind rules
 ```
 
 ### Decision records

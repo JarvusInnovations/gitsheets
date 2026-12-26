@@ -203,6 +203,22 @@ Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or
 
 `check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it against the schema, and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
 
+#### `reconcile`
+
+`reconcile <source>=<commit-ish>... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the branch `--ref` names (or `--commit-to`), with the commit-shape flags. Output: `result: reconciled` with `commit` and one `sources` row per source (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad name or a moved pin without a reconcile is `RECONCILE_INVALID`.
+
+#### `sources`
+
+`sources [--check]` lists the [sources](../behaviors/sources.md) declared at `--ref` (`name`, `commit`, `description`). With `--check` it runs `repo.checkSources` on that commit: clean is `result: ok`; otherwise `SOURCES_INVALID` (exit `1`) whose `help` lists each problem as `<source>: <code>: <message>`.
+
+#### `follow`
+
+`follow <sheet> <path> <field>` reads through every reference the record holds in `field` ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), at `--ref`: one row per reference (`path`, `source`, `sheet`, `key`) with the target record under `record`, or `problem` when it does not resolve (then exit `1`, code `REFERENCE_UNRESOLVED`, after printing the rows). `--fields a,b` keeps those fields of each target record.
+
+#### `usage`
+
+`usage <[source:]sheet>` reports which records of the target sheet the working records reference, at `--ref` ([behaviors/references.md § Who refers to a record](../behaviors/references.md#who-refers-to-a-record)): `total`, the counts of `unreferenced`, `once` and `multiple` keys, then the `unreferenced` keys and the `multiple` keys with their holders, truncated to `--limit` (default 50) rows each with a hint naming `--json-out <file>` for the full object.
+
 #### `commit`
 
 `commit --message <m> [--allow-empty] [--replace <commit>] [--also-parent <commit> …] [--trailer <Key: value> …]` makes a commit that writes no record: an empty commit on top of the tip, or a replacement of the tip that changes only its message, trailers, or parents. At least one of `--allow-empty` / `--replace` is required, and `--message` is required; either missing is `VALIDATION_ERROR`.
@@ -287,6 +303,9 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | `PARENT_NOT_FOUND` | An `--also-parent` that does not resolve to a commit (`RefError` `parent_not_found`) |
 | `TIP_MISMATCH` | `--replace` named a commit that is not the branch tip (`TransactionError` `tip_mismatch`); the message names the expected and actual tips, and the help suggests `gitsheets-axi head` |
 | `TIP_PUBLISHED` | `--replace` on a tip a remote-tracking ref already contains (`TransactionError` `tip_published`) |
+| `RECONCILE_INVALID` | `TransactionError` `reconcile_invalid`: a bad source name in `reconcile`, or a commit that moves a pin without reconciling it |
+| `SOURCES_INVALID` | `sources --check` found problems |
+| `REFERENCE_UNRESOLVED` | `follow` found a reference that does not resolve |
 | `TRANSACTION_ERROR` | Any other `TransactionError` |
 | `ROLLUP_STALE` | `rollup --check` found partitions that are not fresh |
 | `AGGREGATION_FAILED` | `AggregationError` |

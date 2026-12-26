@@ -69,6 +69,10 @@ Before a transaction's tree is committed, gitsheets regenerates the rollup recor
 
 After the rollup pass, and before the tree is written, gitsheets checks the [references](references.md) the transaction could have broken: every reference held by a record it wrote must resolve in the resulting tree, and every target it removed or re-identified must no longer be referenced. A failure is `ValidationError` (`reference_unresolved`) and aborts the commit like any other: no commit, no ref movement. A tree in which no sheet declares a reference costs one scan of the sheet configs. As with the rollup pass, "removed" and "written" are measured against the new commit's **first parent**; in [replace mode](#replacing-the-tip) that is the replaced tip's first parent, so the replaced commit's own changes are checked again.
 
+### Pin rule
+
+Every transaction compares the [source](sources.md) files in its tree with its first parent's. A source pin that is added or changed must be one the transaction reconciles (`reconcile`, below), to exactly that commit; otherwise the commit is refused with `TransactionError` (`reconcile_invalid`). See [sources.md § The pin rule at commit](sources.md#the-pin-rule-at-commit).
+
 ## Commit message format
 
 ```text
@@ -207,6 +211,10 @@ A transaction may give its commit **additional parents** after the first with `a
 **Validation at open.** An entry that does not resolve, or resolves to something other than a commit, is `RefError` (`parent_not_found`). An entry equal to the first parent, or given twice, is `TransactionError` (`commit_failed`). With no first parent (an orphan, `parent: null`, or an unborn branch) `alsoParents` is `commit_failed`: there is nothing to add parents after.
 
 **Where they belong.** `repo.sync` and `repo.merge` give a commit's parents git's own meaning (every parent is history to merge, replay, or count), so they are not for a branch on which a writer records additional parents. Such a branch is single-writer and append-only, and is published with [`push`](push-sync.md#pushing-part-of-a-branch). Pushing transfers every object reachable from the branch, additional parents' histories included: a parent from a private history is published with it.
+
+## Reconciling a source
+
+`reconcile: { <source>: <commit-ish>, … }` makes the commit a **reconcile commit** ([sources.md](sources.md#reconciling)): each commit is added as an additional parent after any `alsoParents`, a `Reconciled: <source>=<commit id>` trailer is appended after the caller's trailers, and the pin is written to `.gitsheets/sources/<source>.toml`, all in the one commit the transaction makes, together with whatever the handler changed. A reconcile counts as a mutation. `allowUnresolved: true` lets a reconcile land when moving a pin loses records that unwritten working records still reference; those issues come back in `TransactionResult.issues` ([sources.md § When a reconcile would leave a reference dangling](sources.md#when-a-reconcile-would-leave-a-reference-dangling)). Unlike a plain additional parent, a reconcile parent has behaviour: the reference pass reads the pin it sets.
 
 ## Replacing the tip
 

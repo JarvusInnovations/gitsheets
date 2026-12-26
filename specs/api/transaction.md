@@ -112,6 +112,8 @@ Three options shape the commit itself rather than its tree. Each is off by defau
 | `alsoParents` | `string[]` | Extra parents after the first, each a commit-ish that must resolve to a commit. A caller uses them to record provenance; gitsheets attaches no behaviour to them ([Additional parents](../behaviors/transactions.md#additional-parents)). In replace mode, replaces the replaced tip's extra parents; `[]` drops them |
 | `replace` | `string` | Replace the branch's tip instead of committing on top of it. The value is the tip the caller expects; anything else is `tip_mismatch` and nothing changes. A tip that a remote-tracking ref already contains is `tip_published` ([Replacing the tip](../behaviors/transactions.md#replacing-the-tip)) |
 | `allowEmpty` | `boolean` | Commit even when the tree equals the first parent's tree ([Empty commits](../behaviors/transactions.md#empty-commits)) |
+| `reconcile` | `Record<string, string>` | Source name → commit-ish. Makes this a reconcile commit: each commit is added as an additional parent, a `Reconciled: <source>=<commit id>` trailer is appended, and the pin in `.gitsheets/sources/<source>.toml` is written ([behaviors/sources.md § Reconciling](../behaviors/sources.md#reconciling)). An invalid name, a repeated one, no first parent, or a commit equal to the first parent is `reconcile_invalid`; a commit-ish that does not resolve is `parent_not_found` |
+| `allowUnresolved` | `boolean` | With `reconcile`: reference issues the moved pins cause, in records this transaction did not write, are returned in the result's `issues` instead of refusing the commit ([behaviors/sources.md](../behaviors/sources.md#when-a-reconcile-would-leave-a-reference-dangling)). Ignored without `reconcile` |
 
 In replace mode the transaction starts from the replaced tip's tree, the new commit takes the tip's first parent, and the ref moves from the old tip to the new commit by compare-and-swap. The result's `replacedCommitHash` names the commit that was replaced (`null` outside replace mode, and on a no-op).
 
@@ -126,6 +128,12 @@ await repo.transact(
     allowEmpty: true,
   },
   async () => {},
+);
+
+// Reconcile a mirrored source, fixing a referrer in the same commit.
+await repo.transact(
+  { message: 'Reconcile crm', reconcile: { crm: 'refs/remotes/origin/mirror/crm' } },
+  async (tx) => { await tx.sheet('accounts').delete('acme-old'); },
 );
 
 // Record what this state was built on, as an extra parent.

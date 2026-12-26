@@ -101,9 +101,24 @@ It runs the core's normalization — the same code the write path applies — on
 
 ### `sheet.checkRecords()`
 
-Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target` and `value` ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
+Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target`, `value`, and `targetSource` for a reference into a [source](../behaviors/sources.md) ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
 
 It never throws for a bad record: a record that fails to parse is an issue at path `[]` with `code: 'parse'`. It throws for a bad definition (`ConfigError`, `ContractError`) as opening the sheet would. The consumer validator (Standard Schema) does not run: the check covers what the repository itself declares. This is the adoption path for references on existing data ([behaviors/references.md § Whole-sheet check](../behaviors/references.md#whole-sheet-check)); it backs `check <sheet>` in both CLIs and `check_records` in Python.
+
+### `sheet.follow(path, field)`
+
+Returns `Promise<FollowedReference[]>`: every reference the record at `path` holds in `field`, resolved in order to the record it names ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)). Local and source-qualified references read alike; a source-qualified one is read from the source as the sheet's snapshot pins it.
+
+```typescript
+interface FollowedReference {
+  path: string[];                                         // [field] or [field, index]
+  target: { source: string | null; sheet: string; key: string };
+  record: Record<string, unknown> | null;                 // the target record, or null when unresolved
+  problem?: string;                                       // why it did not resolve
+}
+```
+
+A `field` the sheet does not declare as a reference is `ConfigError` (`config_invalid`); a `path` with no record is `NotFoundError` (`record_not_found`). An absent field returns `[]`.
 
 ### `sheet.geometry()`
 
