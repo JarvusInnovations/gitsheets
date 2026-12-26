@@ -25,6 +25,11 @@ export interface ValidationIssue {
   readonly sheet?: string;
   /** Reference issues: the target sheet. */
   readonly target?: string;
+  /**
+   * Reference issues: the target's source, for a reference into a named
+   * source (specs/behaviors/sources.md); absent for a local target.
+   */
+  readonly targetSource?: string;
   /** Reference issues: the unresolved value, as a string. */
   readonly value?: string;
 }
@@ -51,6 +56,7 @@ const STATUS_BY_CODE = {
   sheet_derived: 409,
   lock_held: 409,
   trailer_invalid: 422,
+  reconcile_invalid: 422,
   tip_mismatch: 409,
   tip_published: 409,
   replace_daemon_running: 409,
@@ -126,6 +132,7 @@ export type TransactionErrorCode =
   | 'sheet_derived'
   | 'lock_held'
   | 'trailer_invalid'
+  | 'reconcile_invalid'
   | 'tip_mismatch'
   | 'tip_published'
   | 'replace_daemon_running';

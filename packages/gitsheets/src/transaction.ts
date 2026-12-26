@@ -12,8 +12,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { CoreTransaction, callCore } from './core.js';
+import { coreReportIssueToIssue } from './validation.js';
 import { gitExec } from './git-exec.js';
-import { RefError, TransactionError } from './errors.js';
+import { RefError, TransactionError, type ValidationIssue } from './errors.js';
 import type { RecordLike } from './path-template/index.js';
 import type { Sheet } from './sheet.js';
 import type { StandardSchemaV1 } from './validation.js';
@@ -67,6 +68,20 @@ export interface TransactionOptions {
   readonly replace?: string;
   /** Commit even when nothing changed (specs/behaviors/transactions.md "Empty commits"). */
   readonly allowEmpty?: boolean;
+  /**
+   * Reconcile named sources: source name → commit-ish, in key order. Each
+   * commit becomes an additional parent, a `Reconciled: <source>=<id>`
+   * trailer is appended, and the pin in `.gitsheets/sources/<source>.toml`
+   * is written, all in this transaction's one commit. See
+   * specs/behaviors/sources.md "Reconciling".
+   */
+  readonly reconcile?: Readonly<Record<string, string>>;
+  /**
+   * With `reconcile`: commit even when moving a pin loses records that
+   * records this transaction did not write still reference; those issues
+   * come back in the result's `issues`. See specs/behaviors/sources.md.
+   */
+  readonly allowUnresolved?: boolean;
 }
 
 /** One commit trailer, `Key: value` — the shape `repo.readCommit` returns. */
@@ -89,6 +104,11 @@ export interface TransactionResult<T> {
   readonly parentCommitHash: string | null;
   /** Replace mode: the tip that was replaced; otherwise `null`. */
   readonly replacedCommitHash: string | null;
+  /**
+   * A reconcile with `allowUnresolved`: the reference issues the commit
+   * landed with. Empty otherwise.
+   */
+  readonly issues: readonly ValidationIssue[];
 }
 
 export type TransactionHandler<T> = (tx: Transaction) => Promise<T>;
@@ -315,6 +335,7 @@ export class Transaction {
       ref: r.refName ?? null,
       parentCommitHash: r.replacedCommitHash != null ? (r.parentCommitHash ?? null) : (r.parentCommitHash ?? this.#parentCommitHash),
       replacedCommitHash: r.replacedCommitHash ?? null,
+      issues: (r.issues ?? []).map(coreReportIssueToIssue),
     };
   }
 
@@ -336,6 +357,8 @@ export class Transaction {
     alsoParents: string[] | undefined;
     replace: string | undefined;
     allowEmpty: boolean;
+    reconcile: Array<{ source: string; commit: string }> | undefined;
+    allowUnresolved: boolean;
   } {
     const trailers = normalizeTrailers(opts.trailers);
     return {
@@ -349,6 +372,11 @@ export class Transaction {
       alsoParents: opts.alsoParents ? [...opts.alsoParents] : undefined,
       replace: opts.replace,
       allowEmpty: opts.allowEmpty === true,
+      reconcile:
+        opts.reconcile === undefined
+          ? undefined
+          : Object.entries(opts.reconcile).map(([source, commit]) => ({ source, commit })),
+      allowUnresolved: opts.allowUnresolved === true,
     };
   }
 }

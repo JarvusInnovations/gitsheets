@@ -77,6 +77,27 @@ interface CommitArgs extends GlobalArgs {
 
 type HeadArgs = GlobalArgs;
 
+interface ReconcileArgs extends GlobalArgs {
+  pins: string[];
+  allowUnresolved: boolean;
+}
+
+interface SourcesArgs extends GlobalArgs {
+  check: boolean;
+}
+
+interface FollowArgs extends GlobalArgs {
+  sheet: string;
+  path: string;
+  field: string;
+  format?: string;
+}
+
+interface UsageArgs extends GlobalArgs {
+  target: string;
+  json: boolean;
+}
+
 interface PushArgs extends GlobalArgs {
   remote: string;
   to?: string;
@@ -1338,6 +1359,92 @@ async function runHead(argv: HeadArgs): Promise<void> {
   process.stdout.write(`${JSON.stringify(info, null, 2)}\n`);
 }
 
+/**
+ * `git sheet reconcile <source>=<commit-ish>...` — a reconcile commit through
+ * `repo.reconcile` (specs/api/cli.md, specs/behaviors/sources.md).
+ */
+async function runReconcile(argv: ReconcileArgs): Promise<void> {
+  const sources: Record<string, string> = {};
+  for (const item of argv.pins) {
+    const eq = item.indexOf('=');
+    if (eq <= 0 || eq === item.length - 1) throw new CliUsageError(`reconcile expects <source>=<commit-ish>, got ${item}`);
+    const name = item.slice(0, eq);
+    if (name in sources) throw new CliUsageError(`reconcile: source ${name} given twice`);
+    sources[name] = item.slice(eq + 1);
+  }
+  const repo = await openCliRepo(argv);
+  const { message: _m, ...txOpts } = buildTxOpts(argv, '');
+  const opts: Parameters<typeof repo.reconcile>[1] = {
+    ...txOpts,
+    ...(argv.message !== undefined ? { message: argv.message } : {}),
+    ...(argv.allowUnresolved ? { allowUnresolved: true } : {}),
+  };
+  const result = await repo.reconcile(sources, opts);
+  for (const i of result.issues) {
+    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${i.record}: ${i.path.join('.')}: ${i.message}\n`);
+  }
+  process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
+}
+
+/** `git sheet sources [--check]` — list the declared sources, or check a commit. */
+async function runSources(argv: SourcesArgs): Promise<void> {
+  const repo = await openCliRepo(argv);
+  const refOpt = argv.ref !== undefined ? { ref: argv.ref } : {};
+  if (!argv.check) {
+    for (const s of await repo.sources(refOpt)) {
+      process.stdout.write(`${s.name} ${s.commit}${s.description ? ` ${s.description}` : ''}\n`);
+    }
+    return;
+  }
+  const report = await repo.checkSources(refOpt);
+  for (const p of report.problems) process.stdout.write(`${p.source}: ${p.code}: ${p.message}\n`);
+  if (report.problems.length > 0) {
+    throw new ValidationError('validation_failed', `sources: ${report.problems.length} problem(s) at ${report.commit}`, { issues: [] });
+  }
+}
+
+/** `git sheet follow <sheet> <path> <field>` — read through a reference. */
+async function runFollow(argv: FollowArgs): Promise<void> {
+  const { sheet } = await loadRepoAndSheet(argv);
+  const target = argv.path.replace(/\.(toml|md|mdx)$/, '');
+  const followed = await sheet.follow(target, argv.field);
+  const format = argv.format ?? 'json';
+  let unresolved = 0;
+  for (const f of followed) {
+    if (f.record === null) unresolved += 1;
+    if (format === 'toml') {
+      const label = `${f.target.source !== null ? `${f.target.source}:` : ''}${f.target.sheet}/${f.target.key}`;
+      process.stdout.write(`# ${label}${f.record === null ? ` (unresolved: ${f.problem ?? ''})` : ''}\n`);
+      if (f.record !== null) process.stdout.write(stringifyRecord_text(f.record, 'toml'));
+    } else {
+      process.stdout.write(`${JSON.stringify(f)}\n`);
+    }
+  }
+  if (unresolved > 0) {
+    throw new ValidationError('reference_unresolved', `follow: ${unresolved} reference(s) did not resolve`, { issues: [] });
+  }
+}
+
+/** `git sheet usage <[source:]sheet>` — who refers to each record of a target sheet. */
+async function runUsage(argv: UsageArgs): Promise<void> {
+  const repo = await openCliRepo(argv);
+  const colon = argv.target.indexOf(':');
+  const target =
+    colon === -1 ? { sheet: argv.target } : { source: argv.target.slice(0, colon), sheet: argv.target.slice(colon + 1) };
+  const u = await repo.referenceUsage(target, argv.ref !== undefined ? { ref: argv.ref } : {});
+  if (argv.json) {
+    process.stdout.write(`${JSON.stringify(u)}\n`);
+    return;
+  }
+  process.stdout.write(
+    `total ${u.total} unreferenced ${u.unreferenced.length} once ${u.once.length} multiple ${u.multiple.length}\n`,
+  );
+  for (const k of u.unreferenced) process.stdout.write(`unreferenced ${k}\n`);
+  for (const m of u.multiple) {
+    process.stdout.write(`multiple ${m.key} ${m.by.map((h) => `${h.sheet}/${h.record}`).join(',')}\n`);
+  }
+}
+
 async function runPush(argv: PushArgs): Promise<void> {
   const repo = await openCliRepo(argv);
   const opts: { remote: string; to?: string } = { remote: argv.remote };
@@ -1446,6 +1553,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
         ['also-parent', ['alsoParent', 'also-parent']],
         ['replace', ['replace']],
         ['allow-empty', ['allowEmpty', 'allow-empty']],
+        ['allow-unresolved', ['allowUnresolved', 'allow-unresolved']],
       ] as const) {
         if (!onCommandLine(flag)) for (const k of keys) delete a[k];
       }
@@ -1715,6 +1823,54 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
             describe: 'Commit even though no record changes',
           }),
       runCommit,
+    )
+    .command<ReconcileArgs>(
+      'reconcile <pins..>',
+      'Reconcile named sources: <source>=<commit-ish>... — one commit that takes each source commit as an extra parent, carries a Reconciled trailer, and writes the pin (see specs/behaviors/sources.md)',
+      (y) =>
+        y
+          .positional('pins', { type: 'string', array: true, demandOption: true })
+          .option('allow-unresolved', {
+            type: 'boolean',
+            default: false,
+            describe: 'Commit even when a moved pin loses records that working records still reference (they are listed on stderr)',
+          }),
+      runReconcile,
+    )
+    .command<SourcesArgs>(
+      'sources',
+      'List the named sources declared at --ref (default: the default branch); --check verifies the commit\'s Reconciled trailers, parents and pins',
+      (y) =>
+        y.option('check', {
+          type: 'boolean',
+          default: false,
+          describe: 'Check the commit instead of listing; exit 22 on any problem',
+        }),
+      runSources,
+    )
+    .command<FollowArgs>(
+      'follow <sheet> <path> <field>',
+      'Read through the references a record holds in <field> to the records they name (local or in a named source)',
+      (y) =>
+        y
+          .positional('sheet', { type: 'string', demandOption: true })
+          .positional('path', { type: 'string', demandOption: true })
+          .positional('field', { type: 'string', demandOption: true })
+          .option('format', {
+            type: 'string',
+            choices: ['json', 'toml'] as const,
+            describe: 'Output: one JSON line per reference (default), or each target record as TOML',
+          }),
+      runFollow,
+    )
+    .command<UsageArgs>(
+      'usage <target>',
+      'Which records of a target sheet (<sheet> or <source>:<sheet>) the working records reference: unreferenced, once, or more than once',
+      (y) =>
+        y
+          .positional('target', { type: 'string', demandOption: true })
+          .option('json', { type: 'boolean', default: false, describe: 'Print the whole usage object as JSON' }),
+      runUsage,
     )
     .command<HeadArgs>(
       'head',
