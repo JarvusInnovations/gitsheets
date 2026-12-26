@@ -296,7 +296,7 @@ A sheet's [references](references.md) are a store-level rule about this reposito
 
 ## Principles
 
-**Local** — the decisive trade-offs this design is built on (the options weighed: [0007](../decisions/0007-contracts-conformance-by-construction.md), [0008](../decisions/0008-contracts-vendored-bytes-are-the-lock.md)):
+**Local** — the decisive trade-offs this design is built on:
 
 - **The lock is the artifact.** When the artifact is committed, a separately
   recorded hash is a cache that can lie. The vendored bytes are what validation
