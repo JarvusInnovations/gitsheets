@@ -429,7 +429,7 @@ fn an_explicit_commit_must_be_reachable_from_the_declared_ref() {
 fn a_tag_or_commit_declaration_is_a_frozen_import() {
     // A tag.
     let (fx, crm1) = setup();
-    fx.repo.reference("refs/tags/crm-2026", crm1, gix::refs::transaction::PreviousValue::Any, "tag").unwrap();
+    holo_repo::update_ref(&fx.repo, "refs/tags/crm-2026", crm1, None).unwrap();
     let decl = src::render_source(None, "refs/tags/crm-2026").unwrap();
     transact(&fx.git, &[Op::RawWrite(".gitsheets/sources/crm.toml", &decl)]).unwrap();
     let c = commit_of(&transact_with(&fx.git, reconcile(&[("crm", None)]), &[]).unwrap());
@@ -452,8 +452,8 @@ fn a_tag_or_commit_declaration_is_a_frozen_import() {
 #[test]
 fn a_declared_branch_resolves_through_its_remote_tracking_ref() {
     let (fx, crm1) = setup();
-    fx.repo.reference("refs/remotes/origin/mirror/crm", crm1, gix::refs::transaction::PreviousValue::Any, "fetch").unwrap();
-    fx.repo.find_reference(CRM_REF).unwrap().delete().unwrap();
+    holo_repo::update_ref(&fx.repo, "refs/remotes/origin/mirror/crm", crm1, None).unwrap();
+    git(fx.dir.path(), &["update-ref", "-d", CRM_REF]);
     assert_eq!(src::resolve_declared_ref(&fx.repo, CRM_REF).unwrap(), Some(crm1));
     let c = commit_of(&transact_with(&fx.git, reconcile(&[("crm", None)]), &[]).unwrap());
     assert_eq!(parents_of(&fx.repo, c)[1], crm1);
