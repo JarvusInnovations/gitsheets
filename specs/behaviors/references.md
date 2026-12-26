@@ -436,8 +436,8 @@ committing transaction, only when some sheet in the tree declares references:
 - **Config scan.** Every sheet config under `.gitsheets/` is read to find the
   declarations (configs that do not contain the word `reference` are skipped
   without parsing). The rollup pass does the same.
-- **A write to a referring sheet.** One tree diff of that sheet's root against
-  the first parent; for each changed record, its frontmatter is parsed. Each
+- **A write to a referring sheet.** One streaming tree diff of that sheet's
+  root against the first parent (no tree is loaded whole); for each changed record, its frontmatter is parsed. Each
   key lookup is one tree-entry read. The first `field` lookup against a target
   reads every target record's frontmatter once and keeps the values for the
   rest of the pass; for a catalog of a few hundred datasets and dozens of
@@ -448,10 +448,16 @@ committing transaction, only when some sheet in the tree declares references:
 - **A source target.** Resolved **once per source per pass**, not per record:
   the first reference into a source reads its file and the pinned commit's tree
   id and keeps them; the first reference into one of its sheets reads that
-  sheet's config in the pinned tree and keeps it, and lists the sheet's keys
-  from the tree (no record read) into a set. Every later reference into that
-  sheet is a hash lookup. A whole-sheet check over N referring records costs N
-  frontmatter parses plus, per source sheet named, one tree listing.
+  sheet's config in the pinned tree and keeps it. Key lookups into any target
+  (local or source) are direct reads of the tree objects for the first 32;
+  after that the target's tree is loaded once, kept for the pass, and every
+  further lookup is in memory. So a commit that writes a few referring records
+  never loads a large target, and a whole-sheet check over N referring records
+  costs N frontmatter parses plus one tree load per target sheet named.
+  Measured on a packed repository: a whole-sheet check of 100,000 records,
+  each referring into a 100,000-record source sheet, takes 2.0 to 2.4 s, of
+  which reading and parsing the 100,000 records is 1.4 to 1.8 s; the commit
+  pass after writing one of those records takes about 0.3 s.
 - **A moved pin.** One tree diff of each named source sheet between the old and
   new pinned trees, like a change to a target sheet; referring sheets are read
   in full only when a key vanished or a definition changed.
