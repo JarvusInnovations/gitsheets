@@ -96,16 +96,16 @@ Backed by the Rust core's git repository discovery (gix). Fresh-but-initialized 
 | `repo.isAncestor(a, b)` | `Promise<boolean>` (v2.8+) — is commit `a` reachable from `b` |
 | `repo.tag(name, target?, { force? })` | (v2.11+) lightweight tag in-core; existing tag refused unless `force` — use instead of shelling out to `git tag -f` |
 | `repo.listTree(ref, path?)` | (v2.11+) direct entries `{ name, type, mode, hash }` at `<ref>:<path>` or `null` — use instead of `git ls-tree` |
-| `repo.reconcile(sources, opts?)` | A reconcile commit moving source pins (`{ crm: 'refs/remotes/origin/mirror/crm' }`): extra parent + `Reconciled: crm=<id>` trailer + `.gitsheets/sources/crm.toml` pin, nothing else; `opts.allowUnresolved` lands a pin that loses referenced records (issues in `result.issues`). See `sheet-config.md` → `reference` |
-| `repo.sources({ ref? })` | `Promise<SourceInfo[]>` — `{ name, description, commit }` per declared source |
-| `repo.checkSources({ ref? })` | `Promise<{ commit, sources, problems }>` — trailers, parents and pins agree; pins are ancestors. Problem codes `invalid` · `not-a-parent` · `pin-mismatch` · `unrecorded` · `unreachable` |
-| `repo.readReference({ source?, sheet, key }, { ref? })` | `Promise<{ source, sheet, key, record } \| null>` — resolve and read one reference (a source one through its pin) |
+| `repo.reconcile(sources, opts?)` | A reconcile commit: `['crm']` (to what its declared ref names now) or `{ crm: '<commit on that ref>' }` (or, undeclared, `{ erp: 'refs/heads/mirror/erp' }` to declare it): extra parent + `Reconciled: crm=<id>` trailer per source moved, nothing else; `result.reconciled` lists them; `opts.allowUnresolved` lands one that loses referenced records (issues in `result.issues`). See `sheet-config.md` → `reference` |
+| `repo.sources({ ref?, resolve? })` | `Promise<SourceInfo[]>` — `{ name, description, ref, commit }` per declared source (`commit`: the nearest reconcile's; `resolve: false` reads no history) |
+| `repo.checkSources({ ref? })` | `Promise<{ commit, sources, problems }>` — every `Reconciled` trailer names an extra parent of a declared source. Problem codes `invalid` · `undeclared` · `not-a-parent` · `unreachable` · `unrecorded` |
+| `repo.readReference({ source?, sheet, key }, { ref? })` | `Promise<{ source, sheet, key, record } \| null>` — resolve and read one reference (a source one through its nearest reconcile) |
 | `repo.referenceUsage({ source?, sheet }, { ref? })` | `Promise<{ target, total, unreferenced, once, multiple }>` — which target records the working records reference, and by whom |
 | `repo.merge({ theirs, ours?, prefer?, commit?, message? })` | `Promise<MergeResult>` (v2.8+) — sheet-aware merge: records changed on both sides are field-merged and written canonically; `prefer: 'fail'` (default) reports conflicts in `result.conflicts` with nothing written, `'ours'` / `'theirs'` resolves field, delete/modify and blob conflicts; `commit: false` = dry run. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run`. (v2.19+) `fastForward: false` always writes a merge commit `[ours, theirs]`; `trailers` (as `transact`) go on it; a merge that would dangle a reference throws `reference_unresolved` with nothing moved, and a dry run lists those in `result.issues` |
 
 ### `repo.transact`
 
-Commit-shape options (v2.15+): `alsoParents` (extra parents; provenance only, gitsheets attaches no behaviour — keep such a branch single-writer, append-only, published with `repo.push`), `replace: '<expected tip>'` (compare-and-swap amend; `tip_mismatch` / `tip_published` / `replace_daemon_running`), `allowEmpty`, `reconcile: { <source>: <commit-ish> }` (a reconcile commit, with the handler's record changes; `reconcile_invalid` for a bad name), `allowUnresolved` (with `reconcile`; the tolerated issues come back in `result.issues`). `repo.readCommit(rev?)` reads a commit back (parents as hashes, trailers as `[{key, value}]`); `repo.push({ to })` publishes up to a first-parent ancestor of the tip.
+Commit-shape options (v2.15+): `alsoParents` (extra parents; provenance only, gitsheets attaches no behaviour — keep such a branch single-writer, append-only, published with `repo.push`), `replace: '<expected tip>'` (compare-and-swap amend; `tip_mismatch` / `tip_published` / `replace_daemon_running`), `allowEmpty`, `reconcile: ['<source>']` or `{ <source>: <commit-ish> | null }` (a reconcile commit, with the handler's record changes; `reconcile_invalid` for a bad one; caller `Reconciled` trailers are refused), `allowUnresolved` (with `reconcile`; the tolerated issues come back in `result.issues`). `repo.readCommit(rev?)` reads a commit back (parents as hashes, trailers as `[{key, value}]`); `repo.push({ to })` publishes up to a first-parent ancestor of the tip.
 
 ```typescript
 const result = await repo.transact(
@@ -153,8 +153,9 @@ const all = await sheet.queryAll();
 | `sheet.loadBody(record)` | `Promise<T>` | Hydrate a body-less record (markdown sheets); no-op on TOML sheets |
 | `sheet.pathForRecord(record)` | `Promise<string>` | Render the path template; doesn't write |
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
-| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` | Schema failures and dangling references among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's source pins |
+| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` | Schema failures and dangling references among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's own nearest reconciles |
 | `sheet.follow(path, field)` | `Promise<FollowedReference[]>` | Read through every reference `field` holds: `{ path, target: { source, sheet, key }, record \| null, problem? }`; local and source references alike |
+| `sheet.migrateReferences()` | `Promise<string[]>` | Transaction-bound, after writing the new config: rewrite records a widened/narrowed declaration left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` | The geometry marked by `x-ogc-role` / `x-gitsheets-role`: `{ form: 'field', … }` or `{ form: 'pair', … }` |
 | `sheet.queryGeoJSON(filter?, opts?)` | `AsyncGenerator<string>` | Matching records as one GeoJSON FeatureCollection, in chunks (`geometry_undeclared` if none declared). Encoder also exported: `encodeGeoJSON`, `toGeoJSONFeature`, `geometryOf` |
 

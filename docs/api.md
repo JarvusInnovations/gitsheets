@@ -106,9 +106,9 @@ const store = await openStore(repo, {
 | `repo.tag(name, target?, { force? })` | Lightweight tag (default target: the default branch's tip, `HEAD` when bound to a detached `HEAD`); refuses an existing tag unless `force` — `git tag -f` without the spawn |
 | `repo.listTree(ref, path?)` | Direct entries `{ name, type, mode, hash }` of the tree at `<ref>:<path>`, or `null` — `git ls-tree` without the spawn |
 | `repo.merge({ theirs, ours?, prefer?, commit?, fastForward?, message?, trailers?, author?, committer? })` | Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow `prefer` (`fail` · `ours` · `theirs`) or are reported in the result, never thrown. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run`. `fastForward: false` writes a merge commit `[ours, theirs]` even when it could fast-forward; `trailers` (as `transact` takes them) go on the merge commit. Runs the [reference check](references.md) on the tree it would land: a dangling reference throws `reference_unresolved` and nothing moves; a dry run returns the issues in `result.issues` |
-| `repo.reconcile(sources, opts?)` | A [reconcile commit](references.md#reconciling): `{ crm: 'refs/remotes/origin/mirror/crm' }` — each source commit as an extra parent, a `Reconciled` trailer, the pin written. `opts.allowUnresolved` lands a pin that loses referenced records, returning them in `result.issues`. With record changes, pass `reconcile` (and `allowUnresolved`) to `repo.transact` |
-| `repo.sources({ ref? })` | `Promise<SourceInfo[]>` — the declared [sources](references.md#references-into-a-source): `{ name, description, commit }` |
-| `repo.checkSources({ ref? })` | `Promise<{ commit, sources, problems }>` — a commit's trailers, parents and pins agree, every pin is an ancestor |
+| `repo.reconcile(sources, opts?)` | A [reconcile commit](references.md#reconciling): `['crm']` (to what the declared ref names now) or `{ crm: '4f1c2e0…' }` (a commit on that ref; for an undeclared source, the full ref that declares it) — each source that moves as an extra parent with a `Reconciled` trailer; `result.reconciled` lists them. `opts.allowUnresolved` lands a reconcile that loses referenced records, returning them in `result.issues`. With record changes, pass `reconcile` (and `allowUnresolved`) to `repo.transact` |
+| `repo.sources({ ref?, resolve? })` | `Promise<SourceInfo[]>` — the declared [sources](references.md#references-into-a-source): `{ name, description, ref, commit }`, `commit` the nearest reconcile's (`resolve: false`: `null`, no history read) |
+| `repo.checkSources({ ref? })` | `Promise<{ commit, sources, problems }>` — every `Reconciled` trailer names an additional parent of a declared source, no merge dropped a later reconcile |
 | `repo.readReference({ source?, sheet, key }, { ref? })` | `Promise<{ source, sheet, key, record } \| null>` — resolve and read one reference |
 | `repo.referenceUsage({ source?, sheet }, { ref? })` | `Promise<{ target, total, unreferenced, once, multiple }>` — which records of a target sheet are referenced, and by which records |
 | `repo.refresh()` | Rebind every live Sheet to the default branch's current tree — for out-of-band ref movement (a successful `transact` and `repo.sync()` auto-refresh) |
@@ -138,6 +138,7 @@ const store = await openStore(repo, {
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
 | `sheet.checkRecords()` | `Promise<ValidationIssue[]>` — every schema failure and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing |
 | `sheet.follow(path, field)` | `Promise<FollowedReference[]>` — every reference the record holds in `field`, read through to its record: `{ path, target: { source, sheet, key }, record \| null, problem? }` |
+| `sheet.migrateReferences()` | `Promise<string[]>` — on a transaction-bound sheet, after writing its new config: rewrite the records whose references the [declaration change](references.md#widening-or-narrowing-a-declaration) left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` — the geometry its schema or contracts mark: `{ form: 'field', field, format? }` or `{ form: 'pair', latitude, longitude }` ([Geometry and GeoJSON](geometry.md)) |
 | `sheet.queryGeoJSON(filter?, opts?)` | `AsyncGenerator<string>` — the matching records as one GeoJSON `FeatureCollection`, in text chunks; `opts` adds `fields`, `limit` and `onInvalidGeometry` to `query`'s. `ConfigError('geometry_undeclared')` when the sheet declares no geometry |
 | `sheet.normalizeRecord(record)` | `Promise<T>` — canonical form, no write: the core's normalization of the marshalled record (array order and key order exactly as a write commits them; `null` keys dropped; unrepresentable values throw `ValidationError`) |
@@ -367,9 +368,9 @@ Subclasses:
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
 | `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit or on `repo.merge`, when a [reference](references.md) names nothing or a removed target is still referenced; `attachment_type_refused` / `attachment_too_large` / `attachment_count_exceeded` when a sheet's attachment policy refuses an attachment |
-| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held`, `reconcile_invalid` (a bad `reconcile` option, or a source pin moved without a reconcile) |
+| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held`, `reconcile_invalid` (a bad `reconcile` option, or a `Reconciled` trailer passed by hand) |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
-| `RefError` | `ref_not_found`, `not_an_ancestor` |
+| `RefError` | `ref_not_found`, `not_an_ancestor`, `source_history_incomplete` and `source_objects_missing` (a source must be resolved and this clone lacks the history or the source commit: [shallow clones](references.md#in-a-shallow-clone)) |
 | `PathTemplateError` | `path_render_failed`, `path_invalid_chars` |
 | `NotFoundError` | `record_not_found` |
 | `ContractError` | `contract_missing`, `contract_invalid`, `contract_unsatisfied` (carries `contract` and, on `contract_unsatisfied`, the conformance report in `issues`) |
