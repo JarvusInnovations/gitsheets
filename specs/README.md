@@ -43,26 +43,31 @@ specs/
 │   ├── axi.md            # gitsheets-axi, the agent-facing CLI
 │   ├── http.md           # gitsheets-api, the HTTP API
 │   └── python-binding.md
-└── behaviors/            # Cross-cutting rules referenced from multiple APIs
-    ├── path-templates.md
-    ├── validation.md
-    ├── normalization.md
-    ├── transactions.md
-    ├── freshness.md
-    ├── default-branch.md
-    ├── indexing.md
-    ├── push-sync.md
-    ├── aggregation.md
-    ├── rollups.md
-    ├── attachments.md
-    ├── content-types.md
-    ├── contracts.md
-    ├── geometry.md
-    ├── references.md
-    ├── merge.md
-    ├── patch-semantics.md
-    └── distribution.md
+├── behaviors/            # Cross-cutting rules referenced from multiple APIs
+│   ├── path-templates.md
+│   ├── validation.md
+│   ├── normalization.md
+│   ├── transactions.md
+│   ├── freshness.md
+│   ├── default-branch.md
+│   ├── indexing.md
+│   ├── push-sync.md
+│   ├── aggregation.md
+│   ├── rollups.md
+│   ├── attachments.md
+│   ├── content-types.md
+│   ├── contracts.md
+│   ├── geometry.md
+│   ├── references.md
+│   ├── merge.md
+│   ├── patch-semantics.md
+│   └── distribution.md
+└── decisions/            # Decision records (NNNN-slug.md), created with the first one
 ```
+
+### Decision records
+
+`specs/decisions/` is where a decision record goes when one is warranted (the directory is created with the first record): one record per question where substantial discussion weighed real alternatives, holding the options, the one chosen, and why the others lost. A record never states current behavior; where a record and a spec disagree, the spec wins. A spec rule a record shaped links to it in one line (`Why: [NNNN](decisions/...)`). Read the linked record before proposing to change such a rule. The protocol is the specops skill's [decisions-protocol reference](../.claude/skills/specops/references/decisions-protocol.md); list the records with `.claude/skills/specops/scripts/specops decisions`.
 
 ### Why no `data-model.md`?
 
