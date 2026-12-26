@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [sheet-references, merge-reference-check]
 specs:
   - specs/behaviors/references.md
@@ -17,6 +17,7 @@ specs:
   - specs/concepts.md
   - specs/deferred.md
 issues: [230]
+pr: 429
 ---
 
 # Plan: a reference type over several targets, and named sources
@@ -88,34 +89,34 @@ Decisions: [0001 references and named sources](../specs/decisions/0001-reference
 
 ## Validation
 
-- [ ] Config: both declaration forms parse; malformed `targets`, mixed forms,
+- [x] Config: both declaration forms parse; malformed `targets`, mixed forms,
       bad source names are `config_invalid` naming the field.
-- [ ] Existing one-sheet references behave exactly as before (the existing
+- [x] Existing one-sheet references behave exactly as before (the existing
       reference tests pass unchanged).
-- [ ] Reference tables: single and list values resolve against allowed local
+- [x] Reference tables: single and list values resolve against allowed local
       targets and `'*'`; a disallowed target, a missing key, a malformed table
       are unresolved with clear messages; both the single table and the array
       of tables round-trip byte for byte through canonical normalization.
-- [ ] Source-qualified references resolve through the pin using only the
+- [x] Source-qualified references resolve through the pin using only the
       working commit; a record added to the source after the pin is unresolved
       until a reconcile moves the pin.
-- [ ] Reconcile: one call reconciles several sources at once, with record
+- [x] Reconcile: one call reconciles several sources at once, with record
       changes in the same transaction; the commit has the source commits as
       extra parents, one `Reconciled` trailer each, the pins written, and the
       working tree otherwise unchanged.
-- [ ] A reconcile whose new pin lost a referenced record is refused naming the
+- [x] A reconcile whose new pin lost a referenced record is refused naming the
       referring records; with `allowUnresolved` it commits and returns those
       issues; issues in records the transaction wrote still refuse.
-- [ ] A pin moved without a reconcile is `reconcile_invalid`.
-- [ ] `checkSources` reports nothing for a gitsheets reconcile commit and each
+- [x] A pin moved without a reconcile is `reconcile_invalid`.
+- [x] `checkSources` reports nothing for a gitsheets reconcile commit and each
       problem code for hand-made bad commits.
-- [ ] History replay: `checkRecords` at an old commit validates against that
+- [x] History replay: `checkRecords` at an old commit validates against that
       commit's pin.
-- [ ] `follow` / `readReference` read through local and source-qualified
+- [x] `follow` / `readReference` read through local and source-qualified
       references from the library, both CLIs and Python.
-- [ ] `referenceUsage` reports unreferenced / once / multiple correctly.
-- [ ] 100,000-record validation pass measured and reported.
-- [ ] Full checks as CI runs them: `cargo build --workspace --all-targets`,
+- [x] `referenceUsage` reports unreferenced / once / multiple correctly.
+- [x] 100,000-record validation pass measured and reported.
+- [x] Full checks as CI runs them: `cargo build --workspace --all-targets`,
       `cargo test -p gitsheets-core`, `cargo clippy --workspace --all-targets
       -- -D warnings`, the napi release build and its `npm test`,
       `npm run build`, `npm run type-check`, workspace `npm test`, the maturin
@@ -130,4 +131,31 @@ Decisions: [0001 references and named sources](../specs/decisions/0001-reference
 
 ## Notes
 
+- Built as specced. Core: `config.rs` (`ReferenceConfig::One` / `Many`,
+  `TargetPattern`), new `source.rs` (source files, pin rule, commit check),
+  `reference.rs` (resolver keyed by `(source, sheet)`, moved-pin step,
+  `follow`, `read_reference`, `usage`), `transaction.rs` (`reconcile`,
+  `allow_unresolved`, `TransactionResult.issues`), `merge.rs` (merge pin
+  rule). Tests in `source_tests.rs`; the existing reference tests pass
+  unchanged.
+- Encoding: the reference table is the one stored form. A compact string was
+  rejected because keys are paths that may contain `/` and `:`.
+- Override: a reconcile refuses by default; `allowUnresolved` tolerates only
+  issues in records the transaction did not write, for a source it reconciles.
+- Performance (packed repo, `bench_validation_of_100k_source_references`):
+  whole-sheet check of 100,000 source-qualified references 2.0 to 2.4 s (1.4
+  to 1.8 s of it reading and parsing the records), usage 2.1 s, commit pass
+  for one written record 0.3 s. The first measurement of the one-record pass
+  was 1.1 s; replacing the holo-tree diff with gix's streaming tree diff and
+  reading the first 32 lookups straight from the object database brought it
+  to 0.3 s.
+- HTTP: writes validate source references through the core pass and carry
+  `targetSource`; reconcile and source reads are out of scope there
+  (specs/api/http.md).
+- `mkdocs build` was not run locally (mkdocs not installed).
+
 ## Follow-ups
+
+- Merge bases between two working branches that both reconciled one source
+  can be source commits (specs/behaviors/sources.md "Where it does not hold");
+  a guard in `repo.merge` would need its own design.
