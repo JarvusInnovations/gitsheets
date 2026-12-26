@@ -370,18 +370,23 @@ printf 'users/**/*.toml merge=gitsheets\n' >> .gitattributes
 
 The driver resolves the sheet owning `<path>` from HEAD's configs, field-merges the three files, and writes the canonical result over `<ours>` (exit 0). On a field conflict — or a path no sheet owns — it falls back to `git merge-file`, leaving git's usual markers, and exits 1.
 
-### `gitsheets reconcile <source>=<commit-ish>...`
+### `gitsheets reconcile <source>[=<commit-ish>]...`
 
-Move the pins of one or more [sources](references.md#references-into-a-source) in one reconcile commit: each source commit becomes an additional parent, a `Reconciled: <source>=<id>` trailer is added per source, and `.gitsheets/sources/<source>.toml` is written. Prints the commit, or `no change`. A reconcile whose new pin lost a record a working record still references exits 22 listing the referrers; `--allow-unresolved` commits anyway and lists them on stderr. Takes `--message` and the commit-shape flags.
+Move one or more [sources](references.md#references-into-a-source) in one reconcile commit. A bare `<source>` moves to what its declared `ref` names now; `<source>=<commit-ish>` moves to a commit on that ref's history, or, for a source not declared yet, declares it with that full ref in the same commit. Each source that moves becomes an additional parent with a `Reconciled: <source>=<id>` trailer. Prints the commit, or `no change`. A reconcile that loses a record a working record still references exits 22 listing the referrers; `--allow-unresolved` commits anyway and lists them on stderr. Takes `--message` and the commit-shape flags.
 
 ```bash
-gitsheets reconcile crm=refs/remotes/origin/mirror/crm
-gitsheets reconcile crm=4f1c2e0 billing=mirror/billing --allow-unresolved
+gitsheets reconcile crm
+gitsheets reconcile crm=4f1c2e0 billing --allow-unresolved
+gitsheets reconcile erp=refs/heads/mirror/erp     # declares erp
 ```
 
-### `gitsheets sources [--check]`
+### `gitsheets sources [--check] [--no-resolve]`
 
-List the declared sources at `--ref` (default: the default branch) as `<name> <commit> [description]`. `--check` checks that commit instead: every `Reconciled` trailer names a parent and matches the pin, every moved pin is recorded, every pinned commit is an ancestor; one `<source>: <code>: <message>` line per problem, exit 22 when there are any.
+List the declared sources at `--ref` (default: the default branch) as `<name> <ref> <commit> [description]`, the commit being the one its nearest reconcile names (`unreconciled` when none; `-` with `--no-resolve`, which reads no history). `--check` checks that commit instead: every `Reconciled` trailer names an additional parent of a declared source, and no merge dropped a later reconcile; one `<source>: <code>: <message>` line per problem, exit 22 when there are any.
+
+### `gitsheets migrate-references <sheet> <config-file>`
+
+Write the file as the sheet's config and rewrite every record whose references the change leaves in the old form, in one commit ([Widening or narrowing a declaration](references.md#widening-or-narrowing-a-declaration)). Lists each rewritten record on stderr.
 
 ### `gitsheets follow <sheet> <path> <field>`
 

@@ -190,16 +190,25 @@ reference = { sheet = 'people' }                          # by key: the record p
 reference = { targets = ['invoices', 'estimates'] }   # also '*' (any sheet), 'crm:accounts', 'crm:*'
 ```
 
-The value is a table `{ sheet, key, source? }` (a list: an array of them, `[[links]]`): `subject = { sheet = "invoices", key = "2026-014" }`. Canonical TOML writes it as a sorted `[subject]` section. A disallowed sheet, a missing `key`, an unknown key: `reference_unresolved`.
+A value holds **exactly the parts the declaration leaves open**, one canonical form, no default among alternatives:
+
+| Declaration fixes | Value |
+| --- | --- |
+| source and sheet (`{ sheet }`, `{ source, sheet }`) | bare key `"a1"` |
+| one place (`['invoices', 'estimates']`, `['crm:*']`) | `{ sheet, key }` |
+| several places (`['crm:*', 'invoices']`, `['crm:*', 'erp:items']`) | `{ source, sheet, key }`; no `source` for a sheet of this tree |
+
+A list is an array of them (`[[links]]`). Fixed parts given on input are checked and dropped on write; a mismatching one is `reference_unresolved`, as are a disallowed sheet, a missing `key`, an unknown key. Reads (`follow`, `usage`, issues) always give the full `{ source, sheet, key }`. **Widening or narrowing** a declaration changes the stored form: the config change alone is refused naming the records; rewrite them in the same commit with `tx.sheet(name).migrateReferences()` after `tx.writeFile(config)`, or `git sheet migrate-references <sheet> <config-file>` / `gitsheets-axi migrate-references …`.
 
 **Sources** — records on another branch (a mirror a sync tool maintains), never resolved by branch name:
 
-- Declared in `.gitsheets/sources/<name>.toml`: `[source]` with `commit` (the pin, a full id) and optional `description`. Name: letters, digits, `_ . -`.
-- Referenced as `reference = { source = 'crm', sheet = 'accounts' }` (bare key values) or via `targets = ['crm:accounts']` (tables with `source = "crm"`).
-- Resolved from the working commit only: pin → that commit's tree → its own `.gitsheets/<sheet>.toml` → key. Records added upstream after the pin don't resolve until a reconcile.
-- The pin moves only by a **reconcile**: `repo.reconcile({ crm: 'refs/remotes/origin/mirror/crm' })`, `transact({ reconcile: {...} }, …)`, `git sheet reconcile crm=<rev>`, `gitsheets-axi reconcile crm=<rev>`. One commit: source commit as extra parent + `Reconciled: crm=<id>` trailer + pin written. Writing the pin any other way is `reconcile_invalid`. Never merge the source's files into the working tree.
-- A reconcile whose new pin lost a referenced record is refused (`reference_unresolved`, naming the referrers); fix them in the same transaction, or `allowUnresolved: true` / `--allow-unresolved` to land it and get the issues back in `result.issues`.
-- `repo.checkSources()` / `git sheet sources --check` verifies trailers, parents and pins agree on any commit. Read through with `sheet.follow(path, field)` / `repo.readReference(...)` / `follow <sheet> <path> <field>`; prove coverage of a mirror with `repo.referenceUsage({ source, sheet })` / `usage crm:accounts` (unreferenced / once / multiple).
+- Declared in `.gitsheets/sources/<name>.toml`: `[source]` with `ref` (the channel: a full ref like `refs/heads/mirror/crm`, or a tag or full commit id for a frozen import) and optional `description`. No commit is stored there. Name: letters, digits, `_ . -`. `refs/heads/<b>` also finds `refs/remotes/origin/<b>`.
+- Referenced as `reference = { source = 'crm', sheet = 'accounts' }` (bare key values) or via `targets` (tables, per the forms above).
+- The commit a source stands at is the **nearest reconcile**: the first `Reconciled: crm=<id>` trailer on the working commit's first-parent chain. → that commit's tree → its own `.gitsheets/<sheet>.toml` → key. Records added upstream don't resolve until the next reconcile.
+- A source moves only by a **reconcile**: `repo.reconcile(['crm'])` (to what the declared ref names now), `repo.reconcile({ crm: '<commit on that ref>' })`, `transact({ reconcile: ['crm'] }, …)`, `git sheet reconcile crm`, `gitsheets-axi reconcile crm`. One commit: source commit as extra parent + `Reconciled` trailer. First reconcile of an undeclared source: `reconcile crm=refs/heads/mirror/crm` writes the file too. Already there: commits nothing. A commit off the declared ref, or a hand-written `Reconciled` trailer: `reconcile_invalid`. Never merge the source's files into the working tree.
+- A reconcile that loses a referenced record is refused (`reference_unresolved`, naming the referrers); fix them in the same transaction, or `allowUnresolved: true` / `--allow-unresolved` to land it and get the issues back in `result.issues`. `repo.merge` keeps the later of two reconciles; divergent ones (rewritten mirror) are `not_an_ancestor`.
+- **Shallow clones** work until a source is needed: reads, writes without source references, same-tree references, and rewrites that leave source references unchanged all succeed. Adding/changing a source reference, `checkRecords`, `follow`/`usage` on a source and reconcile throw `RefError` `source_history_incomplete` (deepen: `git fetch --deepen=<n>`) or `source_objects_missing` (fetch the named commit).
+- `repo.checkSources()` / `git sheet sources --check` verifies every `Reconciled` trailer names an extra parent of a declared source, on any commit. Read through with `sheet.follow(path, field)` / `repo.readReference(...)` / `follow <sheet> <path> <field>`; prove coverage of a mirror with `repo.referenceUsage({ source, sheet })` / `usage crm:accounts` (unreferenced / once / multiple).
 
 ### `sort`
 

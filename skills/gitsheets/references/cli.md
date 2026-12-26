@@ -207,13 +207,14 @@ Sheet-aware merge: record files changed on both sides are field-merged and writt
 ### reconcile, sources, follow, usage
 
 ```bash
-gitsheets reconcile crm=refs/remotes/origin/mirror/crm [billing=mirror/billing] [--allow-unresolved] [--message m]
-gitsheets sources [--check] [--ref <rev>]
+gitsheets reconcile crm [billing=<commit>] [erp=refs/heads/mirror/erp] [--allow-unresolved] [--message m]
+gitsheets sources [--check] [--no-resolve] [--ref <rev>]
+gitsheets migrate-references <sheet> <config-file>
 gitsheets follow <sheet> <path> <field> [--format json|toml]
 gitsheets usage <[source:]sheet> [--json]
 ```
 
-`reconcile` makes one commit per call: each source commit as an extra parent, a `Reconciled: <source>=<id>` trailer per source, the pin in `.gitsheets/sources/<source>.toml`; prints the commit or `no change`. Refused (exit 22) when the new pin loses a record a working record references, unless `--allow-unresolved` (tolerated issues on stderr). `sources` lists `<name> <commit> [description]`; `--check` prints `<source>: <code>: <message>` per problem, exit 22. `follow` prints one JSON line `{ path, target, record }` per reference (exit 22 when one does not resolve). `usage` prints `total … unreferenced … once … multiple …` then the unreferenced and multiply-referenced keys.
+`reconcile` makes one commit per call: a bare name moves to its declared ref's commit, `name=<commit>` to a commit on that ref (or declares an undeclared source with that full ref); each source that moves is an extra parent with a `Reconciled: <source>=<id>` trailer; prints the commit or `no change`. Refused (exit 22) when it loses a record a working record references, unless `--allow-unresolved` (tolerated issues on stderr). `sources` lists `<name> <ref> <commit> [description]` (`--no-resolve`: no history read, for shallow clones); `--check` prints `<source>: <code>: <message>` per problem, exit 22. `follow` prints one JSON line `{ path, target, record }` per reference (exit 22 when one does not resolve). `usage` prints `total … unreferenced … once … multiple …` then the unreferenced and multiply-referenced keys. `migrate-references` writes the config and rewrites the records a widened or narrowed declaration left in the old form, one commit. A source that cannot be resolved in a shallow clone exits 65 (`source_history_incomplete`: deepen; `source_objects_missing`: fetch the named commit).
 
 ## Exit codes
 
