@@ -111,6 +111,10 @@ record_query_candidates = _tree_ref_defaults(_core.record_query_candidates)
 record_aggregate = _tree_ref_defaults(_core.record_aggregate)
 rollup_status = _tree_ref_defaults(_core.rollup_status)
 check_records = _tree_ref_defaults(_core.check_records)
+sources = _tree_ref_defaults(_core.sources)
+follow = _tree_ref_defaults(_core.follow)
+read_reference = _tree_ref_defaults(_core.read_reference)
+reference_usage = _tree_ref_defaults(_core.reference_usage)
 sheet_geometry = _tree_ref_defaults(_core.sheet_geometry)
 verify_sheet_contract = _tree_ref_defaults(_core.verify_sheet_contract)
 record_index_unique = _tree_ref_defaults(_core.record_index_unique)
@@ -141,6 +145,17 @@ def commit_read(git_dir: str, rev: Optional[str] = None) -> Optional[dict]:
     info = _core.commit_read(git_dir, rev)
     info["branch"] = None
     return info
+
+
+def check_sources(git_dir: str, rev: Optional[str] = None, open_root: str = ".") -> dict:
+    """Check one commit's reconcile records (specs/behaviors/sources.md
+    "Checking a commit"); Node's ``repo.checkSources``. With no ``rev`` it
+    checks the bound default branch's tip. Returns ``{commit, sources,
+    problems}``, each problem ``{source, code, message}``."""
+    if rev is None:
+        binding = _binding.as_binding(git_dir)
+        return _core.core_check_sources(binding, binding.ref, open_root)
+    return _core.core_check_sources(git_dir, rev, open_root)
 
 
 def tag_set(git_dir: str, name: str, target: Optional[str] = None, force: bool = False) -> str:
@@ -194,6 +209,11 @@ __all__ = [
     "record_aggregate",
     "rollup_status",
     "check_records",
+    "sources",
+    "check_sources",
+    "follow",
+    "read_reference",
+    "reference_usage",
     "sheet_geometry",
     "tree_read_blob",
     "tree_entry_hash",
@@ -356,6 +376,8 @@ def transact(
     also_parents: Optional[list[str]] = None,
     replace: Optional[str] = None,
     allow_empty: bool = False,
+    reconcile: Optional[list[tuple[str, str]]] = None,
+    allow_unresolved: bool = False,
 ) -> Iterator[Transaction]:
     """Open a transaction, commit on success, discard on error.
 
@@ -381,6 +403,14 @@ def transact(
     which must be ``replace`` (``tip_mismatch`` otherwise, ``tip_published``
     when a remote-tracking ref has it); commit even when nothing changed.
     The result gains ``replaced_commit_hash``.
+
+    ``reconcile`` — a list of ``(source, commit_ish)`` — makes a reconcile
+    commit (specs/behaviors/sources.md): each commit becomes an additional
+    parent, a ``Reconciled: <source>=<id>`` trailer is appended, and the pin
+    in ``.gitsheets/sources/<source>.toml`` is written, with whatever the
+    block changes, in one commit. ``allow_unresolved`` lets a reconcile land
+    when moving a pin loses records that unwritten working records still
+    reference; those issues are in the result's ``issues``.
 
     Yields a :class:`Transaction`. On clean exit the transaction is finalized
     (commit-on-success-only, with no-op detection); on exception it is
@@ -439,6 +469,8 @@ def transact(
         also_parents,
         replace,
         allow_empty,
+        reconcile,
+        allow_unresolved,
     )
     facade = Transaction(inner)
     try:
@@ -454,6 +486,7 @@ def transact(
             "ref_name": None,
             "parent_commit_hash": None,
             "replaced_commit_hash": None,
+            "issues": [],
         }
         return
     result = inner.finalize()

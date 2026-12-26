@@ -126,6 +126,9 @@ fn raise_core_error(py: Python<'_>, err: &gitsheets_core::Error) -> PyErr {
             if let Some(r) = &issue.reference {
                 let _ = d.set_item("sheet", r.sheet.clone());
                 let _ = d.set_item("target", r.target.clone());
+                if let Some(src) = &r.target_source {
+                    let _ = d.set_item("target_source", src.clone());
+                }
                 let _ = d.set_item("value", r.value.clone());
             }
             let _ = list.append(d);
@@ -877,6 +880,9 @@ fn issue_to_py<'py>(
     if let Some(r) = issue.reference {
         d.set_item("sheet", r.sheet)?;
         d.set_item("target", r.target)?;
+        if let Some(src) = r.target_source {
+            d.set_item("target_source", src)?;
+        }
         d.set_item("value", r.value)?;
     }
     Ok(d)
@@ -1533,10 +1539,198 @@ fn check_records<'py>(
         if let Some(r) = issue.reference {
             d.set_item("sheet", r.sheet)?;
             d.set_item("target", r.target)?;
+            if let Some(src) = r.target_source {
+                d.set_item("target_source", src)?;
+            }
             d.set_item("value", r.value)?;
         }
         out.append(d)?;
     }
+    Ok(out)
+}
+
+// ── sources and reading through references (specs/behaviors/sources.md) ───────
+
+fn source_to_py<'py>(py: Python<'py>, d: gitsheets_core::source::SourceDecl) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("name", d.name)?;
+    out.set_item("description", d.description)?;
+    out.set_item("commit", d.commit)?;
+    Ok(out)
+}
+
+/// The sources declared at `tree_ref` as `[{name, description, commit}]`;
+/// Node's `repo.sources`.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, open_root=".".to_string()))]
+fn sources<'py>(py: Python<'py>, git_dir: String, tree_ref: String, open_root: String) -> PyResult<Bound<'py, PyList>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let list = gitsheets_core::source::list_sources(&ctx, &mut tree, &open_root).map_err(|e| raise_core_error(py, &e))?;
+    let out = PyList::empty(py);
+    for d in list {
+        out.append(source_to_py(py, d)?)?;
+    }
+    Ok(out)
+}
+
+/// Check one commit's reconcile records; Node's `repo.checkSources`. Returns
+/// `{commit, sources, problems}`.
+#[pyfunction]
+#[pyo3(signature = (git_dir, rev, open_root=".".to_string()))]
+fn core_check_sources<'py>(py: Python<'py>, git_dir: String, rev: String, open_root: String) -> PyResult<Bound<'py, PyDict>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let r = gitsheets_core::source::check_commit(&repo, &rev, &open_root).map_err(|e| raise_core_error(py, &e))?;
+    let out = PyDict::new(py);
+    out.set_item("commit", r.commit)?;
+    let sources = PyList::empty(py);
+    for d in r.sources {
+        sources.append(source_to_py(py, d)?)?;
+    }
+    out.set_item("sources", sources)?;
+    let problems = PyList::empty(py);
+    for p in r.problems {
+        let d = PyDict::new(py);
+        d.set_item("source", p.source)?;
+        d.set_item("code", p.code)?;
+        d.set_item("message", p.message)?;
+        problems.append(d)?;
+    }
+    out.set_item("problems", problems)?;
+    Ok(out)
+}
+
+/// Read through every reference the record at `path` holds in `field`;
+/// Node's `sheet.follow`. Returns `[{path, target, record, problem?}]`.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, path, field, open_root=".".to_string(), prefix=String::new()))]
+#[allow(clippy::too_many_arguments)]
+fn follow<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    path: String,
+    field: String,
+    open_root: String,
+    prefix: String,
+) -> PyResult<Bound<'py, PyList>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let config_path = gitsheets_core::sheet::join_path(&[&open_root, ".gitsheets", &format!("{sheet}.toml")]);
+    let s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let list = gitsheets_core::reference::follow(&ctx, &mut tree, &s, &open_root, &path, &field)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let out = PyList::empty(py);
+    for f in list {
+        let d = PyDict::new(py);
+        d.set_item("path", f.path)?;
+        let target = PyDict::new(py);
+        target.set_item("source", f.source)?;
+        target.set_item("sheet", f.sheet)?;
+        target.set_item("key", f.key)?;
+        d.set_item("target", target)?;
+        match f.record {
+            Some(v) => d.set_item("record", value_to_py(py, v)?)?,
+            None => d.set_item("record", py.None())?,
+        }
+        if let Some(p) = f.problem {
+            d.set_item("problem", p)?;
+        }
+        out.append(d)?;
+    }
+    Ok(out)
+}
+
+/// Resolve one reference and read the record it names, or `None`; Node's
+/// `repo.readReference`. Returns `{source, sheet, key, record}`.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, key, source=None, open_root=".".to_string()))]
+fn read_reference<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    key: String,
+    source: Option<String>,
+    open_root: String,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let r = gitsheets_core::reference::read_reference(&ctx, &mut tree, &open_root, source.as_deref(), &sheet, &key)
+        .map_err(|e| raise_core_error(py, &e))?;
+    match r {
+        None => Ok(None),
+        Some(v) => {
+            let d = PyDict::new(py);
+            d.set_item("source", source)?;
+            d.set_item("sheet", sheet)?;
+            d.set_item("key", key)?;
+            d.set_item("record", value_to_py(py, v)?)?;
+            Ok(Some(d))
+        }
+    }
+}
+
+/// Which records of a target sheet the working records reference; Node's
+/// `repo.referenceUsage`. Returns `{target, total, unreferenced, once,
+/// multiple}`.
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, source=None, open_root=".".to_string()))]
+fn reference_usage<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    source: Option<String>,
+    open_root: String,
+) -> PyResult<Bound<'py, PyDict>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let u = gitsheets_core::reference::usage(&ctx, &mut tree, &open_root, source.as_deref(), &sheet)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let out = PyDict::new(py);
+    let target = PyDict::new(py);
+    target.set_item("source", source)?;
+    target.set_item("sheet", sheet)?;
+    out.set_item("target", target)?;
+    out.set_item("total", u.keys.len())?;
+    let unreferenced = PyList::empty(py);
+    let once = PyList::empty(py);
+    let multiple = PyList::empty(py);
+    for (key, holders) in u.keys {
+        let by = PyList::empty(py);
+        for h in &holders {
+            let hd = PyDict::new(py);
+            hd.set_item("sheet", h.sheet.clone())?;
+            hd.set_item("record", h.record.clone())?;
+            hd.set_item("path", h.path.clone())?;
+            by.append(hd)?;
+        }
+        match holders.len() {
+            0 => unreferenced.append(key)?,
+            1 => {
+                let e = PyDict::new(py);
+                e.set_item("key", key)?;
+                e.set_item("by", by.get_item(0)?)?;
+                once.append(e)?;
+            }
+            _ => {
+                let e = PyDict::new(py);
+                e.set_item("key", key)?;
+                e.set_item("by", by)?;
+                multiple.append(e)?;
+            }
+        }
+    }
+    out.set_item("unreferenced", unreferenced)?;
+    out.set_item("once", once)?;
+    out.set_item("multiple", multiple)?;
     Ok(out)
 }
 
@@ -1733,7 +1927,7 @@ impl CoreTransaction {
     /// `(name, email)` tuples; `trailers` a list of `(key, value)` tuples. A
     /// concurrent open on the same repo raises `TransactionError`.
     #[staticmethod]
-    #[pyo3(signature = (git_dir, message, time_seconds, offset_minutes=0, parent=None, branch=None, author=None, committer=None, trailers=None, orphan=false, also_parents=None, replace=None, allow_empty=false))]
+    #[pyo3(signature = (git_dir, message, time_seconds, offset_minutes=0, parent=None, branch=None, author=None, committer=None, trailers=None, orphan=false, also_parents=None, replace=None, allow_empty=false, reconcile=None, allow_unresolved=false))]
     #[allow(clippy::too_many_arguments)]
     fn begin(
         py: Python<'_>,
@@ -1750,6 +1944,8 @@ impl CoreTransaction {
         also_parents: Option<Vec<String>>,
         replace: Option<String>,
         allow_empty: bool,
+        reconcile: Option<Vec<(String, String)>>,
+        allow_unresolved: bool,
     ) -> PyResult<Self> {
         let core_opts = TransactionOptions {
             parent,
@@ -1764,6 +1960,8 @@ impl CoreTransaction {
             also_parents,
             replace,
             allow_empty,
+            reconcile: reconcile.unwrap_or_default(),
+            allow_unresolved,
         };
         match Transaction::begin(&git_dir, core_opts) {
             Ok(tx) => Ok(CoreTransaction {
@@ -2200,6 +2398,11 @@ impl CoreTransaction {
                 d.set_item("ref_name", r.ref_name)?;
                 d.set_item("parent_commit_hash", r.parent_commit_hash)?;
                 d.set_item("replaced_commit_hash", r.replaced_commit_hash)?;
+                let issues = PyList::empty(py);
+                for i in r.issues {
+                    issues.append(issue_to_py(py, i)?)?;
+                }
+                d.set_item("issues", issues)?;
                 Ok(d)
             }
             Err(err) => Err(raise_core_error(py, &err)),
@@ -2304,6 +2507,11 @@ fn _gitsheets(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(record_aggregate, m)?)?;
     m.add_function(wrap_pyfunction!(rollup_status, m)?)?;
     m.add_function(wrap_pyfunction!(check_records, m)?)?;
+    m.add_function(wrap_pyfunction!(sources, m)?)?;
+    m.add_function(wrap_pyfunction!(core_check_sources, m)?)?;
+    m.add_function(wrap_pyfunction!(follow, m)?)?;
+    m.add_function(wrap_pyfunction!(read_reference, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_usage, m)?)?;
     m.add_function(wrap_pyfunction!(sheet_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(tree_read_blob, m)?)?;
     m.add_function(wrap_pyfunction!(tree_entry_hash, m)?)?;
