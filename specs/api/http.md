@@ -202,7 +202,7 @@ The API ships no filter of its own ([deferred.md](../deferred.md#gitsheets-api-i
 
 ### Mounting outside Fastify
 
-`createNodeHandler` and the Vite plugin hand Node's raw `req` and `res` to Fastify, which reads the body itself (why a mount and not a proxy: [0005](../decisions/0005-api-mounted-through-fastify-routing.md)). **The host must not consume a request's body before the adapter does.**
+`createNodeHandler` and the Vite plugin hand Node's raw `req` and `res` to Fastify, which reads the body itself. **The host must not consume a request's body before the adapter does.**
 
 - In Express or Connect, mount the handler ahead of any body-parsing middleware (`express.json()`, `urlencoded`, `multer`), or keep that middleware off the prefix.
 - In Vite, no other middleware on the prefix may read the body before it. Vite's own dev-server middleware does not parse bodies.
