@@ -278,14 +278,19 @@ export interface MergeOptions {
 export interface SourceInfo {
   readonly name: string;
   readonly description: string | null;
-  /** The pin: the full id of the source commit last reconciled to. */
-  readonly commit: string;
+  /** The declared channel: a full ref name or a full commit id. */
+  readonly ref: string;
+  /**
+   * The commit the source stands at: the nearest reconcile's, read from the
+   * history (`null` when never reconciled, or with `resolve: false`).
+   */
+  readonly commit: string | null;
 }
 
 /** One problem `repo.checkSources` found. */
 export interface SourceProblem {
   readonly source: string;
-  readonly code: 'invalid' | 'not-a-parent' | 'pin-mismatch' | 'unrecorded' | 'unreachable';
+  readonly code: 'invalid' | 'undeclared' | 'not-a-parent' | 'unreachable' | 'unrecorded';
   readonly message: string;
 }
 
@@ -797,7 +802,7 @@ export class Repository {
       }
       if (start.kind === 'unborn' && !coreTx.isMutated() && !normalized.allowEmpty) {
         tx.discard();
-        return { value, commitHash: null, treeHash: null, ref: null, parentCommitHash: null, replacedCommitHash: null, issues: [] };
+        return { value, commitHash: null, treeHash: null, ref: null, parentCommitHash: null, replacedCommitHash: null, issues: [], reconciled: [] };
       }
       let result = await tx.finalize(value);
       let pointerMoved = false;
@@ -1119,17 +1124,19 @@ export class Repository {
   }
 
   /**
-   * Make a reconcile commit that moves the pins of one or more sources and
-   * changes nothing else: `transact({ message, reconcile: sources, … }, async
-   * () => {})`. A reconcile that moves no pin commits nothing. See
+   * Make a reconcile commit that moves one or more sources and changes
+   * nothing else: `transact({ message, reconcile: sources, … }, async () =>
+   * {})`. `sources` is a list of names (each moves to its declared ref's
+   * commit) or a map of name → commit-ish (`null`: the declared ref). A
+   * reconcile that moves no source commits nothing. See
    * specs/api/repository.md#reporeconcilesources-opts and
    * specs/behaviors/sources.md.
    */
   async reconcile(
-    sources: Readonly<Record<string, string>>,
+    sources: readonly string[] | Readonly<Record<string, string | null>>,
     opts: Omit<TransactionOptions, 'message' | 'reconcile'> & { readonly message?: string } = {},
   ): Promise<TransactionResult<void>> {
-    const names = Object.keys(sources);
+    const names = Array.isArray(sources) ? [...sources] : Object.keys(sources);
     const message = opts.message ?? `Reconcile ${names.join(', ')}`;
     return this.transact({ ...opts, message, reconcile: sources }, async () => {});
   }
@@ -1141,15 +1148,30 @@ export class Repository {
   }
 
   /**
-   * The sources declared at a tree (default: the default branch's tip).
+   * The commit whose history resolves sources for a read at `ref` (default:
+   * the default branch's tip): a source is resolved from the nearest
+   * reconcile in a commit's history, so a read names its commit, not only
+   * its tree (specs/behaviors/sources.md "The reconciled commit").
+   */
+  async historyRef(ref?: string): Promise<string | undefined> {
+    const r = ref ?? this.#pinnedAt ?? (await this.#defaultBranchRef()) ?? 'HEAD';
+    return (await this.resolveTreeForRef(r).catch(() => EMPTY_TREE_HASH)) === EMPTY_TREE_HASH ? undefined : r;
+  }
+
+  /**
+   * The sources declared at a tree (default: the default branch's tip), each
+   * with the commit it stands at. `resolve: false` leaves `commit` null and
+   * reads no history (works in any shallow clone).
    * See specs/api/repository.md#reposourcesopts.
    */
-  async sources(opts: { readonly ref?: string } = {}): Promise<SourceInfo[]> {
+  async sources(opts: { readonly ref?: string; readonly resolve?: boolean } = {}): Promise<SourceInfo[]> {
     const tree = await this.#referenceTree(opts.ref);
-    return callCore(() => addon.listSources(this.#gitDir, tree, '.')).map((s) => ({
+    const history = await this.historyRef(opts.ref);
+    return callCore(() => addon.listSources(this.#gitDir, tree, '.', history, opts.resolve ?? true)).map((s) => ({
       name: s.name,
       description: s.description ?? null,
-      commit: s.commit,
+      ref: s.ref,
+      commit: s.commit ?? null,
     }));
   }
 
@@ -1163,7 +1185,7 @@ export class Repository {
     const r = callCore(() => addon.checkSources(this.#gitDir, rev, '.'));
     return {
       commit: r.commit,
-      sources: r.sources.map((s) => ({ name: s.name, description: s.description ?? null, commit: s.commit })),
+      sources: r.sources.map((s) => ({ name: s.name, description: s.description ?? null, ref: s.ref, commit: s.commit ?? null })),
       problems: r.problems.map((p) => ({ source: p.source, code: p.code as SourceProblem['code'], message: p.message })),
     };
   }
@@ -1177,9 +1199,10 @@ export class Repository {
     opts: { readonly ref?: string } = {},
   ): Promise<ReadReferenceResult | null> {
     const tree = await this.#referenceTree(opts.ref);
+    const history = await this.historyRef(opts.ref);
     const source = target.source ?? null;
     const record = callCore(() =>
-      addon.readReference(this.#gitDir, tree, '.', source ?? undefined, target.sheet, String(target.key)),
+      addon.readReference(this.#gitDir, tree, '.', source ?? undefined, target.sheet, String(target.key), history),
     );
     if (record == null) return null;
     return { source, sheet: target.sheet, key: String(target.key), record: record as Record<string, unknown> };
@@ -1195,8 +1218,11 @@ export class Repository {
     opts: { readonly ref?: string } = {},
   ): Promise<ReferenceUsage> {
     const tree = await this.#referenceTree(opts.ref);
+    const history = await this.historyRef(opts.ref);
     const source = target.source ?? null;
-    const entries = callCore(() => addon.referenceUsage(this.#gitDir, tree, '.', source ?? undefined, target.sheet));
+    const entries = callCore(() =>
+      addon.referenceUsage(this.#gitDir, tree, '.', source ?? undefined, target.sheet, history),
+    );
     const unreferenced: string[] = [];
     const once: Array<{ key: string; by: ReferenceHolder }> = [];
     const multiple: Array<{ key: string; by: ReferenceHolder[] }> = [];

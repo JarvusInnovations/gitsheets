@@ -2388,6 +2388,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
    * specs/behaviors/references.md.
    */
   async checkRecords(): Promise<ValidationIssue[]> {
+    const history = this.#transaction !== undefined ? undefined : await this.#historyForRead();
     const issues =
       this.#transaction !== undefined
         ? (this.#ensureCoreSheetOpened(),
@@ -2402,9 +2403,24 @@ export class Sheet<T extends RecordLike = RecordLike> {
               this.#configPath,
               openRootFromConfigPath(this.#configPath),
               this.#prefix,
+              history,
             ),
           );
     return issues.map(coreReportIssueToIssue);
+  }
+
+  /**
+   * The commit whose history resolves sources for this sheet's read snapshot
+   * (specs/behaviors/sources.md "The reconciled commit"): the commit the
+   * sheet's ref (or the default branch) names, when its tree is the snapshot.
+   * `undefined` otherwise — a source then cannot be resolved, and a read
+   * that needs one says so.
+   */
+  async #historyForRead(): Promise<string | undefined> {
+    const ref = await this.#repo.historyRef(this.#pinnedRef);
+    if (ref === undefined) return undefined;
+    const tree = await this.#repo.resolveTreeForRef(ref).catch(() => undefined);
+    return tree === (this.#readRef ?? EMPTY_TREE_HASH) ? ref : undefined;
   }
 
   /**
@@ -2414,6 +2430,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
    * and specs/behaviors/references.md "Reading through a reference".
    */
   async follow(path: string, field: string): Promise<FollowedReference[]> {
+    const history = this.#transaction !== undefined ? undefined : await this.#historyForRead();
     const raw =
       this.#transaction !== undefined
         ? (this.#ensureCoreSheetOpened(),
@@ -2430,6 +2447,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
               this.#prefix,
               path,
               field,
+              history,
             ),
           );
     return raw.map((f) => {
@@ -2441,6 +2459,22 @@ export class Sheet<T extends RecordLike = RecordLike> {
       };
       return out;
     });
+  }
+
+  /**
+   * Rewrite the references of every record this transaction-bound sheet
+   * holds that a change to its declaration, in this transaction, left in the
+   * previous declaration's canonical form (specs/behaviors/references.md
+   * "Changing a declaration"). Write the new config first. Returns the record
+   * paths rewritten. Throws TypeError outside a transaction.
+   */
+  async migrateReferences(): Promise<string[]> {
+    if (this.#transaction === undefined) {
+      throw new TypeError('Sheet.migrateReferences() writes: call it on a sheet opened inside repo.transact');
+    }
+    this.#transaction.reopenCoreSheet(this.#name, this.#configPath, this.#prefix);
+    const paths = callCore(() => this.#transaction!.coreTx.migrateReferences(this.#name, this.#configPath));
+    return paths;
   }
 
   /**

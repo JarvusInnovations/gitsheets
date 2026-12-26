@@ -78,12 +78,18 @@ interface CommitArgs extends GlobalArgs {
 type HeadArgs = GlobalArgs;
 
 interface ReconcileArgs extends GlobalArgs {
-  pins: string[];
+  sources: string[];
   allowUnresolved: boolean;
 }
 
 interface SourcesArgs extends GlobalArgs {
   check: boolean;
+  resolve: boolean;
+}
+
+interface MigrateReferencesArgs extends GlobalArgs {
+  sheet: string;
+  config: string;
 }
 
 interface FollowArgs extends GlobalArgs {
@@ -1360,17 +1366,20 @@ async function runHead(argv: HeadArgs): Promise<void> {
 }
 
 /**
- * `git sheet reconcile <source>=<commit-ish>...` — a reconcile commit through
- * `repo.reconcile` (specs/api/cli.md, specs/behaviors/sources.md).
+ * `git sheet reconcile <source>[=<commit-ish>]...` — a reconcile commit
+ * through `repo.reconcile` (specs/api/cli.md, specs/behaviors/sources.md). A
+ * bare name moves to the declared ref's commit; `name=<rev>` reconciles to an
+ * explicit commit the declared ref reaches, or declares an undeclared source
+ * with that full ref.
  */
 async function runReconcile(argv: ReconcileArgs): Promise<void> {
-  const sources: Record<string, string> = {};
-  for (const item of argv.pins) {
+  const sources: Record<string, string | null> = {};
+  for (const item of argv.sources) {
     const eq = item.indexOf('=');
-    if (eq <= 0 || eq === item.length - 1) throw new CliUsageError(`reconcile expects <source>=<commit-ish>, got ${item}`);
-    const name = item.slice(0, eq);
+    if (eq === 0 || eq === item.length - 1) throw new CliUsageError(`reconcile expects <source> or <source>=<commit-ish>, got ${item}`);
+    const name = eq === -1 ? item : item.slice(0, eq);
     if (name in sources) throw new CliUsageError(`reconcile: source ${name} given twice`);
-    sources[name] = item.slice(eq + 1);
+    sources[name] = eq === -1 ? null : item.slice(eq + 1);
   }
   const repo = await openCliRepo(argv);
   const { message: _m, ...txOpts } = buildTxOpts(argv, '');
@@ -1383,6 +1392,7 @@ async function runReconcile(argv: ReconcileArgs): Promise<void> {
   for (const i of result.issues) {
     process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${i.record}: ${i.path.join('.')}: ${i.message}\n`);
   }
+  for (const r of result.reconciled) process.stderr.write(`gitsheets reconcile: ${r.source} ${r.commit}\n`);
   process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
 }
 
@@ -1391,8 +1401,9 @@ async function runSources(argv: SourcesArgs): Promise<void> {
   const repo = await openCliRepo(argv);
   const refOpt = argv.ref !== undefined ? { ref: argv.ref } : {};
   if (!argv.check) {
-    for (const s of await repo.sources(refOpt)) {
-      process.stdout.write(`${s.name} ${s.commit}${s.description ? ` ${s.description}` : ''}\n`);
+    for (const s of await repo.sources({ ...refOpt, resolve: argv.resolve })) {
+      const at = s.commit ?? (argv.resolve ? 'unreconciled' : '-');
+      process.stdout.write(`${s.name} ${s.ref} ${at}${s.description ? ` ${s.description}` : ''}\n`);
     }
     return;
   }
@@ -1401,6 +1412,26 @@ async function runSources(argv: SourcesArgs): Promise<void> {
   if (report.problems.length > 0) {
     throw new ValidationError('validation_failed', `sources: ${report.problems.length} problem(s) at ${report.commit}`, { issues: [] });
   }
+}
+
+/**
+ * `git sheet migrate-references <sheet> <config-file>` — write the sheet's
+ * new config and rewrite every record's references into the new
+ * declaration's canonical form, in one commit
+ * (specs/behaviors/references.md "Changing a declaration").
+ */
+async function runMigrateReferences(argv: MigrateReferencesArgs): Promise<void> {
+  const text = await readFile(argv.config, 'utf8');
+  const repo = await openCliRepo(argv);
+  const txOpts = buildTxOpts(argv, argv.message ?? `Change the ${argv.sheet} declaration and migrate its references`);
+  let rewritten: string[] = [];
+  const result = await repo.transact(txOpts, async (tx) => {
+    const configPath = tx.sheet(argv.sheet, argv.prefix ? { prefix: argv.prefix } : {}).configPath;
+    tx.writeFile(configPath, text);
+    rewritten = await tx.sheet(argv.sheet, argv.prefix ? { prefix: argv.prefix } : {}).migrateReferences();
+  });
+  for (const r of rewritten) process.stderr.write(`gitsheets migrate-references: rewrote ${argv.sheet}/${r}\n`);
+  process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
 }
 
 /** `git sheet follow <sheet> <path> <field>` — read through a reference. */
@@ -1825,28 +1856,43 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
       runCommit,
     )
     .command<ReconcileArgs>(
-      'reconcile <pins..>',
-      'Reconcile named sources: <source>=<commit-ish>... — one commit that takes each source commit as an extra parent, carries a Reconciled trailer, and writes the pin (see specs/behaviors/sources.md)',
+      'reconcile <sources..>',
+      'Reconcile named sources: <source>... moves each to the commit its declared ref names now; <source>=<commit-ish> to a commit that ref reaches (or declares an undeclared source with that full ref). One commit: each source commit an extra parent with a Reconciled trailer (see specs/behaviors/sources.md)',
       (y) =>
         y
-          .positional('pins', { type: 'string', array: true, demandOption: true })
+          .positional('sources', { type: 'string', array: true, demandOption: true })
           .option('allow-unresolved', {
             type: 'boolean',
             default: false,
-            describe: 'Commit even when a moved pin loses records that working records still reference (they are listed on stderr)',
+            describe: 'Commit even when moving a source loses records that working records still reference (they are listed on stderr)',
           }),
       runReconcile,
     )
     .command<SourcesArgs>(
       'sources',
-      'List the named sources declared at --ref (default: the default branch); --check verifies the commit\'s Reconciled trailers, parents and pins',
+      'List the named sources declared at --ref (default: the default branch) with their declared ref and the commit each stands at; --check verifies the commit\'s Reconciled trailers and parents',
       (y) =>
-        y.option('check', {
-          type: 'boolean',
-          default: false,
-          describe: 'Check the commit instead of listing; exit 22 on any problem',
-        }),
+        y
+          .option('check', {
+            type: 'boolean',
+            default: false,
+            describe: 'Check the commit instead of listing; exit 22 on any problem',
+          })
+          .option('resolve', {
+            type: 'boolean',
+            default: true,
+            describe: 'Read history for the commit each source stands at (--no-resolve: declarations only, for a shallow clone)',
+          }),
       runSources,
+    )
+    .command<MigrateReferencesArgs>(
+      'migrate-references <sheet> <config>',
+      'Write <config> as the sheet\'s config and rewrite its records\' references into the new declaration\'s canonical form, in one commit (see specs/behaviors/references.md)',
+      (y) =>
+        y
+          .positional('sheet', { type: 'string', demandOption: true })
+          .positional('config', { type: 'string', demandOption: true, describe: 'Path of the new sheet config file' }),
+      runMigrateReferences,
     )
     .command<FollowArgs>(
       'follow <sheet> <path> <field>',
