@@ -4,7 +4,7 @@
 
 `gitsheets-api` serves a gitsheets repository over HTTP. It is its own npm package (`packages/gitsheets-api/`), published unscoped as `gitsheets-api` in lockstep with `gitsheets` on the `v*` track ([behaviors/distribution.md](../behaviors/distribution.md)), and a consumer of the `gitsheets` library like `gitsheets-axi` ([api/axi.md](axi.md)). The library package itself ships no HTTP layer.
 
-The core of the package is a **Fastify plugin**, `gitsheetsApi`, that an application registers under a prefix of its choice (why: [0002](../decisions/0002-http-api-as-a-fastify-plugin.md)). The package also ships adapters that mount it in a Node HTTP server, in Express or Connect, and in Vite's dev server, and a standalone server, `gitsheets-api serve`. Behind the plugin, one small **backend** interface reaches git. The package ships the **local** backend, which drives the library against a repository on disk.
+The core of the package is a **Fastify plugin**, `gitsheetsApi`, that an application registers under a prefix of its choice. Not a framework-neutral `(Request) => Promise<Response>` handler, because Fastify validates and serializes from JSON Schema, generates the OpenAPI document and gives `authorize` a hook, and the only runtimes it rules out (edge workers) are out of scope. The package also ships adapters that mount it in a Node HTTP server, in Express or Connect, and in Vite's dev server, and a standalone server, `gitsheets-api serve`. Behind the plugin, one small **backend** interface reaches git. The package ships the **local** backend, which drives the library against a repository on disk.
 
 What it serves:
 
