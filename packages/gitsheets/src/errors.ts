@@ -63,6 +63,8 @@ const STATUS_BY_CODE = {
   ref_not_found: 404,
   not_an_ancestor: 409,
   parent_not_found: 404,
+  source_history_incomplete: 409,
+  source_objects_missing: 409,
   path_render_failed: 422,
   path_invalid_chars: 422,
   record_not_found: 404,
@@ -179,7 +181,12 @@ export class IndexError extends GitsheetsError {
   }
 }
 
-export type RefErrorCode = 'ref_not_found' | 'not_an_ancestor' | 'parent_not_found';
+export type RefErrorCode =
+  | 'ref_not_found'
+  | 'not_an_ancestor'
+  | 'parent_not_found'
+  | 'source_history_incomplete'
+  | 'source_objects_missing';
 
 export class RefError extends GitsheetsError {
   constructor(code: RefErrorCode, message: string, options?: GitsheetsErrorOptions) {
