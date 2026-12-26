@@ -48,8 +48,8 @@ alone, merging the source's files in): [decision 0001](../decisions/0001-referen
 ```toml
 # .gitsheets/sources/crm.toml
 [source]
-commit = '4f1c2e0b9a7d6c5b4a3928170f6e5d4c3b2a1908'
-description = 'Contacts and accounts mirrored nightly from the CRM'
+commit = "4f1c2e0b9a7d6c5b4a3928170f6e5d4c3b2a1908"
+description = "Contacts and accounts mirrored nightly from the CRM"
 ```
 
 | Key | Required | Meaning |
@@ -175,8 +175,11 @@ with its first parent's:
 - A source file **removed** commits; references into that source stop
   resolving, and the reference pass checks every record that may hold one.
 
-Plain git commits that bypass gitsheets are not checked at commit; the check
-below reports them.
+The comparison is with the first parent, as for the other commit-time passes;
+in [replace mode](transactions.md#replacing-the-tip) that is the replaced tip's
+first parent, so replacing a reconcile commit means reconciling again in the
+replacement. Plain git commits that bypass gitsheets are not checked at
+commit; the check below reports them.
 
 ## Pins on merge
 

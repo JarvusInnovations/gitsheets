@@ -205,19 +205,19 @@ Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or
 
 #### `reconcile`
 
-`reconcile <source>=<commit-ish>... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the branch `--ref` names (or `--commit-to`), with the commit-shape flags. Output: `result: reconciled` with `commit` and one `sources` row per source (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad name or a moved pin without a reconcile is `RECONCILE_INVALID`.
+`reconcile <source>=<commit-ish>... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the default branch (`--branch`), with the commit-shape flags. Output: `result: reconciled` with `commit` and one `sources` row per source (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad name or a moved pin without a reconcile is `RECONCILE_INVALID`.
 
 #### `sources`
 
-`sources [--check]` lists the [sources](../behaviors/sources.md) declared at `--ref` (`name`, `commit`, `description`). With `--check` it runs `repo.checkSources` on that commit: clean is `result: ok`; otherwise `SOURCES_INVALID` (exit `1`) whose `help` lists each problem as `<source>: <code>: <message>`.
+`sources [--check]` lists the [sources](../behaviors/sources.md) declared at the default branch's tip (`name`, `commit`, `description`). With `--check` it runs `repo.checkSources` on that commit: clean is `result: ok`; otherwise `SOURCES_INVALID` (exit `1`) whose `help` lists each problem as `<source>: <code>: <message>`.
 
 #### `follow`
 
-`follow <sheet> <path> <field>` reads through every reference the record holds in `field` ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), at `--ref`: one row per reference (`path`, `source`, `sheet`, `key`) with the target record under `record`, or `problem` when it does not resolve (then exit `1`, code `REFERENCE_UNRESOLVED`, after printing the rows). `--fields a,b` keeps those fields of each target record.
+`follow <sheet> <path> <field>` reads through every reference the record holds in `field` ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), at the default branch's tip: one row per reference (`path`, `source`, `sheet`, `key`) with the target record under `record`, or `problem` when it does not resolve (then exit `1`, code `REFERENCE_UNRESOLVED`, after printing the rows). `--fields a,b` keeps those fields of each target record.
 
 #### `usage`
 
-`usage <[source:]sheet>` reports which records of the target sheet the working records reference, at `--ref` ([behaviors/references.md § Who refers to a record](../behaviors/references.md#who-refers-to-a-record)): `total`, the counts of `unreferenced`, `once` and `multiple` keys, then the `unreferenced` keys and the `multiple` keys with their holders, truncated to `--limit` (default 50) rows each with a hint naming `--json-out <file>` for the full object.
+`usage <[source:]sheet>` reports which records of the target sheet the working records reference, at the default branch's tip ([behaviors/references.md § Who refers to a record](../behaviors/references.md#who-refers-to-a-record)): `total`, the counts of `unreferenced`, `once` and `multiple` keys, then the `unreferenced` keys and the `multiple` keys with their holders, truncated to `--limit` (default 50) rows each with a hint naming `--json-out <file>` for the full object.
 
 #### `commit`
 
