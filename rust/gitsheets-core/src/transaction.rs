@@ -71,9 +71,10 @@ pub struct TransactionOptions {
     pub replace: Option<String>,
     /// Commit even when nothing changed ("Empty commits").
     pub allow_empty: bool,
-    /// Reconcile these sources, in order: source name → commit-ish
+    /// Reconcile these sources, in order: source name and an optional
+    /// commit-ish to reconcile to (default: the declared ref's commit now)
     /// (`specs/behaviors/sources.md` "Reconciling").
-    pub reconcile: Vec<(String, String)>,
+    pub reconcile: Vec<(String, Option<String>)>,
     /// With `reconcile`: land the commit when moving a pin loses records that
     /// unwritten working records still reference, returning those issues.
     pub allow_unresolved: bool,
@@ -93,6 +94,8 @@ pub struct TransactionResult {
     /// Reconcile with `allow_unresolved`: the reference issues the commit
     /// landed with. Empty otherwise.
     pub issues: Vec<crate::error::ValidationIssue>,
+    /// The sources the commit moved, with the commit each now stands at.
+    pub reconciled: Vec<(String, String)>,
 }
 
 // ── process-wide open-transaction registry ────────────────────────────────────
@@ -141,8 +144,11 @@ pub struct Transaction {
     /// Replace mode: the tip being replaced and its tree.
     replace_tip: Option<(ObjectId, ObjectId)>,
     allow_empty: bool,
-    /// Sources this transaction reconciles, in order.
+    /// Sources this transaction moves, in order (reconciles already at
+    /// their commit are left out).
     reconciled: Vec<(String, ObjectId)>,
+    /// Source files a first reconcile declares: (name, declared ref).
+    declare: Vec<(String, String)>,
     allow_unresolved: bool,
 }
 
@@ -242,40 +248,17 @@ impl Transaction {
                 }
             }
 
-            // Reconcile: each source commit is an additional parent and gets a
-            // `Reconciled` trailer (`specs/behaviors/sources.md` "Reconciling").
-            let mut reconciled: Vec<(String, ObjectId)> = Vec::new();
-            let mut trailers = opts.trailers.clone();
-            for (name, spec) in &opts.reconcile {
-                if !crate::config::valid_source_name(name) {
-                    return Err(Error::ReconcileInvalid {
-                        message: format!(
-                            "reconcile names {name:?}, which is not a source name (letters, digits, `_`, `.`, `-`, starting with a letter or digit)"
-                        ),
-                    });
-                }
-                if reconciled.iter().any(|(n, _)| n == name) {
-                    return Err(Error::ReconcileInvalid {
-                        message: format!("reconcile names source {name:?} twice"),
-                    });
-                }
-                if parent_commit_hash.is_none() {
-                    return Err(Error::ReconcileInvalid {
-                        message: "reconcile needs a first parent: the branch is unborn (or the commit is an orphan); make a first commit, then reconcile".into(),
-                    });
-                }
-                let id = resolve_commit_spec(&repo, spec, &format!("reconcile {name}"))?;
-                if Some(id) == parent_commit_hash {
-                    return Err(Error::ReconcileInvalid {
-                        message: format!("reconcile {name}: {spec} is the first parent itself"),
-                    });
-                }
-                if !extra_parents.contains(&id) {
-                    extra_parents.push(id);
-                }
-                trailers.push((crate::source::RECONCILED_TRAILER.to_string(), format!("{name}={id}")));
-                reconciled.push((name.clone(), id));
+            // `Reconciled` trailers are written by reconcile alone: the trailer
+            // is the record of which parent is which source.
+            if opts.trailers.iter().any(|(k, _)| k == crate::source::RECONCILED_TRAILER) {
+                return Err(Error::ReconcileInvalid {
+                    message: format!(
+                        "a {} trailer is written by reconcile, never by hand: pass reconcile instead",
+                        crate::source::RECONCILED_TRAILER
+                    ),
+                });
             }
+            let mut trailers = opts.trailers.clone();
 
             // A branch other than the parent ref: capture its tip (the CAS
             // expectation at commit); absent means "create". An orphan only
@@ -303,11 +286,27 @@ impl Transaction {
                 Some((tip, _)) => Some(tip),
                 None => parent_commit_hash,
             };
-            let root = match &start {
+            let mut root = match &start {
                 Some(hash) => holo_repo::create_tree_from_ref(&repo, &hash.to_string())
                     .map_err(record::map_ht)?,
                 None => MutableTree::empty(),
             };
+
+            // Reconcile (specs/behaviors/sources.md "Reconciling"): each
+            // source that moves gets its commit as an additional parent and a
+            // `Reconciled` trailer; one already at that commit is left alone.
+            let (reconciled, declare) = resolve_reconciles(&repo, &mut root, parent_commit_hash, &opts.reconcile)?;
+            for (name, id) in &reconciled {
+                if Some(*id) == parent_commit_hash {
+                    return Err(Error::ReconcileInvalid {
+                        message: format!("reconcile {name}: {id} is the first parent itself"),
+                    });
+                }
+                if !extra_parents.contains(id) {
+                    extra_parents.push(*id);
+                }
+                trailers.push((crate::source::RECONCILED_TRAILER.to_string(), format!("{name}={id}")));
+            }
 
             Ok(Transaction {
                 repo,
@@ -325,12 +324,13 @@ impl Transaction {
                 trailers,
                 time_seconds: opts.time_seconds,
                 offset_minutes: opts.offset_minutes,
-                any_mutation: !reconciled.is_empty(),
+                any_mutation: !reconciled.is_empty() || !declare.is_empty(),
                 closed: false,
                 extra_parents,
                 replace_tip,
                 allow_empty: opts.allow_empty,
                 reconciled,
+                declare,
                 allow_unresolved: opts.allow_unresolved,
             })
         })();
@@ -404,6 +404,7 @@ impl Transaction {
             parent_commit_hash: parent_str.clone(),
             replaced_commit_hash: None,
             issues: Vec::new(),
+            reconciled: Vec::new(),
         };
 
         if !self.any_mutation && !self.orphan && !self.allow_empty && self.replace_tip.is_none() {
@@ -446,9 +447,9 @@ impl Transaction {
             }
         }
 
-        // Reconcile: write each source's pin into the tree, before the passes
-        // read it (specs/behaviors/sources.md "Reconciling").
-        if let Err(e) = self.write_pins() {
+        // A first reconcile of an undeclared source declares it, in the
+        // same commit (specs/behaviors/sources.md "Declaring a source").
+        if let Err(e) = self.write_declarations() {
             self.release();
             return Err(e);
         }
@@ -481,7 +482,9 @@ impl Transaction {
         };
 
         // No-op detection: resulting tree equals the (new) first parent's tree.
-        if let (Some(parent), false) = (self.parent_commit_hash, self.allow_empty) {
+        // A reconcile that moves a source commits even though the tree is
+        // unchanged: the commit itself (parent + trailer) is the record.
+        if let (Some(parent), false) = (self.parent_commit_hash, self.allow_empty || !self.reconciled.is_empty()) {
             let mut parent_tree =
                 match holo_repo::create_tree_from_ref(&self.repo, &parent.to_string()) {
                     Ok(t) => t,
@@ -573,6 +576,7 @@ impl Transaction {
             parent_commit_hash: parent_str,
             replaced_commit_hash: self.replace_tip.map(|(t, _)| t.to_string()),
             issues: tolerated,
+            reconciled: self.reconciled.iter().map(|(n, id)| (n.clone(), id.to_string())).collect(),
         })
     }
 
@@ -629,22 +633,57 @@ impl Transaction {
             ),
             None => None,
         };
-        // The pin rule: a pin moves only by a reconcile of this transaction
-        // (specs/behaviors/sources.md "The pin rule at commit").
-        crate::source::check_transaction_pins(&ctx, parent_tree, current, ".", &self.reconciled)?;
         let tolerate: Vec<String> = if self.allow_unresolved {
             self.reconciled.iter().map(|(n, _)| n.clone()).collect()
         } else {
             Vec::new()
         };
-        crate::reference::run_pass(&ctx, parent_tree, current, ".", &tolerate)
+        let mut old_pins = crate::source::Pins::at(self.parent_commit_hash);
+        let mut new_pins = crate::source::Pins::on(self.parent_commit_hash, &self.reconciled);
+        crate::reference::run_pass(&ctx, parent_tree, current, ".", &tolerate, &mut old_pins, &mut new_pins)
     }
 
-    /// Write the pin of every source this transaction reconciles.
-    fn write_pins(&mut self) -> Result<()> {
+    /// Rewrite the references of every record of `sheet` that the sheet's
+    /// config change in this transaction left in the previous declaration's
+    /// form (`specs/behaviors/references.md` "Changing a declaration"). The
+    /// previous config is the first parent's; with no parent, or no config
+    /// there, nothing changes. Returns the record paths rewritten.
+    pub fn migrate_references(&mut self, sheet: &mut crate::sheet::Sheet, config_path: &str) -> Result<Vec<String>> {
+        let Some(parent) = self.parent_commit_hash else { return Ok(Vec::new()) };
         let ctx = Context::new(&self.repo, &self.cache);
-        for (name, id) in &self.reconciled {
-            crate::source::write_pin(&ctx, &mut self.root, ".", name, &id.to_string())?;
+        let ptree = self
+            .repo
+            .find_commit(parent)
+            .ok()
+            .and_then(|c| c.tree_id().ok())
+            .map(|t| t.detach())
+            .ok_or_else(|| Error::RefNotFound { message: format!("commit {parent} not found") })?;
+        let previous = match crate::reference::config_at(&ctx, ptree, config_path) {
+            Ok(c) => c,
+            Err(Error::ConfigMissing { .. }) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let out = crate::reference::migrate_sheet_references(&ctx, &mut self.root, sheet, &previous)?;
+        if !out.is_empty() {
+            self.any_mutation = true;
+        }
+        Ok(out)
+    }
+
+    /// The commit each source stands at for this transaction's tree: the
+    /// first parent's, moved by this transaction's reconciles.
+    pub fn pins(&self) -> crate::source::Pins {
+        crate::source::Pins::on(self.parent_commit_hash, &self.reconciled)
+    }
+
+    /// Write the declaration of every source a first reconcile declares.
+    fn write_declarations(&mut self) -> Result<()> {
+        let ctx = Context::new(&self.repo, &self.cache);
+        for (name, r) in &self.declare {
+            let text = crate::source::render_source(None, r)?;
+            self.root
+                .write_child(&ctx, &crate::source::source_path(".", name), &text)
+                .map_err(record::map_ht)?;
         }
         Ok(())
     }
@@ -733,6 +772,98 @@ pub(crate) fn check_unpublished(repo: &gix::Repository, tip: ObjectId) -> Result
 }
 
 /// Resolve an additional parent to a commit, or `parent_not_found`.
+/// The sources a transaction moves, and the ones a first reconcile declares.
+type Reconciles = (Vec<(String, ObjectId)>, Vec<(String, String)>);
+
+/// Resolve a transaction's `reconcile` entries against the tree it starts
+/// from (`specs/behaviors/sources.md` "Reconciling"): the commit each source
+/// moves to (left out when it is already there), and the sources a first
+/// reconcile declares. `reconcile_invalid` for a bad or repeated name, no
+/// first parent, an undeclared source without a declarable ref, a declared
+/// ref that resolves to nothing, or an explicit commit the declared ref does
+/// not reach.
+fn resolve_reconciles(
+    repo: &gix::Repository,
+    root: &mut MutableTree,
+    parent: Option<ObjectId>,
+    entries: &[(String, Option<String>)],
+) -> Result<Reconciles> {
+    use crate::source::{self, Pin};
+    let mut moved = Vec::new();
+    let mut declare = Vec::new();
+    if entries.is_empty() {
+        return Ok((moved, declare));
+    }
+    let invalid = |m: String| Error::ReconcileInvalid { message: m };
+    if parent.is_none() {
+        return Err(invalid(
+            "reconcile needs a first parent: the branch is unborn (or the commit is an orphan); make a first commit, then reconcile".into(),
+        ));
+    }
+    let cache = TreeCache::new();
+    let ctx = Context::new(repo, &cache);
+    let mut pins = source::Pins::at(parent);
+    let mut seen: HashSet<String> = HashSet::new();
+    for (name, rev) in entries {
+        if !crate::config::valid_source_name(name) {
+            return Err(invalid(format!(
+                "reconcile names {name:?}, which is not a source name (letters, digits, `_`, `.`, `-`, starting with a letter or digit)"
+            )));
+        }
+        if !seen.insert(name.clone()) {
+            return Err(invalid(format!("reconcile names source {name:?} twice")));
+        }
+        let target = match source::read_source(&ctx, root, ".", name)? {
+            Some(decl) => {
+                let declared = source::resolve_declared_ref(repo, &decl.ref_name)?.ok_or_else(|| {
+                    invalid(format!(
+                        "source {name:?} declares ref {}, which resolves to no commit here; fetch it, or reconcile to an explicit commit the ref will reach once fetched",
+                        decl.ref_name
+                    ))
+                })?;
+                match rev {
+                    None => declared,
+                    Some(r) => {
+                        let x = resolve_commit_spec(repo, r, &format!("reconcile {name}"))?;
+                        if !source::is_ancestor(repo, x, declared) {
+                            return Err(invalid(format!(
+                                "reconcile {name}={r}: {x} is not reachable from the source's declared ref {} ({declared}); reconcile only to commits of the declared channel, or change the declaration",
+                                decl.ref_name
+                            )));
+                        }
+                        x
+                    }
+                }
+            }
+            None => {
+                let Some(r) = rev else {
+                    return Err(invalid(format!(
+                        "source {name:?} is not declared (no {}): declare it with its ref, or reconcile {name}=<ref> to declare it with that ref",
+                        source::source_path(".", name)
+                    )));
+                };
+                if !source::valid_declared_ref(r) {
+                    return Err(invalid(format!(
+                        "reconcile {name}={r} would declare the source, and a declared ref is a full ref name (refs/heads/…, refs/remotes/…, refs/tags/…) or a full commit id"
+                    )));
+                }
+                declare.push((name.clone(), r.clone()));
+                source::resolve_declared_ref(repo, r)?
+                    .ok_or_else(|| invalid(format!("reconcile {name}={r}: {r} resolves to no commit here")))?
+            }
+        };
+        let current = if declare.iter().any(|(n, _)| n == name) {
+            Pin::Never
+        } else {
+            pins.get(repo, name)?
+        };
+        if current != Pin::At(target) {
+            moved.push((name.clone(), target));
+        }
+    }
+    Ok((moved, declare))
+}
+
 fn resolve_parent_commit(repo: &gix::Repository, spec: &str) -> Result<ObjectId> {
     resolve_commit_spec(repo, spec, "additional parent")
 }

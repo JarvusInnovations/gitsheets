@@ -212,6 +212,13 @@ pub enum Error {
     NotAnAncestor { message: String },
     /// `parent_not_found` — an additional parent does not resolve to a commit.
     ParentNotFound { message: String },
+    /// `source_history_incomplete` — a source had to be resolved and the
+    /// first-parent history ends (a shallow clone, a missing commit, a tree
+    /// with no commit) before its nearest reconcile (`sources.md`).
+    SourceHistoryIncomplete { message: String },
+    /// `source_objects_missing` — the nearest reconcile names a source commit
+    /// whose objects are not in the repository.
+    SourceObjectsMissing { message: String },
 
     // ── PathTemplateError ────────────────────────────────────────────────
     /// `path_render_failed` — template can't render against the record.
@@ -290,6 +297,8 @@ impl Error {
             Error::RefNotFound { .. } => "ref_not_found",
             Error::NotAnAncestor { .. } => "not_an_ancestor",
             Error::ParentNotFound { .. } => "parent_not_found",
+            Error::SourceHistoryIncomplete { .. } => "source_history_incomplete",
+            Error::SourceObjectsMissing { .. } => "source_objects_missing",
             Error::PathRenderFailed { .. } => "path_render_failed",
             Error::PathInvalidChars { .. } => "path_invalid_chars",
             Error::RecordNotFound { .. } => "record_not_found",
@@ -327,7 +336,9 @@ impl Error {
             }
             Error::RefNotFound { .. }
             | Error::NotAnAncestor { .. }
-            | Error::ParentNotFound { .. } => ErrorClass::RefError,
+            | Error::ParentNotFound { .. }
+            | Error::SourceHistoryIncomplete { .. }
+            | Error::SourceObjectsMissing { .. } => ErrorClass::RefError,
             Error::PathRenderFailed { .. } | Error::PathInvalidChars { .. } => {
                 ErrorClass::PathTemplateError
             }
@@ -370,7 +381,9 @@ impl Error {
             | Error::NotAnAncestor { .. }
             | Error::TipMismatch { .. }
             | Error::TipPublished { .. }
-            | Error::ReplaceDaemonRunning { .. } => 409,
+            | Error::ReplaceDaemonRunning { .. }
+            | Error::SourceHistoryIncomplete { .. }
+            | Error::SourceObjectsMissing { .. } => 409,
             Error::RefNotFound { .. } | Error::RecordNotFound { .. } | Error::ParentNotFound { .. } => 404,
         }
     }
@@ -399,6 +412,8 @@ impl Error {
             | Error::TipPublished { message }
             | Error::ReplaceDaemonRunning { message }
             | Error::ParentNotFound { message }
+            | Error::SourceHistoryIncomplete { message }
+            | Error::SourceObjectsMissing { message }
             | Error::IndexUniqueConflict { message, .. }
             | Error::IndexNotDefined { message }
             | Error::RefNotFound { message }

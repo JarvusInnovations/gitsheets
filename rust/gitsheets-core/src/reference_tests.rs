@@ -335,7 +335,7 @@ fn check_records_reports_schema_and_reference_issues_without_writing() {
     let ctx = tctx(&repo);
     let mut tree = holo_repo::create_tree_from_ref(&repo, "refs/heads/main").unwrap();
     let sheet = Sheet::open(&ctx, &mut tree, "datasets", ".gitsheets/datasets.toml", ".", "").unwrap();
-    let issues = check_records(&ctx, &mut tree, &sheet, ".").unwrap();
+    let issues = check_records(&ctx, &mut tree, &sheet, ".", &mut source::Pins::at(None)).unwrap();
     let summary: Vec<(String, String, String)> = issues
         .iter()
         .map(|i| (i.record.clone().unwrap(), i.path.join("."), i.source.as_str().to_string()))
