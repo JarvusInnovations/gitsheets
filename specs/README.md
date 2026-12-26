@@ -43,6 +43,7 @@ specs/
 │   ├── axi.md            # gitsheets-axi, the agent-facing CLI
 │   ├── http.md           # gitsheets-api, the HTTP API
 │   └── python-binding.md
+├── decisions/            # Decision records: the reasoning and rejected options behind rules
 └── behaviors/            # Cross-cutting rules referenced from multiple APIs
     ├── path-templates.md
     ├── validation.md
@@ -59,6 +60,7 @@ specs/
     ├── contracts.md
     ├── geometry.md
     ├── references.md
+    ├── sources.md
     ├── merge.md
     ├── patch-semantics.md
     └── distribution.md

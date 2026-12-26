@@ -78,6 +78,7 @@ try {
 | `TransactionError` | `push_daemon_running` | 409 | `repo.startPushDaemon` while one is already active |
 | `TransactionError` | `transaction_closed` | 409 | `tx.sheet(...)` / `tx.writeFile` / `tx.deleteFile` after the transaction has been finalized or discarded |
 | `TransactionError` | `lock_held` | 409 | `repo.withLock` / `repo.transact` attempted while the caller's own async context already holds the write lock — the lock is not reentrant |
+| `TransactionError` | `reconcile_invalid` | 422 | A `reconcile` option that names an invalid or repeated source, or reconciles with no first parent or to the first parent itself; or a commit (transaction or merge) whose tree moves a [source](../behaviors/sources.md) pin without reconciling it to that commit ([behaviors/sources.md § The pin rule at commit](../behaviors/sources.md#the-pin-rule-at-commit)) |
 | `TransactionError` | `sheet_derived` | 409 | A write to a rollup sheet — rollup records are regenerated from the source, never written by consumers ([behaviors/rollups.md](../behaviors/rollups.md)) |
 | `IndexError` | `index_unique_conflict` | 409 | Unique index would be violated |
 | `IndexError` | `index_not_defined` | 500 | `findByIndex` for an undeclared index |
@@ -112,6 +113,7 @@ interface ValidationIssue {
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
+  targetSource?: string;   // reference issues: the target's source (behaviors/sources.md), for a source-qualified reference
   value?: string;          // reference issues: the unresolved value, as a string
 }
 ```

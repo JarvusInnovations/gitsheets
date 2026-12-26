@@ -354,6 +354,44 @@ const hash = await repo.resolveRef('main');         // → '01ab...'
 const missing = await repo.resolveRef('nope');      // → null
 ```
 
+### `repo.reconcile(sources, opts?)`
+
+Make a [reconcile commit](../behaviors/sources.md#reconciling) that moves the pins of one or more sources and changes nothing else: `repo.transact({ message, reconcile: sources, … }, async () => {})`. `sources` maps each source name to a commit-ish. `opts` takes `message` (default `Reconcile <name>, <name>`), `allowUnresolved`, and the other transaction options (`parent`, `branch`, `author`, `trailers`, …). Returns the `TransactionResult`; a reconcile that moves no pin commits nothing (`commitHash: null`). To change records in the same commit, pass `reconcile` to `repo.transact` instead.
+
+```typescript
+const r = await repo.reconcile({ crm: 'refs/remotes/origin/mirror/crm' });
+// r.commitHash's parents: [previous tip, <crm commit>]; trailer Reconciled: crm=<id>
+```
+
+### `repo.sources(opts?)`
+
+The [sources](../behaviors/sources.md) declared at a tree: `Array<{ name, description: string | null, commit }>`, sorted by name. `opts.ref` names the commit or tree (default: the default branch's tip). A source file that does not parse is `ConfigError` (`config_invalid`).
+
+### `repo.checkSources(opts?)`
+
+[Check one commit](../behaviors/sources.md#checking-a-commit) (default: the default branch's tip; `opts.ref` a commit-ish): that each `Reconciled` trailer names a parent and matches the pin, that each moved pin is recorded, and that every pin is an ancestor of the commit. Returns `{ commit, sources, problems }`, `problems` each `{ source, code, message }`; never throws for a problem it finds. A `ref` that does not resolve to a commit is `RefError` (`ref_not_found`).
+
+### `repo.readReference(target, opts?)`
+
+Resolve one reference, `{ source?, sheet, key }`, at a tree (default: the default branch's tip; `opts.ref`) the way the reference pass does ([behaviors/references.md](../behaviors/references.md#reading-through-a-reference)), and return `{ source, sheet, key, record }` (`source` `null` for a local sheet), or `null` when it does not resolve. A source-qualified target is read from the source as that tree pins it.
+
+### `repo.referenceUsage(target, opts?)`
+
+For one target sheet, `{ source?, sheet }`, which of its records the working records of a tree reference ([behaviors/references.md § Who refers to a record](../behaviors/references.md#who-refers-to-a-record)):
+
+```typescript
+interface ReferenceUsage {
+  target: { source: string | null; sheet: string };
+  total: number;                                        // records in the target sheet
+  unreferenced: string[];                               // keys no reference names
+  once: Array<{ key: string; by: ReferenceHolder }>;    // keys named exactly once
+  multiple: Array<{ key: string; by: ReferenceHolder[] }>; // keys named twice or more
+}
+interface ReferenceHolder { sheet: string; record: string; path: string[] }
+```
+
+Keys are in sorted order. `opts.ref` names the tree (default: the default branch's tip).
+
 ## TransactionResult
 
 ```typescript
@@ -364,6 +402,7 @@ interface TransactionResult<T> {
   ref: string | null;        // the ref that was updated, if any
   parentCommitHash: string | null;  // the new commit's first parent (in replace mode: the replaced tip's first parent)
   replacedCommitHash: string | null; // replace mode: the tip that was replaced; otherwise null
+  issues: ValidationIssue[];  // reconcile with allowUnresolved: the reference issues the commit landed with; otherwise []
 }
 ```
 

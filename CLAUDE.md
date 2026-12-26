@@ -42,7 +42,7 @@ Start at [specs/README.md](specs/README.md). The spec index:
 - [specs/concepts.md](specs/concepts.md) — vocabulary: Repository, Sheet, Record, Transaction, Store, Index
 - [specs/deferred.md](specs/deferred.md) — features intentionally out of scope for v1.0 (do NOT silently implement these)
 - [specs/api/](specs/api/) — per-symbol API contracts (Repository, Sheet, Transaction, Store, Errors, CLI)
-- [specs/behaviors/](specs/behaviors/) — cross-cutting rules (path templates, validation, normalization, transactions, freshness, default branch / submodule mode, indexing, aggregation, rollups, merge, push sync, attachments, patch semantics, contracts, references, geometry)
+- [specs/behaviors/](specs/behaviors/) — cross-cutting rules (path templates, validation, normalization, transactions, freshness, default branch / submodule mode, indexing, aggregation, rollups, merge, push sync, attachments, patch semantics, contracts, references, sources, geometry)
 
 Plans live in [plans/](plans/) — see [plans/README.md](plans/README.md).
 
