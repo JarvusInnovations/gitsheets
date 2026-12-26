@@ -78,12 +78,15 @@ try {
 | `TransactionError` | `push_daemon_running` | 409 | `repo.startPushDaemon` while one is already active |
 | `TransactionError` | `transaction_closed` | 409 | `tx.sheet(...)` / `tx.writeFile` / `tx.deleteFile` after the transaction has been finalized or discarded |
 | `TransactionError` | `lock_held` | 409 | `repo.withLock` / `repo.transact` attempted while the caller's own async context already holds the write lock — the lock is not reentrant |
+| `TransactionError` | `reconcile_invalid` | 422 | A `reconcile` option that names an invalid or repeated source, reconciles with no first parent or to the first parent itself, names an undeclared source without a declarable ref, a declared ref that resolves to nothing, or a commit the declared ref does not reach; or a transaction or merge whose caller trailers include `Reconciled` ([behaviors/sources.md § Reconciling](../behaviors/sources.md#reconciling)) |
 | `TransactionError` | `sheet_derived` | 409 | A write to a rollup sheet — rollup records are regenerated from the source, never written by consumers ([behaviors/rollups.md](../behaviors/rollups.md)) |
 | `IndexError` | `index_unique_conflict` | 409 | Unique index would be violated |
 | `IndexError` | `index_not_defined` | 500 | `findByIndex` for an undeclared index |
 | `RefError` | `ref_not_found` | 404 | Resolution of a ref / commit-hash failed |
 | `RefError` | `not_an_ancestor` | 409 | Merge-like operation where src is not an ancestor of dst |
 | `TransactionError` | `replace_daemon_running` | 409 | A `replace` transaction on a `Repository` whose push daemon is running: the daemon would publish the open tip ([behaviors/push-sync.md](../behaviors/push-sync.md#the-push-daemon-and-an-open-tip)) |
+| `RefError` | `source_history_incomplete` | 409 | A [source](../behaviors/sources.md) had to be resolved and the first-parent history ends (a shallow boundary, a missing commit, or a read with a tree and no commit) before its nearest reconcile; the message names the source and says to deepen ([behaviors/sources.md § Shallow clones](../behaviors/sources.md#shallow-clones)) |
+| `RefError` | `source_objects_missing` | 409 | A source's nearest reconcile names a commit whose objects are not in the repository; the message names the source and the commit to fetch |
 | `RefError` | `parent_not_found` | 404 | An additional parent (`alsoParents` entry) does not resolve to a commit in the repository ([behaviors/transactions.md](../behaviors/transactions.md#additional-parents)) |
 | `PathTemplateError` | `path_render_failed` | 422 | Template can't render against the record (missing fields, etc.), or an expression component threw (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `PathTemplateError` | `path_invalid_chars` | 422 | Rendered path contains characters disallowed by the filesystem (Windows, etc.) |
@@ -112,6 +115,7 @@ interface ValidationIssue {
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
+  targetSource?: string;   // reference issues: the target's source (behaviors/sources.md), for a source-qualified reference
   value?: string;          // reference issues: the unresolved value, as a string
 }
 ```

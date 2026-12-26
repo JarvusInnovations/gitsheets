@@ -112,8 +112,12 @@ Three options shape the commit itself rather than its tree. Each is off by defau
 | `alsoParents` | `string[]` | Extra parents after the first, each a commit-ish that must resolve to a commit. A caller uses them to record provenance; gitsheets attaches no behaviour to them ([Additional parents](../behaviors/transactions.md#additional-parents)). In replace mode, replaces the replaced tip's extra parents; `[]` drops them |
 | `replace` | `string` | Replace the branch's tip instead of committing on top of it. The value is the tip the caller expects; anything else is `tip_mismatch` and nothing changes. A tip that a remote-tracking ref already contains is `tip_published` ([Replacing the tip](../behaviors/transactions.md#replacing-the-tip)) |
 | `allowEmpty` | `boolean` | Commit even when the tree equals the first parent's tree ([Empty commits](../behaviors/transactions.md#empty-commits)) |
+| `reconcile` | `string[] \| Record<string, string \| null>` | Source names, each moved to the commit its declared ref names now, or name → commit-ish (`null`: the declared ref; a commit the declared ref reaches; for an undeclared source, the full ref that declares it, written to `.gitsheets/sources/<source>.toml` in this commit). Makes this a reconcile commit: each source that moves gets its commit as an additional parent and a `Reconciled: <source>=<commit id>` trailer; one already there is left out ([behaviors/sources.md § Reconciling](../behaviors/sources.md#reconciling)). An invalid or repeated name, no first parent, a commit equal to the first parent, an undeclared source with no declarable ref, or a commit off the declared channel is `reconcile_invalid`; a commit-ish that does not resolve is `parent_not_found`; a history cut before the current reconcile is `source_history_incomplete` |
+| `allowUnresolved` | `boolean` | With `reconcile`: reference issues the moved sources cause, in records this transaction did not write, are returned in the result's `issues` instead of refusing the commit ([behaviors/sources.md](../behaviors/sources.md#when-a-reconcile-would-leave-a-reference-dangling)). Ignored without `reconcile` |
 
 In replace mode the transaction starts from the replaced tip's tree, the new commit takes the tip's first parent, and the ref moves from the old tip to the new commit by compare-and-swap. The result's `replacedCommitHash` names the commit that was replaced (`null` outside replace mode, and on a no-op).
+
+The result also carries `issues` (the reference issues a reconcile with `allowUnresolved` landed with; empty otherwise) and `reconciled` (each source the commit moved, as `{ source, commit }`; empty otherwise).
 
 ```typescript
 // A heartbeat that rewrites its own last entry while it is still local.
@@ -126,6 +130,12 @@ await repo.transact(
     allowEmpty: true,
   },
   async () => {},
+);
+
+// Reconcile a mirrored source, fixing a referrer in the same commit.
+await repo.transact(
+  { message: 'Reconcile crm', reconcile: { crm: 'refs/remotes/origin/mirror/crm' } },
+  async (tx) => { await tx.sheet('accounts').delete('acme-old'); },
 );
 
 // Record what this state was built on, as an extra parent.

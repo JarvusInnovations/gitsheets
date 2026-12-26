@@ -271,6 +271,8 @@ export interface ValidationIssue {
   record?: string;
   /** Reference issues: the sheet referred to. */
   target?: string;
+  /** Reference issues: the target's source, for a reference into a named source. */
+  targetSource?: string;
   /** Reference issues: the unresolved value, as a string. */
   value?: string;
   /** A write's issues: the index in `changes` of the change the issue belongs to. */

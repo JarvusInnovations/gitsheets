@@ -69,6 +69,9 @@ pub struct ReferenceIssue {
     pub sheet: String,
     /// The target sheet.
     pub target: String,
+    /// The target's source, for a source-qualified reference
+    /// (`specs/behaviors/sources.md`); `None` for a local one.
+    pub target_source: Option<String>,
     /// The unresolved value, rendered as a string.
     pub value: String,
 }
@@ -175,6 +178,10 @@ pub enum Error {
     SheetDerived { message: String },
     /// `trailer_invalid` — a malformed trailer key or value.
     TrailerInvalid { message: String },
+    /// `reconcile_invalid` — a malformed `reconcile` option, or a commit that
+    /// moves a source pin without reconciling it
+    /// (`specs/behaviors/sources.md`).
+    ReconcileInvalid { message: String },
     /// `tip_mismatch` — replace mode: the branch tip is not the commit the
     /// caller expected to replace. `actual` is `None` for an unborn branch.
     TipMismatch {
@@ -205,6 +212,13 @@ pub enum Error {
     NotAnAncestor { message: String },
     /// `parent_not_found` — an additional parent does not resolve to a commit.
     ParentNotFound { message: String },
+    /// `source_history_incomplete` — a source had to be resolved and the
+    /// first-parent history ends (a shallow clone, a missing commit, a tree
+    /// with no commit) before its nearest reconcile (`sources.md`).
+    SourceHistoryIncomplete { message: String },
+    /// `source_objects_missing` — the nearest reconcile names a source commit
+    /// whose objects are not in the repository.
+    SourceObjectsMissing { message: String },
 
     // ── PathTemplateError ────────────────────────────────────────────────
     /// `path_render_failed` — template can't render against the record.
@@ -274,6 +288,7 @@ impl Error {
             Error::TransactionClosed { .. } => "transaction_closed",
             Error::SheetDerived { .. } => "sheet_derived",
             Error::TrailerInvalid { .. } => "trailer_invalid",
+            Error::ReconcileInvalid { .. } => "reconcile_invalid",
             Error::TipMismatch { .. } => "tip_mismatch",
             Error::TipPublished { .. } => "tip_published",
             Error::ReplaceDaemonRunning { .. } => "replace_daemon_running",
@@ -282,6 +297,8 @@ impl Error {
             Error::RefNotFound { .. } => "ref_not_found",
             Error::NotAnAncestor { .. } => "not_an_ancestor",
             Error::ParentNotFound { .. } => "parent_not_found",
+            Error::SourceHistoryIncomplete { .. } => "source_history_incomplete",
+            Error::SourceObjectsMissing { .. } => "source_objects_missing",
             Error::PathRenderFailed { .. } => "path_render_failed",
             Error::PathInvalidChars { .. } => "path_invalid_chars",
             Error::RecordNotFound { .. } => "record_not_found",
@@ -310,6 +327,7 @@ impl Error {
             | Error::TransactionClosed { .. }
             | Error::SheetDerived { .. }
             | Error::TrailerInvalid { .. }
+            | Error::ReconcileInvalid { .. }
             | Error::TipMismatch { .. }
             | Error::TipPublished { .. }
             | Error::ReplaceDaemonRunning { .. } => ErrorClass::TransactionError,
@@ -318,7 +336,9 @@ impl Error {
             }
             Error::RefNotFound { .. }
             | Error::NotAnAncestor { .. }
-            | Error::ParentNotFound { .. } => ErrorClass::RefError,
+            | Error::ParentNotFound { .. }
+            | Error::SourceHistoryIncomplete { .. }
+            | Error::SourceObjectsMissing { .. } => ErrorClass::RefError,
             Error::PathRenderFailed { .. } | Error::PathInvalidChars { .. } => {
                 ErrorClass::PathTemplateError
             }
@@ -346,6 +366,7 @@ impl Error {
             | Error::ContractUnsatisfied { .. }
             | Error::AggregationFailed { .. }
             | Error::TrailerInvalid { .. }
+            | Error::ReconcileInvalid { .. }
             | Error::AttachmentMalformed { .. }
             | Error::AttachmentCountExceeded { .. } => 422,
             Error::AttachmentTooLarge { .. } => 413,
@@ -360,7 +381,9 @@ impl Error {
             | Error::NotAnAncestor { .. }
             | Error::TipMismatch { .. }
             | Error::TipPublished { .. }
-            | Error::ReplaceDaemonRunning { .. } => 409,
+            | Error::ReplaceDaemonRunning { .. }
+            | Error::SourceHistoryIncomplete { .. }
+            | Error::SourceObjectsMissing { .. } => 409,
             Error::RefNotFound { .. } | Error::RecordNotFound { .. } | Error::ParentNotFound { .. } => 404,
         }
     }
@@ -384,10 +407,13 @@ impl Error {
             | Error::TransactionClosed { message }
             | Error::SheetDerived { message }
             | Error::TrailerInvalid { message }
+            | Error::ReconcileInvalid { message }
             | Error::TipMismatch { message, .. }
             | Error::TipPublished { message }
             | Error::ReplaceDaemonRunning { message }
             | Error::ParentNotFound { message }
+            | Error::SourceHistoryIncomplete { message }
+            | Error::SourceObjectsMissing { message }
             | Error::IndexUniqueConflict { message, .. }
             | Error::IndexNotDefined { message }
             | Error::RefNotFound { message }

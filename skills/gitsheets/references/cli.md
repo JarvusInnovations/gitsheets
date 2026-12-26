@@ -18,6 +18,7 @@
 - [infer](#infer) — scan records → starter JSON Schema
 - [migrate-config](#migrate-config) — pre-v1.0 fields → v1.0 schema
 - [merge](#merge-v28)
+- [reconcile, sources, follow, usage](#reconcile-sources-follow-usage) — named sources and reading through references
 - [Exit codes](#exit-codes)
 - [Error output](#error-output)
 
@@ -202,6 +203,18 @@ gitsheets merge <theirs> [--into <ours>] [--prefer ours|theirs] [--no-ff] [--mes
 (v2.19+) `--no-ff` always writes a merge commit, which carries `--message`, every `--trailer` (in order) and `--author-*`. A merge that would leave a reference dangling exits 22 with nothing written (`--dry-run` reports the same issues, exit 22).
 
 Sheet-aware merge: record files changed on both sides are field-merged and written canonically (no mixed serializations); non-record files merge as git would. Conflicts (field / delete-modify / blob) are listed on stderr and exit 1 with nothing written unless `--prefer` picks a side. `--dry-run` prints the merged tree hash and moves nothing. Prefer this over a plain `git merge` of a data repo — or run `gitsheets merge --install-driver` once per clone so `git merge` / `rebase` / `cherry-pick` do it: it sets the `merge.gitsheets.*` git-config keys and adds a `<root>/**/*<ext> merge=gitsheets` line per sheet to `.gitattributes` (idempotent; commit the file). Fresh clones need the config step again — put `--install-driver` in the project's setup script.
+
+### reconcile, sources, follow, usage
+
+```bash
+gitsheets reconcile crm [billing=<commit>] [erp=refs/heads/mirror/erp] [--allow-unresolved] [--message m]
+gitsheets sources [--check] [--no-resolve] [--ref <rev>]
+gitsheets migrate-references <sheet> <config-file>
+gitsheets follow <sheet> <path> <field> [--format json|toml]
+gitsheets usage <[source:]sheet> [--json]
+```
+
+`reconcile` makes one commit per call: a bare name moves to its declared ref's commit, `name=<commit>` to a commit on that ref (or declares an undeclared source with that full ref); each source that moves is an extra parent with a `Reconciled: <source>=<id>` trailer; prints the commit or `no change`. Refused (exit 22) when it loses a record a working record references, unless `--allow-unresolved` (tolerated issues on stderr). `sources` lists `<name> <ref> <commit> [description]` (`--no-resolve`: no history read, for shallow clones); `--check` prints `<source>: <code>: <message>` per problem, exit 22. `follow` prints one JSON line `{ path, target, record }` per reference (exit 22 when one does not resolve). `usage` prints `total … unreferenced … once … multiple …` then the unreferenced and multiply-referenced keys. `migrate-references` writes the config and rewrites the records a widened or narrowed declaration left in the old form, one commit. A source that cannot be resolved in a shallow clone exits 65 (`source_history_incomplete`: deepen; `source_objects_missing`: fetch the named commit).
 
 ## Exit codes
 

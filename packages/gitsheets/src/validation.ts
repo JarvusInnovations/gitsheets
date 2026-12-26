@@ -187,6 +187,7 @@ export function coreReportIssueToIssue(issue: {
   record?: string | null;
   sheet?: string | null;
   target?: string | null;
+  targetSource?: string | null;
   value?: string | null;
 }): ValidationIssue {
   const out: ValidationIssue = {
@@ -197,7 +198,7 @@ export function coreReportIssueToIssue(issue: {
         ? issue.source
         : 'json-schema',
   };
-  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'value'] as const) {
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'targetSource', 'value'] as const) {
     const v = issue[key];
     if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
   }
