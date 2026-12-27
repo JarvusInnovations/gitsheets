@@ -12,8 +12,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { CoreTransaction, callCore } from './core.js';
+import { coreReportIssueToIssue } from './validation.js';
 import { gitExec } from './git-exec.js';
-import { RefError, TransactionError } from './errors.js';
+import { RefError, TransactionError, type ValidationIssue } from './errors.js';
 import type { RecordLike } from './path-template/index.js';
 import type { Sheet } from './sheet.js';
 import type { StandardSchemaV1 } from './validation.js';
@@ -67,6 +68,23 @@ export interface TransactionOptions {
   readonly replace?: string;
   /** Commit even when nothing changed (specs/behaviors/transactions.md "Empty commits"). */
   readonly allowEmpty?: boolean;
+  /**
+   * Reconcile named sources, in order: a list of names, each moved to the
+   * commit its declared ref names now, or a map of name → commit-ish (`null`:
+   * the declared ref). An explicit commit must be reachable from the declared
+   * ref; for an undeclared source it is the full ref to declare it with, and
+   * the source file is written. Each source that moves gets its commit as an
+   * additional parent and a `Reconciled: <source>=<id>` trailer, all in this
+   * transaction's one commit; one already there is left out. See
+   * specs/behaviors/sources.md "Reconciling".
+   */
+  readonly reconcile?: readonly string[] | Readonly<Record<string, string | null>>;
+  /**
+   * With `reconcile`: commit even when moving a source loses records that
+   * records this transaction did not write still reference; those issues
+   * come back in the result's `issues`. See specs/behaviors/sources.md.
+   */
+  readonly allowUnresolved?: boolean;
 }
 
 /** One commit trailer, `Key: value` — the shape `repo.readCommit` returns. */
@@ -89,6 +107,13 @@ export interface TransactionResult<T> {
   readonly parentCommitHash: string | null;
   /** Replace mode: the tip that was replaced; otherwise `null`. */
   readonly replacedCommitHash: string | null;
+  /**
+   * A reconcile with `allowUnresolved`: the reference issues the commit
+   * landed with. Empty otherwise.
+   */
+  readonly issues: readonly ValidationIssue[];
+  /** The sources the commit moved, each with the commit it now stands at. */
+  readonly reconciled: ReadonlyArray<{ readonly source: string; readonly commit: string }>;
 }
 
 export type TransactionHandler<T> = (tx: Transaction) => Promise<T>;
@@ -241,6 +266,12 @@ export class Transaction {
     this.#openedSheets.add(name);
   }
 
+  /** @internal — open the core sheet again from this transaction's tree (after a config write). */
+  reopenCoreSheet(name: string, configPath: string, prefix: string): void {
+    callCore(() => this.#coreTx.openSheet(name, configPath, '.', prefix));
+    this.#openedSheets.add(name);
+  }
+
   /**
    * Returns a Sheet whose writes route through this transaction's private tree.
    *
@@ -315,6 +346,8 @@ export class Transaction {
       ref: r.refName ?? null,
       parentCommitHash: r.replacedCommitHash != null ? (r.parentCommitHash ?? null) : (r.parentCommitHash ?? this.#parentCommitHash),
       replacedCommitHash: r.replacedCommitHash ?? null,
+      issues: (r.issues ?? []).map(coreReportIssueToIssue),
+      reconciled: (r.reconciled ?? []).map((e) => ({ source: e.source, commit: e.commit })),
     };
   }
 
@@ -336,6 +369,8 @@ export class Transaction {
     alsoParents: string[] | undefined;
     replace: string | undefined;
     allowEmpty: boolean;
+    reconcile: Array<{ source: string; commit?: string }> | undefined;
+    allowUnresolved: boolean;
   } {
     const trailers = normalizeTrailers(opts.trailers);
     return {
@@ -349,6 +384,15 @@ export class Transaction {
       alsoParents: opts.alsoParents ? [...opts.alsoParents] : undefined,
       replace: opts.replace,
       allowEmpty: opts.allowEmpty === true,
+      reconcile:
+        opts.reconcile === undefined
+          ? undefined
+          : Array.isArray(opts.reconcile)
+            ? (opts.reconcile as readonly string[]).map((source) => ({ source }))
+            : Object.entries(opts.reconcile as Record<string, string | null>).map(([source, commit]) =>
+                commit == null ? { source } : { source, commit },
+              ),
+      allowUnresolved: opts.allowUnresolved === true,
     };
   }
 }

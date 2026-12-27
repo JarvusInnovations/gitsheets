@@ -295,6 +295,32 @@ Registers the merge driver ([behaviors/merge.md](../behaviors/merge.md#merge-dri
 
 The git merge driver ([behaviors/merge.md](../behaviors/merge.md#merge-driver)). Resolves the sheet owning `<path>` from `HEAD`'s configs, field-merges the three files, writes the canonical result over `<ours>`, exits 0. On a field conflict it writes git's own text merge (`git merge-file` markers) and exits 1. A `<path>` under no sheet is text-merged the same way. Install with `git config merge.gitsheets.driver "git sheet merge-driver %O %A %B %P"` and a `.gitattributes` `merge=gitsheets` pattern.
 
+### `git sheet reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message <m>]`
+
+Make a [reconcile commit](../behaviors/sources.md#reconciling) on the default branch (or `--branch`) through `repo.reconcile`. A bare `<source>` moves to the commit its declared ref names now; `<source>=<commit-ish>` moves to a commit that ref reaches, or, for an undeclared source, declares it with that full ref (`refs/…` or a full commit id) in the same commit. Takes the [commit-shape flags](#commit-shape-flags). Prints the new commit hash (and `gitsheets reconcile: <source> <commit>` on stderr per source moved), or `no change` when every source was already there. A reconcile that would leave a reference dangling is refused (exit `22`, one line per issue on stderr) unless `--allow-unresolved` is given, in which case it commits and prints each tolerated issue on stderr. Default message: `Reconcile <source>[, <source>…]`.
+
+```bash
+git sheet reconcile crm
+git sheet reconcile crm=4f1c2e0 billing --allow-unresolved
+git sheet reconcile erp=refs/remotes/origin/mirror/erp   # first reconcile: declares erp
+```
+
+### `git sheet sources [--check] [--no-resolve] [--ref <rev>]`
+
+List the [sources](../behaviors/sources.md) declared at the default branch's tip (or `--ref`), one per line as `<name> <ref> <commit> <description>`, `<commit>` being the nearest reconcile's (`unreconciled` when none). `--no-resolve` reads no history and prints `-` for the commit (for a shallow clone). With `--check`, run [`repo.checkSources`](repository.md#repochecksourcesopts) on that commit instead and print one line per problem, `<source>: <code>: <message>`; exit `22` when there are any.
+
+### `git sheet migrate-references <sheet> <config-file>`
+
+Write `<config-file>` as the sheet's config and rewrite every record whose references the change leaves in the previous declaration's form, in one commit ([behaviors/references.md § Changing a declaration](../behaviors/references.md#changing-a-declaration)). Takes the commit-shape flags and `--message`. Prints the commit hash (or `no change`), and `gitsheets migrate-references: rewrote <sheet>/<record>` on stderr per record. A source that must be resolved and cannot be (a shallow clone) exits `65` with `source_history_incomplete` or `source_objects_missing`, as every command does.
+
+### `git sheet follow <sheet> <path> <field>`
+
+Read through a reference ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)): resolve every reference the record at `<path>` holds in `<field>` and print each target record as JSON lines (`--format json`, default) `{ path, target, record }`, or as the target's TOML after a `# [source:]sheet/key` comment (`--format toml`). An unresolved reference prints `record: null` with its `problem` and makes the exit code `22`. Reads at `--ref` when given.
+
+### `git sheet usage <[source:]sheet>`
+
+Which records of the target sheet the working records reference, through [`repo.referenceUsage`](repository.md#reporeferenceusagetarget-opts): a summary line `total <n> unreferenced <n> once <n> multiple <n>`, then one line per unreferenced key (`unreferenced <key>`) and per multiply-referenced key (`multiple <key> <sheet>/<record>,…`). `--json` prints the whole `ReferenceUsage` object instead. Reads at `--ref` when given.
+
 ### `git sheet contracts <subcommand>`
 
 Manage schema contracts ([behaviors/contracts.md](../behaviors/contracts.md)). All state these commands write lives under `.gitsheets/contracts/`; sheet configs are never rewritten by tooling — adding a name to `implements` is the author's edit.

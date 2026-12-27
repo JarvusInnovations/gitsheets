@@ -343,7 +343,10 @@ impl Sheet {
     /// Apply canonical normalization — array-field sorts then deep key sort —
     /// without validating or writing. Matches `Sheet.normalizeRecord`.
     pub fn normalize_record(&mut self, record: &Value) -> Result<Value> {
-        self.sort_plan.apply(record, &mut self.engine)
+        // Reference values drop the parts the field's declaration fixes
+        // (specs/behaviors/references.md "One canonical form").
+        let record = crate::reference::normalize_references(&self.config, record);
+        self.sort_plan.apply(&record, &mut self.engine)
     }
 
     // ── two-phase upsert ────────────────────────────────────────────────────
@@ -385,6 +388,9 @@ impl Sheet {
 
         // JSON-Schema shape validation (the core's persisted-shape pass). The
         // consumer Standard Schema validator runs host-side between phases.
+        // References are brought to their canonical form first, so the
+        // schema sees the stored shape.
+        let record = &crate::reference::normalize_references(&self.config, record);
         if let Some(schema) = &self.schema {
             schema.validate_or_error(record)?;
         }

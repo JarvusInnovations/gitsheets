@@ -47,7 +47,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### Reference expansion on read
 
 - **What:** Reading a record with its references expanded: the organization record in place of its title, on `query` / `get` or as a CLI flag ([behaviors/references.md](behaviors/references.md)).
-- **Why deferred:** v1 references are an integrity rule. Expansion is a read-shape feature with its own questions (depth, cycles, bodies, what a pinned read expands against), and a consumer can look the target up itself in one call. Speculative until a consumer asks.
+- **Why deferred:** v1 references are an integrity rule. Expansion is a read-shape feature with its own questions (depth, cycles, bodies, what a pinned read expands against), and a consumer can look the target up itself in one call. Speculative until a consumer asks. Following a reference *explicitly* (`sheet.follow`, `repo.readReference`, `follow` on the CLIs) is built ([behaviors/references.md § Reading through a reference](behaviors/references.md#reading-through-a-reference)); what stays deferred is expansion inside query and read results.
 
 ### Reference cascade rules
 
@@ -57,7 +57,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### References across repositories
 
 - **What:** A reference whose target sheet lives in another repository or a data submodule.
-- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative.
+- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative. A reference into another *branch* of the same repository is built, as a [named source](behaviors/sources.md) moved by reconcile commits, which keep the source's objects reachable from the working branch; what stays deferred is a target whose objects this repository does not hold.
 
 ### Reference checks on sync
 

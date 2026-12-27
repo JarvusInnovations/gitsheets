@@ -104,13 +104,40 @@ def _tree_ref_defaults(native: Callable) -> Callable:
     return call
 
 
+def _source_read_defaults(native: Callable) -> Callable:
+    """``_tree_ref_defaults`` for reads that may resolve a source: a source
+    is resolved from a commit's history (specs/behaviors/sources.md), so a
+    defaulted tree also passes the default branch's ref as ``history``."""
+
+    @functools.wraps(native)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        positional = list(args)
+        tree_ref = positional[1] if len(positional) >= 2 else kwargs.get("tree_ref")
+        if tree_ref is None and kwargs.get("history") is None:
+            git_dir = positional[0] if positional else kwargs["git_dir"]
+            binding = _binding.as_binding(git_dir)
+            if positional:
+                positional[0] = binding
+            else:
+                kwargs["git_dir"] = binding
+            if _binding.default_tree(binding) != EMPTY_TREE_HASH:
+                kwargs["history"] = binding.ref
+        return _tree_ref_defaults(native)(*positional, **kwargs)
+
+    return call
+
+
 record_read = _tree_ref_defaults(_core.record_read)
 record_list = _tree_ref_defaults(_core.record_list)
 record_query = _tree_ref_defaults(_core.record_query)
 record_query_candidates = _tree_ref_defaults(_core.record_query_candidates)
 record_aggregate = _tree_ref_defaults(_core.record_aggregate)
 rollup_status = _tree_ref_defaults(_core.rollup_status)
-check_records = _tree_ref_defaults(_core.check_records)
+check_records = _source_read_defaults(_core.check_records)
+sources = _source_read_defaults(_core.sources)
+follow = _source_read_defaults(_core.follow)
+read_reference = _source_read_defaults(_core.read_reference)
+reference_usage = _source_read_defaults(_core.reference_usage)
 sheet_geometry = _tree_ref_defaults(_core.sheet_geometry)
 verify_sheet_contract = _tree_ref_defaults(_core.verify_sheet_contract)
 record_index_unique = _tree_ref_defaults(_core.record_index_unique)
@@ -141,6 +168,17 @@ def commit_read(git_dir: str, rev: Optional[str] = None) -> Optional[dict]:
     info = _core.commit_read(git_dir, rev)
     info["branch"] = None
     return info
+
+
+def check_sources(git_dir: str, rev: Optional[str] = None, open_root: str = ".") -> dict:
+    """Check one commit's reconcile records (specs/behaviors/sources.md
+    "Checking a commit"); Node's ``repo.checkSources``. With no ``rev`` it
+    checks the bound default branch's tip. Returns ``{commit, sources,
+    problems}``, each problem ``{source, code, message}``."""
+    if rev is None:
+        binding = _binding.as_binding(git_dir)
+        return _core.core_check_sources(binding, binding.ref, open_root)
+    return _core.core_check_sources(git_dir, rev, open_root)
 
 
 def tag_set(git_dir: str, name: str, target: Optional[str] = None, force: bool = False) -> str:
@@ -194,6 +232,11 @@ __all__ = [
     "record_aggregate",
     "rollup_status",
     "check_records",
+    "sources",
+    "check_sources",
+    "follow",
+    "read_reference",
+    "reference_usage",
     "sheet_geometry",
     "tree_read_blob",
     "tree_entry_hash",
@@ -269,6 +312,14 @@ class Transaction:
 
     def delete(self, sheet: str, record_path: str) -> None:
         self._inner.delete(sheet, record_path)
+
+    def migrate_references(self, sheet: str, config_path: str) -> list[str]:
+        """Rewrite the references of ``sheet``'s records that this
+        transaction's config change left in the previous declaration's
+        canonical form (specs/behaviors/references.md "Changing a
+        declaration"). Open the sheet first, after writing the new config.
+        Returns the record paths rewritten."""
+        return self._inner.migrate_references(sheet, config_path)
 
     def clear(self, sheet: str) -> None:
         self._inner.clear(sheet)
@@ -356,6 +407,8 @@ def transact(
     also_parents: Optional[list[str]] = None,
     replace: Optional[str] = None,
     allow_empty: bool = False,
+    reconcile: Optional[list] = None,
+    allow_unresolved: bool = False,
 ) -> Iterator[Transaction]:
     """Open a transaction, commit on success, discard on error.
 
@@ -381,6 +434,18 @@ def transact(
     which must be ``replace`` (``tip_mismatch`` otherwise, ``tip_published``
     when a remote-tracking ref has it); commit even when nothing changed.
     The result gains ``replaced_commit_hash``.
+
+    ``reconcile`` — a list of source names, or ``(source, commit_ish)``
+    pairs — makes a reconcile commit (specs/behaviors/sources.md): each
+    source moves to its declared ref's commit (or the given one, which the
+    declared ref must reach; for an undeclared source, the full ref to
+    declare it with), that commit becomes an additional parent and a
+    ``Reconciled: <source>=<id>`` trailer is appended, with whatever the
+    block changes, in one commit. A source already at that commit is left
+    out. ``allow_unresolved`` lets a reconcile land when moving a source
+    loses records that unwritten working records still reference; those
+    issues are in the result's ``issues``, and the sources moved in
+    ``reconciled``.
 
     Yields a :class:`Transaction`. On clean exit the transaction is finalized
     (commit-on-success-only, with no-op detection); on exception it is
@@ -439,6 +504,8 @@ def transact(
         also_parents,
         replace,
         allow_empty,
+        None if reconcile is None else [(r, None) if isinstance(r, str) else tuple(r) for r in reconcile],
+        allow_unresolved,
     )
     facade = Transaction(inner)
     try:
@@ -454,6 +521,8 @@ def transact(
             "ref_name": None,
             "parent_commit_hash": None,
             "replaced_commit_hash": None,
+            "issues": [],
+            "reconciled": [],
         }
         return
     result = inner.finalize()

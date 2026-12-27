@@ -24,6 +24,7 @@ export const validationIssueSchema = {
     sheet: { type: 'string', description: 'The sheet of the record the issue is about.' },
     record: { type: 'string', description: "That record's path." },
     target: { type: 'string' },
+    targetSource: { type: 'string', description: "Reference issues: the target's source, for a reference into a named source." },
     value: { type: 'string' },
     change: { type: 'integer', minimum: 0, description: "A write's issues: the index in changes of the change it belongs to." },
   },
