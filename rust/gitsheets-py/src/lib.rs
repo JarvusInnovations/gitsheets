@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 
 use chrono::{Datelike, Timelike};
+use gitsheets_core::checks::CompiledChecks;
 use gitsheets_core::diff::{MergePatch, PatchOp, PatchValue};
 use gitsheets_core::engine::Engine;
 use gitsheets_core::index::{MultiIndex, UniqueIndex};
@@ -55,7 +56,7 @@ thread_local! {
 fn tree_cache() -> &'static TreeCache {
     TREE_CACHE.with(|c| *c)
 }
-use gitsheets_core::sheet::{Sheet as CoreSheet, UpsertCandidate};
+use gitsheets_core::sheet::{PrepareOptions, Sheet as CoreSheet, UpsertCandidate};
 use gitsheets_core::store;
 use gitsheets_core::rollup::{RollupStatus, Stale};
 use gitsheets_core::transaction::{Author as CoreAuthor, Transaction, TransactionOptions};
@@ -459,8 +460,12 @@ fn render_paths_batch(
 /// `git_dir`, `tree_ref` and `config_path` say where the schema was read from,
 /// so its file `$ref`s resolve (specs/behaviors/validation.md "Schema files");
 /// pass all three or none.
+///
+/// `checks` is a list of `{name, expr, message?}` dicts, the
+/// `[[gitsheet.checks]]` form, run on each record the schema passes
+/// (specs/behaviors/checks.md).
 #[pyfunction]
-#[pyo3(signature = (schema, records, *, git_dir=None, tree_ref=None, config_path=None))]
+#[pyo3(signature = (schema, records, *, git_dir=None, tree_ref=None, config_path=None, checks=None))]
 fn validate_batch<'py>(
     py: Python<'py>,
     schema: &Bound<'py, PyAny>,
@@ -468,6 +473,7 @@ fn validate_batch<'py>(
     git_dir: Option<String>,
     tree_ref: Option<String>,
     config_path: Option<String>,
+    checks: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyList>> {
     let schema_val = py_to_value(schema)?;
     let values = py_records_to_values(records)?;
@@ -481,10 +487,23 @@ fn validate_batch<'py>(
         }
     }
     .map_err(|e| raise_core_error(py, &e))?;
+    let mut checks = match checks {
+        None => None,
+        Some(list) => {
+            let mut engine = Engine::new().map_err(|e| raise_core_error(py, &e))?;
+            let compiled = CompiledChecks::from_list(&py_to_value(&list)?, &mut engine)
+                .map_err(|e| raise_core_error(py, &e))?;
+            Some((compiled, engine))
+        }
+    };
     let out = PyList::empty(py);
     for record in &values {
+        let mut found = compiled.validate(record);
+        if let (true, Some((checks, engine))) = (found.is_empty(), checks.as_mut()) {
+            found = checks.run(record, engine);
+        }
         let issues = PyList::empty(py);
-        for issue in compiled.validate(record) {
+        for issue in found {
             let d = PyDict::new(py);
             d.set_item("path", issue.path)?;
             d.set_item("message", issue.message)?;
@@ -1504,12 +1523,14 @@ fn sheet_geometry<'py>(
 
 /// The whole-sheet check (spec: `behaviors/references.md` "Whole-sheet
 /// check"): every record of `sheet` at `tree_ref` against the sheet's
-/// effective JSON Schema, and every reference against the same tree. Returns
+/// effective JSON Schema and checks and (unless `references=False`) every
+/// reference against the same tree. Returns
 /// the issue dicts (`path`, `message`, `source`, `schema_path`, `code`,
 /// `contract`, `record`, plus `sheet` / `target` / `value` on a reference
 /// issue). Writes nothing; raises only for a bad definition.
 #[pyfunction]
-#[pyo3(signature = (git_dir, tree_ref, sheet, open_root=".".to_string(), prefix=String::new(), history=None))]
+#[pyo3(signature = (git_dir, tree_ref, sheet, open_root=".".to_string(), prefix=String::new(), history=None, references=true))]
+#[allow(clippy::too_many_arguments)]
 fn check_records<'py>(
     py: Python<'py>,
     git_dir: String,
@@ -1518,15 +1539,16 @@ fn check_records<'py>(
     open_root: String,
     prefix: String,
     history: Option<String>,
+    references: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
     let ctx = Context::new(&repo, tree_cache());
     let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
     let config_path = gitsheets_core::sheet::join_path(&[&open_root, ".gitsheets", &format!("{sheet}.toml")]);
-    let s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
+    let mut s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
         .map_err(|e| raise_core_error(py, &e))?;
     let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
-    let issues = gitsheets_core::reference::check_records(&ctx, &mut tree, &s, &open_root, &mut pins)
+    let issues = gitsheets_core::reference::check_records(&ctx, &mut tree, &mut s, &open_root, &mut pins, references)
         .map_err(|e| raise_core_error(py, &e))?;
     let out = PyList::empty(py);
     for issue in issues {
@@ -1946,8 +1968,10 @@ impl CoreTransaction {
     /// Open a transaction against `git_dir`. `author`/`committer` are
     /// `(name, email)` tuples; `trailers` a list of `(key, value)` tuples. A
     /// concurrent open on the same repo raises `TransactionError`.
+    /// `id_clock_ms` / `id_entropy` are test-only: they fix what generated ids
+    /// are made from (specs/behaviors/generated-ids.md "Time and randomness").
     #[staticmethod]
-    #[pyo3(signature = (git_dir, message, time_seconds, offset_minutes=0, parent=None, branch=None, author=None, committer=None, trailers=None, orphan=false, also_parents=None, replace=None, allow_empty=false, reconcile=None, allow_unresolved=false))]
+    #[pyo3(signature = (git_dir, message, time_seconds, offset_minutes=0, parent=None, branch=None, author=None, committer=None, trailers=None, orphan=false, also_parents=None, replace=None, allow_empty=false, reconcile=None, allow_unresolved=false, id_clock_ms=None, id_entropy=None))]
     #[allow(clippy::too_many_arguments)]
     fn begin(
         py: Python<'_>,
@@ -1966,6 +1990,8 @@ impl CoreTransaction {
         allow_empty: bool,
         reconcile: Option<Vec<(String, Option<String>)>>,
         allow_unresolved: bool,
+        id_clock_ms: Option<u64>,
+        id_entropy: Option<Vec<u8>>,
     ) -> PyResult<Self> {
         let core_opts = TransactionOptions {
             parent,
@@ -1982,6 +2008,7 @@ impl CoreTransaction {
             allow_empty,
             reconcile: reconcile.unwrap_or_default(),
             allow_unresolved,
+            id_source: gitsheets_core::IdSource::from_hooks(id_clock_ms, id_entropy),
         };
         match Transaction::begin(&git_dir, core_opts) {
             Ok(tx) => Ok(CoreTransaction {
@@ -2018,16 +2045,20 @@ impl CoreTransaction {
         }
     }
 
-    /// Phase 1 (non-mutating): returns `{ "path", "next_text", "record" }` for the
-    /// host validator and stashes the candidate for `stage_upsert`. A JSON-Schema
-    /// rejection raises `ValidationError` here, before any bytes are written.
-    #[pyo3(signature = (name, record, previous_path=None))]
+    /// Phase 1 (non-mutating): returns `{ "path", "next_text", "record",
+    /// "generated" }` for the host validator (`generated` holds the ids this
+    /// call filled, by field) and stashes the candidate for `stage_upsert`. A
+    /// JSON-Schema or record-check rejection raises `ValidationError` here,
+    /// before any bytes are written. `must_create` refuses a path that already
+    /// holds a record — for preparing a filled record again after changing it.
+    #[pyo3(signature = (name, record, previous_path=None, must_create=false))]
     fn prepare_upsert<'py>(
         &mut self,
         py: Python<'py>,
         name: String,
         record: &Bound<'py, PyAny>,
         previous_path: Option<String>,
+        must_create: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let record_val = py_to_value(record)?;
         let Self {
@@ -2043,19 +2074,30 @@ impl CoreTransaction {
             .get_mut(&name)
             .ok_or_else(|| PyValueError::new_err(format!("sheet {name:?} not opened")))?;
         let candidate = sheet
-            .prepare_upsert(&ctx, tree, &record_val, previous_path, false)
+            .prepare_upsert_with(
+                &ctx,
+                tree,
+                &record_val,
+                PrepareOptions { previous_path, must_create, ..Default::default() },
+            )
             .map_err(|e| raise_core_error(py, &e))?;
 
         let d = PyDict::new(py);
         d.set_item("path", candidate.record_path.clone())?;
         d.set_item("next_text", candidate.next_text.clone())?;
         d.set_item("record", value_to_py(py, candidate.normalized.clone())?)?;
+        let generated = PyDict::new(py);
+        for (field, value) in &candidate.generated {
+            generated.set_item(field, value)?;
+        }
+        d.set_item("generated", generated)?;
         pending.insert(name, candidate);
         Ok(d)
     }
 
     /// Phase 3 (mutating): write the stashed candidate from the last
-    /// `prepare_upsert` for `name`. Returns `{ "blob_hash", "path" }`.
+    /// `prepare_upsert` for `name`. Returns `{ "blob_hash", "path", "record" }`,
+    /// `record` being the full record as written.
     fn stage_upsert<'py>(&mut self, py: Python<'py>, name: String) -> PyResult<Bound<'py, PyDict>> {
         let Self {
             inner,
@@ -2081,10 +2123,21 @@ impl CoreTransaction {
         let d = PyDict::new(py);
         d.set_item("blob_hash", outcome.blob_hash)?;
         d.set_item("path", outcome.path)?;
+        d.set_item("record", value_to_py(py, candidate.normalized)?)?;
         Ok(d)
     }
 
-    /// Pre-flight idempotency check (`Sheet.willChange`). Non-mutating. Returns
+    /// How many snippets the opened sheet's engine holds — path expressions,
+    /// comparators, checks. Set at open; it must not grow with use.
+    fn snippet_count(&self, name: String) -> PyResult<usize> {
+        self.sheets
+            .get(&name)
+            .map(|s| s.snippet_count())
+            .ok_or_else(|| PyValueError::new_err(format!("sheet {name:?} not opened")))
+    }
+
+    /// Pre-flight idempotency check (`Sheet.willChange`). Non-mutating, and
+    /// fills no generated id. Returns
     /// `{ "changed", "path", "current_blob_hash", "next_text" }`.
     #[pyo3(signature = (name, record, previous_path=None))]
     fn will_change<'py>(
