@@ -41,8 +41,13 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 ### Contract assertions beyond record shape
 
-- **What:** Contracts asserting sheet-level semantics — path-template/key structure (a consumer doing keyed lookups depends on `${{ slug }}` semantics), required indexes.
+- **What:** Contracts asserting sheet-level semantics — path-template/key structure (a consumer doing keyed lookups depends on `${{ slug }}` semantics), required indexes. (Relations between the fields of *one* record are built: a contract's [checks](behaviors/contracts.md#checks).)
 - **Why deferred:** Record schema covers the motivating cases; key-semantics assertions are where scope creep would live. Needs concrete consumer demand first. [References](behaviors/references.md) fall here too: a contract does not carry a sheet's references, because they name sheets of the producer's repository that a consumer does not have.
+
+### Sequential or counter ids
+
+- **What:** A [`generate`](behaviors/generated-ids.md) kind that numbers records: 1, 2, 3, or `INV-0042`.
+- **Why deferred:** The next number depends on what every other writer has done, and a branch cannot see that. Two branches that each create a record both take the next number, so ordinary parallel work ends in a conflict, or in two different things known by one id outside the repository. The kinds that exist draw from time and randomness, so branches rarely meet. A consumer with a single writer can compute a number and pass it as the record's own value. Would need an answer for who hands out numbers across branches; speculative.
 
 ### Reference expansion on read
 

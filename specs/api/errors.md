@@ -59,9 +59,9 @@ try {
 | Class | Code | `status` | Meaning |
 | --- | --- | ---: | --- |
 | `ConfigError` | `config_missing` | 500 | `.gitsheets/<name>.toml` not found |
-| `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
+| `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, a [check](../behaviors/checks.md#config-errors) or [`generate`](../behaviors/generated-ids.md#config-errors) declaration malformed, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `ConfigError` | `geometry_undeclared` | 400 | GeoJSON was asked of a sheet whose effective schema declares no geometry ([behaviors/geometry.md](../behaviors/geometry.md#geojson)); raised before any record is read |
-| `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema or Standard Schema validation |
+| `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema validation, a [record check](../behaviors/checks.md), or Standard Schema validation |
 | `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; also `repo.merge`, when the tree it would land does either relative to `ours`. `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
 | `ValidationError` | `attachment_type_refused` | 415 | An attachment write on a sheet with an [attachment policy](../behaviors/attachments.md#attachment-policy): the name's extension gives no type in the policy's `types`, or the bytes do not begin with that type's signature; one issue, `source: 'attachment'`, `code: 'types'` |
 | `ValidationError` | `attachment_too_large` | 413 | An attachment write over the policy's `maxSize`; one issue, `source: 'attachment'`, `code: 'maxSize'` |
@@ -79,6 +79,7 @@ try {
 | `TransactionError` | `transaction_closed` | 409 | `tx.sheet(...)` / `tx.writeFile` / `tx.deleteFile` after the transaction has been finalized or discarded |
 | `TransactionError` | `lock_held` | 409 | `repo.withLock` / `repo.transact` attempted while the caller's own async context already holds the write lock — the lock is not reentrant |
 | `TransactionError` | `reconcile_invalid` | 422 | A `reconcile` option that names an invalid or repeated source, reconciles with no first parent or to the first parent itself, names an undeclared source without a declarable ref, a declared ref that resolves to nothing, or a commit the declared ref does not reach; or a transaction or merge whose caller trailers include `Reconciled` ([behaviors/sources.md § Reconciling](../behaviors/sources.md#reconciling)) |
+| `TransactionError` | `id_generation_failed` | 409 | A create on a sheet with [generated ids](../behaviors/generated-ids.md#clashes) found no free path in 128 draws (a `microid` minute nearly used up), a filled record's path was taken before it was written, or the clock or randomness was unusable. Nothing is staged. For the first two, the same write succeeds later |
 | `TransactionError` | `sheet_derived` | 409 | A write to a rollup sheet — rollup records are regenerated from the source, never written by consumers ([behaviors/rollups.md](../behaviors/rollups.md)) |
 | `IndexError` | `index_unique_conflict` | 409 | Unique index would be violated |
 | `IndexError` | `index_not_defined` | 500 | `findByIndex` for an undeclared index |
@@ -92,7 +93,7 @@ try {
 | `PathTemplateError` | `path_invalid_chars` | 422 | Rendered path contains characters disallowed by the filesystem (Windows, etc.) |
 | `NotFoundError` | `record_not_found` | 404 | `delete` / `patch` / etc. against a path that doesn't exist |
 | `ContractError` | `contract_missing` | 500 | `implements` names a contract with no vendored document at its derived path |
-| `ContractError` | `contract_invalid` | 500 | Contract document violates [document requirements](../behaviors/contracts.md#contract-document-requirements) (compile, `$id`/path, canonical form, openness, self-containment, TOML data model) |
+| `ContractError` | `contract_invalid` | 500 | Contract document violates [document requirements](../behaviors/contracts.md#contract-document-requirements) (compile, `$id`/path, canonical form, openness, self-containment, TOML data model, checks) |
 | `ContractError` | `contract_unsatisfied` | 422 | Consumer verification failed both rungs (carries the conformance report in `issues`) |
 | `AggregationError` | `aggregation_failed` | 422 | An aggregate could not be computed (mixed value kinds under `min`/`max`/`distinct`, an integer `sum`/`avg` total outside the signed 64-bit range, a `reduce`/`finalize` that threw, exceeded the engine's runtime limits, or returned a non-TOML value); carries sheet and aggregate name, plus the partition for a persisted rollup ([behaviors/aggregation.md](../behaviors/aggregation.md), [behaviors/rollups.md](../behaviors/rollups.md)) |
 
@@ -108,10 +109,10 @@ Before this release a malformed trailer threw `TransactionError` with code `comm
 interface ValidationIssue {
   path: string[];          // e.g., ['email']
   message: string;         // human-readable
-  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); 'reference' for a reference issue; the policy key ('types', 'maxSize', 'metadata', 'maxCount') for an attachment issue
-  contract?: string;       // contract name, when the failing schema branch is a declared contract (behaviors/contracts.md)
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); the check's name for a check issue; 'reference' for a reference issue; the policy key ('types', 'maxSize', 'metadata', 'maxCount') for an attachment issue
+  contract?: string;       // contract name, when the failing schema branch, or check, is a declared contract's (behaviors/contracts.md)
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
@@ -120,7 +121,7 @@ interface ValidationIssue {
 }
 ```
 
-The `source` field identifies which layer raised the issue: one of the two per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`.
+The `source` field identifies which layer raised the issue: one of the three per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`. A check issue's `path` is `[]`: it is about the whole record ([behaviors/checks.md § Issues](../behaviors/checks.md#issues)).
 
 ## Why typed errors
 

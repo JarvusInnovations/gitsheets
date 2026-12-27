@@ -432,7 +432,7 @@ scoped per prefix (per tenant) are deferred.
 
 ## Whole-sheet check
 
-`sheet.checkRecords()` ([api/sheet.md](../api/sheet.md#sheetcheckrecords)) reads
+`sheet.checkRecords()` ([api/sheet.md](../api/sheet.md#sheetcheckrecordsopts)) reads
 every record of the sheet at the sheet's snapshot and returns the issues: each
 record against the sheet's effective JSON Schema, and every reference of every
 record against the same snapshot. It writes nothing and never throws for a bad
