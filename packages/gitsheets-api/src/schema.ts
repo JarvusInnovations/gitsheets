@@ -131,8 +131,9 @@ function rehome(node: Json, key: string): Json {
  * `allOf: [contract 1, …, contract N, [gitsheet.schema]]`) as one
  * self-contained document. Each contract document is placed under
  * `definitions["gitsheets:contract:<name>"]` with its own `$id` and
- * `$schema` dropped (so its local `$ref`s resolve against the bundle) and its
- * local `$ref`s rewritten to point there. `own` is the sheet's bundled
+ * `$schema` dropped (so its local `$ref`s resolve against the bundle), its
+ * [checks](specs/behaviors/contracts.md § Checks) taken out, since they are no
+ * JSON Schema keyword, and its local `$ref`s rewritten to point there. `own` is the sheet's bundled
  * `[gitsheet.schema]`, or `null`. With no contracts, `own` is returned as is.
  */
 export function composeSchema(own: Json, contracts: ReadonlyArray<{ name: string; doc: Json }>): Json {
@@ -143,7 +144,7 @@ export function composeSchema(own: Json, contracts: ReadonlyArray<{ name: string
     const key = `gitsheets:contract:${name}`;
     let body = doc;
     if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
-      const { $id: _id, $schema: _schema, ...rest } = body as Record<string, Json>;
+      const { $id: _id, $schema: _schema, checks: _checks, ...rest } = body as Record<string, Json>;
       body = rest;
     }
     defs[key] = rehome(body, key);

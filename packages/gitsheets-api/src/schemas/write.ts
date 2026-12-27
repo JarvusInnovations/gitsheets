@@ -102,6 +102,11 @@ export const writeResult = {
           sheet: { type: 'string' },
           path: { type: 'string' },
           action: { type: 'string', enum: ['create', 'update', 'delete'] },
+          generated: {
+            type: 'object',
+            description: 'The generated ids the created record was given, by field; absent when none.',
+            additionalProperties: { type: 'string' },
+          },
         },
       },
     },
