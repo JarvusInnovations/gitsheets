@@ -22,6 +22,8 @@ Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and 
 - **[`gitsheets-axi`](axi.md)** — the agent-facing companion CLI (TOON output, idempotent mutations, session hooks).
 - **[Path templates](path-templates.md)** — syntax, recursive fields, query pruning, invalid-char handling.
 - **[Validation](validation.md)** — JSON Schema in `.gitsheets/<sheet>.toml`, optional Standard Schema layering.
+- **[Record checks](checks.md)** — rules over the fields of one record that a JSON Schema cannot express.
+- **[Generated ids](generated-ids.md)** — a `ulid` or a short `microid` filled when a record is created.
 - **Sync and merge** — [`repo.sync()`](recipes/production-push-daemon.md#taking-in-other-writers-commits-reposync) takes in other writers' commits under the write lock; [`repo.merge()` / `git sheet merge`](cli.md#gitsheets-merge-theirs) merges two branches record-by-record with canonical output, and `git sheet merge --install-driver` makes plain `git merge` do the same.
 - **Headless data** — [records off the checked-out branch](recipes/headless-data.md): `openRepo({ branch })` / `--branch` / `GITSHEETS_BRANCH` / `gitsheets.branch`, or `openRepo({ submodule })` with `git sheet submodule init` for a data submodule whose pointer each code commit pins.
 - **Aggregation and rollups** — [`sheet.aggregate()` / `git sheet aggregate`](api.md#aggregation) for ad-hoc counts, sums and folds; [rollup sheets](recipes/rollups.md) for committed per-partition aggregates kept fresh by every gitsheets commit (`git sheet rollup --check`).

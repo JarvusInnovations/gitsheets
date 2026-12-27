@@ -34,6 +34,8 @@ A typed collection of records, declared by a TOML file at `.gitsheets/<name>.tom
 - A **root path** — directory under which the sheet's records live (default: `.`)
 - A **path template** — how a record maps to a file path
 - An optional **JSON Schema** — the persisted shape contract
+- Optional **[record checks](checks.md)** — expressions over one record that must hold
+- Optional **[generated ids](generated-ids.md)** — fields filled when a record is created
 - Optional **canonical normalization rules** for array-field sorting
 
 A repository may declare many sheets. They share the repo but are otherwise independent.
@@ -63,7 +65,7 @@ A sheet opened with `{ ref }` (`repo.openSheet('users', { ref: 'staging' })`, or
 
 A single TOML document stored under the sheet's root, at the path rendered from the sheet's path template against the record's fields.
 
-Records are validated on every write — first against the persisted JSON Schema, then against any consumer-supplied Standard Schema validator.
+Records are validated on every write — first against the persisted JSON Schema and [record checks](checks.md), then against any consumer-supplied Standard Schema validator.
 
 Records carry implicit annotations gitsheets attaches at read time (sheet name, source path) — accessed via well-known Symbols (`RECORD_SHEET_KEY`, `RECORD_PATH_KEY`) so they don't collide with the record's own fields.
 

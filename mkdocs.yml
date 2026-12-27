@@ -24,6 +24,8 @@ nav:
   - Guides:
       - Path templates: path-templates.md
       - Validation: validation.md
+      - Record checks: checks.md
+      - Generated ids: generated-ids.md
       - Contracts: contracts.md
       - References: references.md
       - Geometry and GeoJSON: geometry.md
