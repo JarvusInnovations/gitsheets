@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [references-and-sources]
 specs:
   - specs/behaviors/checks.md
@@ -19,6 +19,7 @@ specs:
   - specs/concepts.md
   - specs/deferred.md
 issues: []
+pr: 431
 ---
 
 # Plan: record checks and generated ids
@@ -74,30 +75,30 @@ re-running validation on merge.
 
 ## Validation
 
-- [ ] Config: malformed `checks` and `generate` are `config_invalid` at open,
+- [x] Config: malformed `checks` and `generate` are `config_invalid` at open,
       naming the check or field; a non-compiling `expr` is too.
-- [ ] A failing check refuses the write; every failing check is reported; a
+- [x] A failing check refuses the write; every failing check is reported; a
       throw fails with the thrown message; a schema failure keeps checks from
       running; checks precede the consumer validator and re-run on its output.
-- [ ] Checks run in the deterministic realm, and compile once: the snippet
+- [x] Checks run in the deterministic realm, and compile once: the snippet
       count does not grow over writes and whole-sheet checks.
-- [ ] Contract checks: composed, attributed to their contract, part of the
+- [x] Contract checks: composed, attributed to their contract, part of the
       hash, compiled at open and adopt, run by adopt, verify, test and both
       verification rungs; same-named checks in two contracts coexist.
-- [ ] `ulid` and `microid` match their layouts for a known clock and entropy,
+- [x] `ulid` and `microid` match their layouts for a known clock and entropy,
       and sort by time.
-- [ ] A create fills a missing or empty field; a supplied value, a loaded
+- [x] A create fills a missing or empty field; a supplied value, a loaded
       record and an existing path are left alone; a required generated field
       validates.
-- [ ] A clash in the tree or earlier in the transaction redraws; exhaustion is
+- [x] A clash in the tree or earlier in the transaction redraws; exhaustion is
       `id_generation_failed` with nothing staged.
-- [ ] `willChange`, `pathForRecord`, `normalizeRecord` do not generate.
-- [ ] Two branches that made the same path conflict on merge.
-- [ ] Node and Python give the same ids, paths, bytes and check issues for the
+- [x] `willChange`, `pathForRecord`, `normalizeRecord` do not generate.
+- [x] Two branches that made the same path conflict on merge.
+- [x] Node and Python give the same ids, paths, bytes and check issues for the
       same clock, entropy and records.
-- [ ] AXI single and batch upserts and API creates work on a sheet with a
+- [x] AXI single and batch upserts and API creates work on a sheet with a
       generated id and report it.
-- [ ] Full checks as CI runs them.
+- [x] Full checks as CI runs them.
 
 ## Risks / unknowns
 
@@ -110,4 +111,21 @@ re-running validation on merge.
 
 ## Notes
 
+- **A bug that predates this work.** The per-thread cache of compiled rollup
+  sheets was dropped at thread exit after the engine's own thread-local heap,
+  corrupting memory when the cache was the first on its thread to use the
+  engine. A record-check test on a rollup hit it, and it reproduced on the base
+  branch. The cache is no longer dropped at thread exit.
+- **The standalone `upsert` now validates inside its transaction.** Before, it
+  ran the sheet's own schema and the consumer validator first, so a contract
+  failure surfaced only after the consumer validator had run.
+- **The CLIs no longer assemble an effective schema.** `contracts adopt`,
+  `verify`, `test` and `check <file>` ask the core. `check <file>` therefore
+  covers contracts, which it did not before.
+- **A preflight does not invent an id.** That is why `sheet.generateFields`
+  exists: the agent CLI and the HTTP API name a record's path before writing it.
+
 ## Follow-ups
+
+None. Sequential ids are recorded in
+[deferred.md](../specs/deferred.md#sequential-or-counter-ids).
