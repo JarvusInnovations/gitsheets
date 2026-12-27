@@ -138,6 +138,10 @@ module.exports = {
   // PathTemplateError; schema compilation raises a typed ConfigError.
   renderPathsBatch: wrap(addon.renderPathsBatch),
   validateBatch: wrap(addon.validateBatch),
+  validateContractBatch: wrap(addon.validateContractBatch),
+  validateSheetRecords: wrap(addon.validateSheetRecords),
+  contractAdoptionIssues: wrap(addon.contractAdoptionIssues),
+  generateFields: wrap(addon.generateFields),
   // The contract identity primitive (specs/behaviors/contracts.md "Canonical
   // form" / "Contract identity"): canonicalize → SHA-256 hex. A string input
   // with no/invalid `format` raises a typed ConfigError.
