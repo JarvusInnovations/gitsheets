@@ -98,6 +98,10 @@ icu_collator = "=2.0.0"
 # every host. default-features off: no clock/TZ lookup — the core never
 # consults host time or timezone. Already in-tree transitively (gix, bindings).
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+# ── generated ids ────────────────────────────────────────────────────────────
+# The operating system's randomness for `[gitsheet.fields.<f>] generate`
+# (specs/behaviors/generated-ids.md). Used in the write path only, never
+# reachable from a definition snippet. Already in-tree transitively.
 getrandom = "0.3"
 
 [dev-dependencies]

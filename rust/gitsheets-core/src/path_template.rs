@@ -28,7 +28,7 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use crate::engine::{Engine, SnippetError, SnippetHandle};
+use crate::engine::{record_expression, Engine, SnippetError, SnippetHandle};
 use crate::error::{Error, Result};
 use crate::value::{Datetime, Value};
 
@@ -967,8 +967,7 @@ fn parse_template(source: &str, engine: &mut Engine) -> Result<Vec<Component>> {
                     .unwrap()
                     .push(Part::Field { name, recursive });
             } else {
-                let wrapped = format!("(record) => {{ with (record) {{ return ({expr}) }} }}");
-                let handle = engine.compile(&wrapped).map_err(|e| Error::PathRenderFailed {
+                let handle = engine.compile(&record_expression(&expr)).map_err(|e| Error::PathRenderFailed {
                     message: format!(
                         "expression {expr:?} failed to compile: {}",
                         e.message()

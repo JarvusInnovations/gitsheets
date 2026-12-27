@@ -215,8 +215,8 @@ fn parents_of(repo: &gix::Repository, c: ObjectId) -> Vec<ObjectId> {
 fn check_sheet_at(repo: &gix::Repository, at: ObjectId, sheet: &str) -> Result<Vec<ValidationIssue>> {
     let ctx = tctx(repo);
     let mut tree = holo_repo::create_tree_from_ref(repo, &at.to_string()).unwrap();
-    let s = Sheet::open(&ctx, &mut tree, sheet, &format!(".gitsheets/{sheet}.toml"), ".", "")?;
-    check_records(&ctx, &mut tree, &s, ".", &mut Pins::at(Some(at)))
+    let mut s = Sheet::open(&ctx, &mut tree, sheet, &format!(".gitsheets/{sheet}.toml"), ".", "")?;
+    check_records(&ctx, &mut tree, &mut s, ".", &mut Pins::at(Some(at)), true)
 }
 
 fn check_sheet(fx: &Fx, at: ObjectId, sheet: &str) -> Vec<ValidationIssue> {
@@ -797,8 +797,8 @@ fn a_tree_alone_cannot_resolve_a_source() {
     transact_with(&fx.git, reconcile(&[("crm", None)]), &[Op::Upsert("deals", deal("d1", "a1"))]).unwrap();
     let ctx = tctx(&fx.repo);
     let mut tree = fx.tree_at(fx.head());
-    let s = Sheet::open(&ctx, &mut tree, "deals", ".gitsheets/deals.toml", ".", "").unwrap();
-    expect_code(check_records(&ctx, &mut tree, &s, ".", &mut Pins::at(None)), "source_history_incomplete");
+    let mut s = Sheet::open(&ctx, &mut tree, "deals", ".gitsheets/deals.toml", ".", "").unwrap();
+    expect_code(check_records(&ctx, &mut tree, &mut s, ".", &mut Pins::at(None), true), "source_history_incomplete");
 }
 
 // ── reading through, and usage ───────────────────────────────────────────────
@@ -923,9 +923,9 @@ fn bench_validation_of_100k_source_references() {
 
     let c = fresh();
     let mut tree = holo_repo::create_tree_from_ref(&repo, &working.to_string()).unwrap();
-    let sheet = Sheet::open(&c, &mut tree, "deals", ".gitsheets/deals.toml", ".", "").unwrap();
+    let mut sheet = Sheet::open(&c, &mut tree, "deals", ".gitsheets/deals.toml", ".", "").unwrap();
     let t0 = std::time::Instant::now();
-    let issues = check_records(&c, &mut tree, &sheet, ".", &mut Pins::at(Some(working))).unwrap();
+    let issues = check_records(&c, &mut tree, &mut sheet, ".", &mut Pins::at(Some(working)), true).unwrap();
     let check = t0.elapsed();
     assert!(issues.is_empty(), "{:?}", &issues[..issues.len().min(3)]);
 

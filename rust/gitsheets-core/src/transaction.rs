@@ -35,6 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use holo_tree::{repo as holo_repo, Context, MutableTree, ObjectId, TreeCache};
 
 use crate::error::{Error, Result};
+use crate::generate::IdSource;
 use crate::record;
 
 /// Commit identity (author / committer).
@@ -78,6 +79,10 @@ pub struct TransactionOptions {
     /// With `reconcile`: land the commit when moving a pin loses records that
     /// unwritten working records still reference, returning those issues.
     pub allow_unresolved: bool,
+    /// The clock and randomness generated ids are made from
+    /// (`specs/behaviors/generated-ids.md`); each sheet opened reads it from
+    /// the start. Fixed only by tests.
+    pub id_source: IdSource,
 }
 
 /// The outcome of [`Transaction::finalize`]. A no-op (no mutation, or resulting
@@ -150,6 +155,7 @@ pub struct Transaction {
     /// Source files a first reconcile declares: (name, declared ref).
     declare: Vec<(String, String)>,
     allow_unresolved: bool,
+    id_source: IdSource,
 }
 
 impl Transaction {
@@ -332,6 +338,7 @@ impl Transaction {
                 reconciled,
                 declare,
                 allow_unresolved: opts.allow_unresolved,
+                id_source: opts.id_source,
             })
         })();
 
@@ -366,8 +373,12 @@ impl Transaction {
         open_root: &str,
         prefix: &str,
     ) -> Result<crate::sheet::Sheet> {
+        let id_source = self.id_source.clone();
         let (ctx, tree) = self.split();
-        crate::sheet::Sheet::open(&ctx, tree, name, config_path, open_root, prefix)
+        let mut sheet =
+            crate::sheet::Sheet::open(&ctx, tree, name, config_path, open_root, prefix)?;
+        sheet.set_id_source(id_source);
+        Ok(sheet)
     }
 
     pub fn parent_commit_hash(&self) -> Option<String> {

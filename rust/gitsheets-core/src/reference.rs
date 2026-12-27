@@ -1494,15 +1494,17 @@ fn unresolved(issues: Vec<ValidationIssue>) -> Error {
 // ── the whole-sheet check ────────────────────────────────────────────────────
 
 /// Every problem with the records `sheet` holds in `tree`: each record
-/// against the sheet's effective JSON Schema, and every reference against
-/// the same tree (`references.md` "Whole-sheet check"). Writes nothing;
+/// against the sheet's effective JSON Schema and, when that passes, its
+/// checks, and (with `references`) every reference against the same tree
+/// (`references.md` "Whole-sheet check"). Writes nothing;
 /// errors only for a bad definition. Issues carry `record`.
 pub fn check_records(
     ctx: &Context<'_>,
     tree: &mut MutableTree,
-    sheet: &Sheet,
+    sheet: &mut Sheet,
     open_root: &str,
     pins: &mut source::Pins,
+    references: bool,
 ) -> Result<Vec<ValidationIssue>> {
     let mut issues = Vec::new();
     let ext = if sheet.rollup.is_some() { ROLLUP_EXTENSION } else { sheet.config.format.extension() };
@@ -1510,7 +1512,7 @@ pub fn check_records(
 
     let tree_id = tree.write(ctx).map_err(record::map_ht)?;
     let mut scan = MutableTree::new(tree_id);
-    let sheets = load_sheets(ctx, &mut scan, open_root)?;
+    let sheets = if references { load_sheets(ctx, &mut scan, open_root)? } else { None };
     let decls = decls_of(&sheet.config);
     let mut resolver = sheets.as_ref().map(|s| Resolver::new(Some(s), pins, tree_id, open_root));
 
@@ -1532,11 +1534,9 @@ pub fn check_records(
                 continue;
             }
         };
-        if let Some(schema) = &sheet.schema {
-            for mut i in schema.validate(&rec) {
-                i.record = Some(rel.clone());
-                issues.push(i);
-            }
+        for mut i in sheet.issues_of(&rec) {
+            i.record = Some(rel.clone());
+            issues.push(i);
         }
         if let Some(resolver) = resolver.as_mut() {
             check_record(ctx, resolver, &sheet.name, &decls, &rel, &rec, false, &mut found)?;

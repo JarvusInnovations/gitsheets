@@ -764,14 +764,13 @@ impl Sheet {
         }
         let rec = Value::Table(rec);
 
-        if let Some(schema) = &self.schema {
-            schema.validate_or_error(&rec).map_err(|e| match e {
-                Error::ValidationFailed { message, issues } => Error::ValidationFailed {
-                    message: format!("rollup {:?} partition {record_path:?}: {message}", self.name),
-                    issues,
-                },
-                other => other,
-            })?;
+        let issues = self.issues_of(&rec);
+        if !issues.is_empty() {
+            let failed = crate::checks::validation_error(issues.clone());
+            return Err(Error::ValidationFailed {
+                message: format!("rollup {:?} partition {record_path:?}: {}", self.name, failed.message()),
+                issues,
+            });
         }
         let normalized = self.normalize_record(&rec)?;
         match self.template.render(&normalized, &mut self.engine) {
