@@ -98,6 +98,7 @@ icu_collator = "=2.0.0"
 # every host. default-features off: no clock/TZ lookup — the core never
 # consults host time or timezone. Already in-tree transitively (gix, bindings).
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+getrandom = "0.3"
 
 [dev-dependencies]
 # Throwaway git repos for the record-CRUD + diff integration tests.
