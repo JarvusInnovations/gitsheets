@@ -144,6 +144,12 @@ export function translateError(error: unknown): AxiError {
     ]);
   }
 
+  if (error instanceof TransactionError && error.code === 'id_generation_failed') {
+    return new AxiError(error.message, 'ID_GENERATION_FAILED', [
+      'Nothing was committed: run the same command again to draw another id, in a later minute if many records were created in this one',
+    ]);
+  }
+
   if (error instanceof TransactionError) {
     return new AxiError(error.message, 'TRANSACTION_ERROR', []);
   }
