@@ -918,6 +918,8 @@ async function runMigrateConfig(argv: MigrateConfigArgs): Promise<void> {
     if (cfg['sort'] !== undefined) remainingField['sort'] = cfg['sort'];
     // A reference is a store-level rule, not shape: it stays on the field (behaviors/references.md).
     if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
+    // So is a generated id (behaviors/generated-ids.md).
+    if (cfg['generate'] !== undefined) remainingField['generate'] = cfg['generate'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       process.stderr.write(
         `gitsheets: warning — ${name}.trueValues/falseValues moved out of validation (use a CSV-ingest helper)\n`,
@@ -1140,7 +1142,7 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
 
 /**
  * `gitsheets check <sheet> <file>` — verify a single record file in the
- * working tree is parseable, schema-valid, and in canonical form. Pass
+ * working tree is parseable, valid, and in canonical form. Pass
  * `--fix` to also rewrite the file in canonical form when it isn't.
  *
  * Two use cases:
@@ -1154,13 +1156,13 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
  * Exit codes:
  * - `0` — file is canonical and valid (or `--fix` rewrote it successfully)
  * - `1` — file is parseable + valid but not canonical (without `--fix`)
- * - `22` — `ValidationError` (record fails schema)
+ * - `22` — `ValidationError` (record fails the schema or a check)
  * - `64` — `ConfigError` (file failed to parse as the sheet's format)
  *
  * Works against the working tree only. Never commits.
  */
 async function runCheck(argv: CheckArgs): Promise<void> {
-  const { repo, sheet } = await loadRepoAndSheet(argv);
+  const { sheet } = await loadRepoAndSheet(argv);
   if (argv.file === undefined) {
     if (argv.fix) throw new CliUsageError('check --fix needs a file: the whole-sheet check writes nothing');
     await runCheckSheet(argv.sheet, sheet);
@@ -1198,18 +1200,11 @@ async function runCheck(argv: CheckArgs): Promise<void> {
     );
   }
 
-  // Validate the parsed record through the sheet's schema (and any registered
-  // Standard Schema validator). Throws ValidationError on failure — the CLI
-  // error handler maps it to exit 22.
-  const { validateRecord } = await import('../validation.js');
-  const validated = await validateRecord({
-    record: { ...record },
-    schema: config.schema,
-    schemaSourcePath: `.gitsheets/${argv.sheet}.toml`,
-    // The sheet config's tree, so the schema's file `$ref`s resolve
-    // (specs/behaviors/validation.md "Schema files").
-    schemaSource: { gitDir: repo.gitDir, treeRef: readRef(argv, repo), configPath: sheet.configPath },
-  });
+  // Validate the parsed record against everything the sheet declares (its
+  // effective schema, contracts included, and its checks), on the tree its
+  // config was read from. Throws ValidationError on failure — the CLI error
+  // handler maps it to exit 22.
+  const validated = await sheet.validateRecord(record);
 
   // Normalize the record (deep key sort + per-field array sort rules) and
   // re-serialize via the sheet's format. For markdown sheets the body also
@@ -1239,7 +1234,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
 
 /**
  * `gitsheets check <sheet>` (no file) — every committed record of the sheet
- * (at `--ref` when given) against its schema and its references, through
+ * (at `--ref` when given) against its schema, checks and references, through
  * `sheet.checkRecords()`. One line per issue on stdout; exit 22 when any.
  * See specs/api/cli.md and specs/behaviors/references.md.
  */
@@ -1749,7 +1744,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     )
     .command<CheckArgs>(
       'check <sheet> [file]',
-      'Verify a working-tree record file is parseable, valid, and canonical (--fix rewrites it); with no file, check every committed record\'s schema and references.',
+      'Verify a working-tree record file is parseable, valid, and canonical (--fix rewrites it); with no file, check every committed record\'s schema, checks and references.',
       (y) =>
         y
           .positional('sheet', { type: 'string', demandOption: true })

@@ -6,12 +6,9 @@
 // `gitsheets-core::contract` already provides (name validation, the derived
 // vendored path, the document-requirement walk, and the vendored-tree
 // loader — each surfaced as a minimal napi wrapper: `validateContractName`,
-// `contractPath`, `checkContractDocument`, `contractLoad`). The one thing
-// assembled host-side is the "effective schema" `allOf` array — a documented,
-// mechanical formula (specs/behaviors/contracts.md "Composition and
-// enforcement"), not a re-implementation of any core logic — which is then
-// validated through the existing `addon.validateBatch`, exactly as
-// `[gitsheet.schema]` alone already is elsewhere in this CLI.
+// `contractPath`, `checkContractDocument`, `contractLoad`,
+// `contractAdoptionIssues`, `validateContractBatch`). Records are always
+// validated in the core, which composes the effective schema and checks.
 //
 // All writes these commands make are confined to `.gitsheets/contracts/` —
 // sheet configs are never rewritten by tooling (see `printImplementsHint`).
@@ -30,7 +27,7 @@ import type { ValidationIssue } from '../errors.js';
 import { openRepo } from '../repository.js';
 import type { RecordLike } from '../path-template/index.js';
 import { parseToml, stringifyRecord } from '../toml.js';
-import type { JSONSchema, SchemaSource } from '../validation.js';
+import { coreIssueToIssue, type JSONSchema } from '../validation.js';
 import { buildTxOpts, openCliRepo, readRef, type GlobalArgs } from './shared.js';
 
 const exec = promisify(execFile);
@@ -201,7 +198,7 @@ function loadVendoredContract(
 }
 
 /** Resolve `<file-or-name>` per `contracts test --against`: an existing file path, else a vendored contract name. */
-async function resolveAgainstSchema(
+async function resolveAgainstDocument(
   gitDir: string,
   ref: string,
   root: string,
@@ -233,28 +230,15 @@ function schemaHasClosedAdditionalProperties(schema: unknown): boolean {
   return false;
 }
 
-/** Validate `records` against `schema`, streaming per-record issues to stderr under `label`. Returns whether any record failed. */
-function streamValidateBatch(
-  schema: JSONSchema,
-  records: RecordLike[],
-  label: (record: RecordLike, index: number) => string,
-  prefix: string,
-  source: SchemaSource,
-): boolean {
-  if (records.length === 0) return false;
-  const issuesPerRecord = callCore(() => addon.validateBatch(schema, records, source)) as ValidationIssue[][];
-  let anyFailed = false;
-  issuesPerRecord.forEach((issues, i) => {
-    if (issues.length === 0) return;
-    anyFailed = true;
-    for (const issue of issues) {
-      process.stderr.write(
-        `gitsheets: ${prefix}: ${label(records[i]!, i)}: ${issue.path.join('.') || '<root>'}: ` +
-          `${issue.message}${issue.contract ? ` [${issue.contract}]` : ''}\n`,
-      );
-    }
-  });
-  return anyFailed;
+/** Stream a sheet's per-record issues to stderr. Returns whether there were any. */
+function streamIssues(sheetName: string, issues: readonly ValidationIssue[], prefix: string): boolean {
+  for (const issue of issues) {
+    process.stderr.write(
+      `gitsheets: ${prefix}: ${sheetName} ${issue.record ?? '<sheet>'}: ${issue.path.join('.') || '<root>'}: ` +
+        `${issue.message}${issue.contract ? ` [${issue.contract}]` : ''}\n`,
+    );
+  }
+  return issues.length > 0;
 }
 
 function printImplementsHint(name: string): void {
@@ -302,36 +286,24 @@ async function runContractsAdopt(argv: AdoptArgs): Promise<void> {
   const vendorPath = scopedPath(root, addon.contractPath(name));
 
   // Adoption gate: with --sheet, validate EVERY existing record of each named
-  // sheet against the would-be effective schema (its currently-declared
-  // contracts + this candidate + its local schema). Any failure refuses the
+  // sheet against the would-be effective schema and checks (its currently-
+  // declared contracts + this candidate + its own). Any failure refuses the
   // whole adopt — nothing is written (specs/behaviors/contracts.md
   // "Adoption is gated on existing data").
   if (argv.sheet && argv.sheet.length > 0) {
     let anyFailed = false;
     for (const sheetName of argv.sheet) {
       const sheet = await repo.openSheet(sheetName, sheetOpenOpts(root));
-      const config = await sheet.readConfig();
-      const existingNames = await readImplements(repo.gitDir, ref, root, sheetName);
-      const contractSchemas = existingNames.map((n) => loadVendoredContract(repo.gitDir, ref, root, n));
-      contractSchemas.push(document as JSONSchema);
-      const effectiveSchema: JSONSchema = { allOf: [...contractSchemas, config.schema ?? {}] };
-
-      const records: RecordLike[] = [];
-      for await (const r of sheet.query()) records.push(r);
-      const failed = streamValidateBatch(
-        effectiveSchema,
-        records,
-        (r, i) => `${sheetName} ${recordPathOf(r) ?? `#${i}`}`,
-        'contracts adopt',
-        { gitDir: repo.gitDir, treeRef: ref, configPath: sheet.configPath },
-      );
-      if (failed) anyFailed = true;
+      const issues = callCore(() =>
+        addon.contractAdoptionIssues(repo.gitDir, ref, sheetName, sheet.configPath, root, '', text, format),
+      ).map(coreIssueToIssue);
+      if (streamIssues(sheetName, issues, 'contracts adopt')) anyFailed = true;
     }
     if (anyFailed) {
       throw new ContractError(
         'contract_unsatisfied',
         `contracts adopt: ${name} refused — existing records of one or more named sheets do not ` +
-          'conform to the new effective schema; the tree was left untouched',
+          'conform to the new effective schema and checks; the tree was left untouched',
       );
     }
   }
@@ -396,11 +368,10 @@ async function runContractsVerify(argv: VerifyArgs): Promise<void> {
 
     // 1) every declared name resolves + document requirements + canonical +
     // $id↔path — all enforced inside `load_contract` itself.
-    const contractSchemas: JSONSchema[] = [];
     let loadFailed = false;
     for (const contractName of implementsNames) {
       try {
-        contractSchemas.push(loadVendoredContract(repo.gitDir, ref, root, contractName));
+        loadVendoredContract(repo.gitDir, ref, root, contractName);
       } catch (err) {
         hardFailure = true;
         loadFailed = true;
@@ -410,18 +381,9 @@ async function runContractsVerify(argv: VerifyArgs): Promise<void> {
     }
     if (loadFailed) continue;
 
-    // 2) every record validates against the effective schema.
-    const effectiveSchema: JSONSchema = { allOf: [...contractSchemas, config.schema ?? {}] };
-    const records: RecordLike[] = [];
-    for await (const r of sheet.query()) records.push(r);
-    const failed = streamValidateBatch(
-      effectiveSchema,
-      records,
-      (r, i) => `${sheetName} ${recordPathOf(r) ?? `#${i}`}`,
-      'contracts verify',
-      { gitDir: repo.gitDir, treeRef: ref, configPath: sheet.configPath },
-    );
-    if (failed) hardFailure = true;
+    // 2) every record validates against the effective schema and checks.
+    const issues = await sheet.checkRecords({ references: false });
+    if (streamIssues(sheetName, issues, 'contracts verify')) hardFailure = true;
 
     // 3) advisory: a closed local schema can silently reject conforming
     // contract data under allOf composition — warn, never fail.
@@ -452,7 +414,7 @@ async function runContractsTest(argv: TestArgs): Promise<void> {
   const root = argv.root ?? '.';
 
   const sheet = await repo.openSheet(argv.sheet, sheetOpenOpts(root));
-  const targetSchema = await resolveAgainstSchema(repo.gitDir, ref, root, argv.against);
+  const document = await resolveAgainstDocument(repo.gitDir, ref, root, argv.against);
 
   const records: RecordLike[] = [];
   for await (const r of sheet.query()) records.push(r);
@@ -462,7 +424,7 @@ async function runContractsTest(argv: TestArgs): Promise<void> {
     return;
   }
 
-  const issuesPerRecord = callCore(() => addon.validateBatch(targetSchema, records)) as ValidationIssue[][];
+  const issuesPerRecord = callCore(() => addon.validateContractBatch(document, records)) as ValidationIssue[][];
   let failed = false;
   issuesPerRecord.forEach((issues, i) => {
     const label = recordPathOf(records[i]!) ?? `#${i}`;
@@ -639,7 +601,7 @@ export function registerContractsCommands(y: Argv): Argv {
             type: 'string',
             array: true,
             describe:
-              'Validate every existing record of this sheet against the would-be effective schema; refuse adoption on any failure. Repeatable.',
+              'Validate every existing record of this sheet against the would-be effective schema and checks; refuse adoption on any failure. Repeatable.',
           }),
       runContractsAdopt,
     )

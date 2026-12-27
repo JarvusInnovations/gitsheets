@@ -44,7 +44,7 @@ import {
   type TransactionOptions,
   type TransactionResult,
 } from './transaction.js';
-import { coreReportIssueToIssue, type StandardSchemaV1 } from './validation.js';
+import { coreIssueToIssue, type StandardSchemaV1 } from './validation.js';
 import { EMPTY_TREE_HASH, makeBlobHandle, type BlobHandle } from './working-tree.js';
 
 const exec = promisify(execFile);
@@ -1078,7 +1078,7 @@ export class Repository {
         if (c.theirs != null) Object.assign(out, { theirs: c.theirs });
         return out;
       }),
-      issues: raw.issues.map(coreReportIssueToIssue),
+      issues: raw.issues.map(coreIssueToIssue),
     };
     if ((result.outcome === 'merged' || result.outcome === 'fast-forward') && result.commit !== result.oursCommit) {
       const defaultRef = await this.#defaultBranchRef();

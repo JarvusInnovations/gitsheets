@@ -34,6 +34,8 @@ export type {
   SheetFieldConfig,
   SortRule,
   UpsertResult,
+  GeneratedFields,
+  CheckRecordsOptions,
   UpsertOptions,
   WillChangeResult,
   SheetConstructorOptions,
@@ -143,6 +145,7 @@ export type {
 export { validateRecord } from './validation.js';
 export type {
   JSONSchema,
+  RecordCheck,
   SchemaSource,
   StandardSchemaV1,
   StandardSchemaProps,

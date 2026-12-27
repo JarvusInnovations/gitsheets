@@ -139,6 +139,7 @@ path = '\${{ id }}'
 
 [gitsheet.fields.id]
 type = 'string'
+generate = 'ulid'
 
 [gitsheet.fields.qty]
 type = 'number'
@@ -184,6 +185,8 @@ reference = { sheet = 'orders' }
     expect(fields['tags']?.['sort']).toBe(true);
     // a reference stays under fields too (behaviors/references.md)
     expect(fields['parent']?.['reference']).toEqual({ sheet: 'orders' });
+    // so does a generated id (behaviors/generated-ids.md)
+    expect(fields['id']).toEqual({ generate: 'ulid' });
 
     // tags didn't get a schema entry (no type/enum/default to migrate)
     expect(props['tags']).toBeUndefined();
