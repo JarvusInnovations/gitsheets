@@ -1303,8 +1303,14 @@ thread_local! {
     /// Rollup sheets compiled by earlier passes on this thread, reused while
     /// their config blobs are unchanged — opening one (engine, template,
     /// schema) costs more than regenerating a typical partition.
-    static PASS_SHEETS: std::cell::RefCell<std::collections::HashMap<PassKey, Sheet>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    ///
+    /// Never dropped at thread exit: each sheet holds engine values that live
+    /// in boa's own thread-local heap, and thread-locals are destroyed in an
+    /// order we do not control. Dropping a sheet after that heap is a use
+    /// after free, which happened whenever this cache was the first on its
+    /// thread to touch the engine.
+    static PASS_SHEETS: std::mem::ManuallyDrop<std::cell::RefCell<std::collections::HashMap<PassKey, Sheet>>> =
+        std::mem::ManuallyDrop::new(std::cell::RefCell::new(std::collections::HashMap::new()));
 }
 const PASS_SHEETS_CAP: usize = 256;
 
