@@ -36,6 +36,8 @@ Every mutation runs a pre-flight check against the current on-disk state. When t
 
 This makes agent workflows safe to retry without bookkeeping. An agent that wrote a record, lost connection, and reconnected to re-run the same upsert won't double-commit.
 
+The exception is a sheet that [generates ids](sheet-config.md#generate): an input that leaves the id out creates a new record each time. Take the id from the first run's `generated` output, or supply your own.
+
 ## Errors
 
 All errors go to **stdout** (not stderr — agents typically don't read stderr). Format:
@@ -46,7 +48,7 @@ code: <STABLE_CODE>
 help[N]: <actionable next-step suggestion>
 ```
 
-The exit code is `0` for success and `(no-op)`, `2` for `VALIDATION_ERROR` (a usage error: unknown command or flag, missing argument, malformed `--filter` / `--agg` or global flag), `1` for everything else. Stable codes include `VALIDATION_ERROR`, `VALIDATION_FAILED` (a record failed its schema — a data error, exit 1), `NOT_FOUND`, `CONFIG_MISSING`, `CONFIG_INVALID`, `CONFIG_EXISTS`, `NOT_CANONICAL`, `INDEX_CONFLICT`, `NOT_A_REPOSITORY`, `INVALID_JSON`, `NO_RECORDS`, `PATH_TEMPLATE_ERROR`, `REF_ERROR`, `SHEET_DERIVED`, `TRANSACTION_ERROR`, `ROLLUP_STALE`, `AGGREGATION_FAILED`, `CONTRACT_MISSING` / `CONTRACT_INVALID` / `CONTRACT_UNSATISFIED`, `WRITE_ERROR`, `NON_FAST_FORWARD`, `PUSH_FAILED`, `HOOK_INSTALL_FAILED`, `UNKNOWN_ERROR`.
+The exit code is `0` for success and `(no-op)`, `2` for `VALIDATION_ERROR` (a usage error: unknown command or flag, missing argument, malformed `--filter` / `--agg` or global flag), `1` for everything else. Stable codes include `VALIDATION_ERROR`, `VALIDATION_FAILED` (a record failed its schema or a check — a data error, exit 1), `ID_GENERATION_FAILED` (no free generated id; nothing committed, run it again), `NOT_FOUND`, `CONFIG_MISSING`, `CONFIG_INVALID`, `CONFIG_EXISTS`, `NOT_CANONICAL`, `INDEX_CONFLICT`, `NOT_A_REPOSITORY`, `INVALID_JSON`, `NO_RECORDS`, `PATH_TEMPLATE_ERROR`, `REF_ERROR`, `SHEET_DERIVED`, `TRANSACTION_ERROR`, `ROLLUP_STALE`, `AGGREGATION_FAILED`, `CONTRACT_MISSING` / `CONTRACT_INVALID` / `CONTRACT_UNSATISFIED`, `WRITE_ERROR`, `NON_FAST_FORWARD`, `PUSH_FAILED`, `HOOK_INSTALL_FAILED`, `UNKNOWN_ERROR`.
 
 ## Command surface
 
@@ -214,7 +216,7 @@ commit: a1b2c3...
 help[1]: records live on the checked-out branch, so your working tree now lags the commit — keep them off it with `--branch data` or `--submodule data` (docs/recipes/headless-data.md), or run `git checkout HEAD -- .` to refresh the files
 ```
 
-Output on no-op mirrors the shape with `result: no-op` and no `commit`.
+Output on no-op mirrors the shape with `result: no-op` and no `commit`. When the sheet generated ids, a single upsert adds `generated: { id: … }` and a batch adds a `generated[N]{row,path,id}` table.
 
 **`--delete-missing`** makes the sheet exactly match the input set (upsert the batch, delete anything else) — the primitive for a periodic re-sync from a source. **`--dry-run`** validates a whole batch up front and reports `willChange` / `noOp` / `invalid` (with the offending rows) / `willDelete` without committing — use it before a big import instead of finding out about a bad row mid-batch.
 
@@ -290,7 +292,7 @@ Outputs:
 - `result: ok` — already canonical
 - `result: fixed` — rewritten by --fix
 - `NOT_CANONICAL` error (exit 1) when not canonical and --fix wasn't passed
-- `VALIDATION_FAILED` (exit 1) when the record fails schema validation
+- `VALIDATION_FAILED` (exit 1) when the record fails the schema or a check
 - `CONFIG_INVALID` (exit 1) when the file fails to parse as the sheet's format
 - `NOT_FOUND` when the target file doesn't exist
 
