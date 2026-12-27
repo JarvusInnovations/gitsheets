@@ -1545,6 +1545,11 @@ gitsheets-axi upsert &lt;sheet&gt;             # create or replace (idempotent)
 gitsheets-axi patch &lt;sheet&gt; &lt;q&gt; &lt;p&gt;      # RFC 7396 merge patch (idempotent)
 gitsheets-axi rename &lt;sheet&gt; &lt;old&gt; &lt;new&gt; # move a record (and its attachments) to a new path
 gitsheets-axi delete &lt;sheet&gt; &lt;path&gt;      # remove a record (idempotent)
+gitsheets-axi reconcile crm             # move a source to its declared ref (one reconcile commit)
+gitsheets-axi sources [--check]          # declared sources and their commits; check trailers and parents
+gitsheets-axi migrate-references &lt;sheet&gt; &lt;config&gt;  # change a declaration and rewrite its records
+gitsheets-axi follow &lt;sheet&gt; &lt;path&gt; &lt;f&gt;  # read through a reference to its record
+gitsheets-axi usage &lt;[source:]sheet&gt;     # which target records are referenced, and how often
 gitsheets-axi check &lt;sheet&gt; &lt;file&gt;       # verify + optionally --fix
 gitsheets-axi check &lt;sheet&gt;              # every committed record: schema + references
 gitsheets-axi diff &lt;sheet&gt; [&lt;src-ref&gt;]   # TOON change summary

@@ -674,6 +674,106 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#one-of-several-sheets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One of several sheets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One of several sheets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#only-the-parts-the-declaration-leaves-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only the parts the declaration leaves open
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#widening-or-narrowing-a-declaration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Widening or narrowing a declaration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references-into-a-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References into a source
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="References into a source">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reconciling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reconciling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#in-a-shallow-clone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a shallow clone
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-through-a-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading through a reference
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-refers-to-a-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who refers to a record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-values-mean" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1222,6 +1322,106 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#one-of-several-sheets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One of several sheets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One of several sheets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#only-the-parts-the-declaration-leaves-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only the parts the declaration leaves open
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#widening-or-narrowing-a-declaration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Widening or narrowing a declaration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references-into-a-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References into a source
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="References into a source">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reconciling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reconciling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#in-a-shallow-clone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a shallow clone
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-through-a-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading through a reference
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-refers-to-a-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who refers to a record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-values-mean" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1302,7 +1502,7 @@
 
 
 <h1 id="references">References<a class="headerlink" href="#references" title="Permanent link"> ¶</a></h1>
-<p>A <strong>reference</strong> is a field whose values name records in another sheet of the same repository: a dataset&rsquo;s <code>organization</code> names an organization record, its <code>category</code> list names category records. gitsheets keeps references whole at commit. A write that points at nothing, or a delete that would leave something pointing at nothing, is refused.</p>
+<p>A <strong>reference</strong> is a field whose values name records in another sheet of the same repository: a dataset&rsquo;s <code>organization</code> names an organization record, its <code>category</code> list names category records. A reference can also allow several target sheets (a note about an invoice <em>or</em> an estimate), and can point into a <strong>source</strong>: another branch, such as data a sync tool mirrors from an outside system, pinned by the working branch. gitsheets keeps references whole at commit. A write that points at nothing, or a delete that would leave something pointing at nothing, is refused.</p>
 <h2 id="declaring-a-reference">Declaring a reference<a class="headerlink" href="#declaring-a-reference" title="Permanent link"> ¶</a></h2>
 <p>References are declared in the sheet&rsquo;s config, under the field&rsquo;s entry in <code>[gitsheet.fields]</code> (where <code>sort</code> rules live too), not inside the JSON Schema:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># .gitsheets/datasets.toml</span>
@@ -1324,6 +1524,104 @@
 <li><code>field</code> — optional. The target field whose value identifies a record. Leave it out to reference the target by its <strong>key</strong>: the record&rsquo;s path under the target&rsquo;s root, without the extension. For a target with <code>path = '${{ slug }}'</code> that is the slug, and looking it up costs one tree read.</li>
 </ul>
 <p>A sheet may reference itself (a <code>mentor</code> field naming another person). A rollup sheet can be a target but cannot declare references, and neither side of a reference can be a markdown sheet&rsquo;s body field.</p>
+<h2 id="one-of-several-sheets">One of several sheets<a class="headerlink" href="#one-of-several-sheets" title="Permanent link"> ¶</a></h2>
+<p>When a field may name a record of more than one sheet, declare the allowed <code>targets</code> instead of one <code>sheet</code>, and store each reference as a table naming its sheet and key:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># .gitsheets/notes.toml</span>
+<span class="k">[gitsheet.fields.subject]</span>
+<span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">targets</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s1">'invoices'</span><span class="p">,</span><span class="w"> </span><span class="s1">'estimates'</span><span class="p">]</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1"># '*' allows any sheet of this tree</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c1"># notes/late-payment.toml</span>
+<span class="n">slug</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"late-payment"</span>
+
+<span class="k">[subject]</span>
+<span class="n">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"2026-014"</span>
+<span class="n">sheet</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"invoices"</span>
+</code></pre></div>
+<p>A list of references is an array of such tables (<code>[[links]]</code> sections). The table is plain TOML, so canonical normalization keeps it stable: keys sorted (<code>key</code>, <code>sheet</code>, <code>source</code>), the same bytes on every write. A table that names a sheet the field does not allow, has no <code>key</code>, or has an unknown key is refused like any unresolved reference. This replaces both an unchecked string such as <code>invoice:2026-014</code> and one field per possible parent.</p>
+<h3 id="only-the-parts-the-declaration-leaves-open">Only the parts the declaration leaves open<a class="headerlink" href="#only-the-parts-the-declaration-leaves-open" title="Permanent link"> ¶</a></h3>
+<p>A value holds exactly the parts its declaration does not fix, and that is the one stored form:</p>
+<table>
+<thead>
+<tr>
+<th>Declaration</th>
+<th>Stored value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{ sheet = 'people' }</code> or <code>{ source = 'crm', sheet = 'accounts' }</code></td>
+<td><code>"a1"</code></td>
+</tr>
+<tr>
+<td><code>{ targets = ['invoices', 'estimates'] }</code> or <code>['crm:*']</code> (one place)</td>
+<td><code>{ key = "a1", sheet = "accounts" }</code></td>
+</tr>
+<tr>
+<td><code>{ targets = ['crm:*', 'invoices'] }</code> (several places)</td>
+<td><code>{ key = "a1", sheet = "accounts", source = "crm" }</code>; no <code>source</code> for a sheet of this tree</td>
+</tr>
+</tbody>
+</table>
+<p>There is no default source or sheet to fill in: an omitted part always has exactly one possible meaning. You may write the fixed parts anyway (<code>{ source = "crm", sheet = "accounts", key = "a1" }</code> into a field fixed on <code>crm:accounts</code>): they are checked and dropped on write. A fixed part that does not match is refused. <code>follow</code>, <code>usage</code> and every issue always report the full <code>{ source, sheet, key }</code>.</p>
+<h3 id="widening-or-narrowing-a-declaration">Widening or narrowing a declaration<a class="headerlink" href="#widening-or-narrowing-a-declaration" title="Permanent link"> ¶</a></h3>
+<p>Changing <code>account</code> from <code>{ source = 'crm', sheet = 'accounts' }</code> to <code>{ targets = ['crm:accounts', 'erp:items'] }</code> changes how its existing values must be stored (<code>"a1"</code> becomes a table with <code>source = "crm"</code>). A commit that changes the config alone is refused, and its issues list every record to rewrite. Rewrite them in the same commit:</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>sheet<span class="w"> </span>migrate-references<span class="w"> </span>deals<span class="w"> </span>./deals.toml<span class="w">       </span><span class="c1"># writes the config and rewrites the records</span>
+gitsheets-axi<span class="w"> </span>migrate-references<span class="w"> </span>deals<span class="w"> </span>./deals.toml
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="k">await</span><span class="w"> </span><span class="nx">repo</span><span class="p">.</span><span class="nx">transact</span><span class="p">({</span><span class="w"> </span><span class="nx">message</span><span class="o">:</span><span class="w"> </span><span class="s1">'Widen deals.account'</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">tx</span><span class="p">.</span><span class="nx">writeFile</span><span class="p">(</span><span class="s1">'.gitsheets/deals.toml'</span><span class="p">,</span><span class="w"> </span><span class="nx">newConfig</span><span class="p">);</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">sheet</span><span class="p">(</span><span class="s1">'deals'</span><span class="p">).</span><span class="nx">migrateReferences</span><span class="p">();</span><span class="w">         </span><span class="c1">// returns the record paths rewritten</span>
+<span class="p">});</span>
+</code></pre></div>
+<p>Narrowing is the same command in the other direction: the parts that become fixed are dropped.</p>
+<h2 id="references-into-a-source">References into a source<a class="headerlink" href="#references-into-a-source" title="Permanent link"> ¶</a></h2>
+<p>A <strong>source</strong> is a branch whose records the working branch refers to without merging its files in. It is declared by name in <code>.gitsheets/sources/&lt;name&gt;.toml</code>, which says which ref to follow:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># .gitsheets/sources/crm.toml</span>
+<span class="k">[source]</span>
+<span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Contacts and accounts mirrored nightly from the CRM"</span>
+<span class="n">ref</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"refs/heads/mirror/crm"</span>
+</code></pre></div>
+<p><code>ref</code> is a full ref name or a full commit id. <code>refs/heads/mirror/crm</code> also finds <code>refs/remotes/origin/mirror/crm</code> in a clone that has only the remote-tracking branch. A tag or a commit id makes a frozen import: once reconciled, it does not move again.</p>
+<p>A reference names a source with <code>source</code> in its declaration, or in its table when the targets span places:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[gitsheet.fields.account]</span>
+<span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">source</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s1">'crm'</span><span class="p">,</span><span class="w"> </span><span class="n">sheet</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s1">'accounts'</span><span class="w"> </span><span class="p">}</span><span class="w">   </span><span class="c1"># value: an accounts key in crm</span>
+
+<span class="k">[gitsheet.fields.links]</span>
+<span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">targets</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s1">'crm:*'</span><span class="p">,</span><span class="w"> </span><span class="s1">'invoices'</span><span class="p">]</span><span class="w"> </span><span class="p">}</span><span class="w">       </span><span class="c1"># tables; source = "crm" for crm records</span>
+</code></pre></div>
+<p>A source reference resolves through the commit the source <strong>stands at</strong>: the one named by the nearest reconcile commit on the working branch&rsquo;s first-parent history. No branch is read at that point and no remote or network is used, so a reference means the same thing at every commit, and checking an old commit checks it against its own reconcile. A record added upstream does not resolve until the next reconcile.</p>
+<h3 id="reconciling">Reconciling<a class="headerlink" href="#reconciling" title="Permanent link"> ¶</a></h3>
+<p>A source moves only by a <strong>reconcile commit</strong>. It takes the source commit as an additional parent, so the source&rsquo;s objects travel with the working branch and <code>git merge-base</code> finds what changed upstream since the last reconcile. It also carries a <code>Reconciled: crm=&lt;commit&gt;</code> trailer, which says which parent is which source. The working tree is otherwise untouched, and the source file is not rewritten.</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>sheet<span class="w"> </span>reconcile<span class="w"> </span>crm<span class="w">                       </span><span class="c1"># to what refs/heads/mirror/crm names now</span>
+git<span class="w"> </span>sheet<span class="w"> </span>reconcile<span class="w"> </span><span class="nv">crm</span><span class="o">=</span>4f1c2e0<span class="w">               </span><span class="c1"># an earlier commit of that ref</span>
+gitsheets-axi<span class="w"> </span>reconcile<span class="w"> </span>crm<span class="w"> </span>billing
+git<span class="w"> </span>sheet<span class="w"> </span>reconcile<span class="w"> </span><span class="nv">erp</span><span class="o">=</span>refs/heads/mirror/erp<span class="w"> </span><span class="c1"># first reconcile: declares erp, same commit</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="k">await</span><span class="w"> </span><span class="nx">repo</span><span class="p">.</span><span class="nx">reconcile</span><span class="p">([</span><span class="s1">'crm'</span><span class="p">]);</span>
+<span class="c1">// or with record changes in the same commit:</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">repo</span><span class="p">.</span><span class="nx">transact</span><span class="p">({</span><span class="w"> </span><span class="nx">message</span><span class="o">:</span><span class="w"> </span><span class="s1">'Reconcile crm'</span><span class="p">,</span><span class="w"> </span><span class="nx">reconcile</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s1">'crm'</span><span class="p">]</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">sheet</span><span class="p">(</span><span class="s1">'deals'</span><span class="p">).</span><span class="ow">delete</span><span class="p">(</span><span class="s1">'acme-old'</span><span class="p">);</span>
+<span class="p">});</span>
+</code></pre></div>
+<p>An explicit commit must be on the declared ref&rsquo;s history; to follow a different branch, edit <code>ref</code> (an ordinary commit) and reconcile. A source already at the commit is left alone, and a reconcile that moves nothing commits nothing. gitsheets writes <code>Reconciled</code> trailers itself and refuses them from callers.</p>
+<p>If the new commit no longer has a record that a working record references (upstream deleted it), the reconcile is refused with <code>reference_unresolved</code>, naming each referring record. Fix the referrers in the same reconcile, or pass <code>allowUnresolved: true</code> (<code>--allow-unresolved</code>) to land it anyway; the dangling references then come back in the result&rsquo;s <code>issues</code>, <code>check &lt;sheet&gt;</code> lists them, and the next write that changes one of them is refused until it is fixed.</p>
+<p>When two branches both reconciled a source, <code>repo.merge</code> keeps the later commit and rechecks references. If neither commit is an ancestor of the other (the mirror was rewritten), the merge is refused.</p>
+<p><code>git sheet sources</code> lists each source with its ref and the commit it stands at. <code>git sheet sources --check</code> (<code>repo.checkSources()</code>) verifies a commit made by any means: every <code>Reconciled</code> trailer names an additional parent of a declared source, and no merge dropped a later reconcile.</p>
+<h3 id="in-a-shallow-clone">In a shallow clone<a class="headerlink" href="#in-a-shallow-clone" title="Permanent link"> ¶</a></h3>
+<p>Sources are resolved only when something needs one. In a shallow clone you can read and query, write records with no source reference, write same-tree references, and rewrite records whose source references did not change (also when the record moves). Adding or changing a source reference, a whole-sheet check, <code>follow</code> or <code>usage</code> on a source, and reconcile need the history back to the nearest reconcile and the source commit. When those are missing you get one of two errors, never a silent &ldquo;unresolved&rdquo;:</p>
+<ul>
+<li><code>source_history_incomplete</code>: the history ends before a reconcile was found. Run <code>git fetch --deepen=&lt;n&gt;</code> (or <code>--unshallow</code>).</li>
+<li><code>source_objects_missing</code>: the reconcile names a source commit this clone does not have. Run <code>git fetch &lt;remote&gt; &lt;commit&gt;</code>, or fetch the source branch.</li>
+</ul>
+<h2 id="reading-through-a-reference">Reading through a reference<a class="headerlink" href="#reading-through-a-reference" title="Permanent link"> ¶</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="p">[</span><span class="nx">acct</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">deals</span><span class="p">.</span><span class="nx">follow</span><span class="p">(</span><span class="s1">'d1'</span><span class="p">,</span><span class="w"> </span><span class="s1">'account'</span><span class="p">);</span><span class="w">      </span><span class="c1">// { path, target: { source, sheet, key }, record }</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">rec</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">repo</span><span class="p">.</span><span class="nx">readReference</span><span class="p">({</span><span class="w"> </span><span class="nx">source</span><span class="o">:</span><span class="w"> </span><span class="s1">'crm'</span><span class="p">,</span><span class="w"> </span><span class="nx">sheet</span><span class="o">:</span><span class="w"> </span><span class="s1">'accounts'</span><span class="p">,</span><span class="w"> </span><span class="nx">key</span><span class="o">:</span><span class="w"> </span><span class="s1">'a1'</span><span class="w"> </span><span class="p">});</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>sheet<span class="w"> </span>follow<span class="w"> </span>deals<span class="w"> </span>d1<span class="w"> </span>account<span class="w">            </span><span class="c1"># one JSON line per reference</span>
+gitsheets-axi<span class="w"> </span>follow<span class="w"> </span>deals<span class="w"> </span>d1<span class="w"> </span>links
+</code></pre></div>
+<h2 id="who-refers-to-a-record">Who refers to a record<a class="headerlink" href="#who-refers-to-a-record" title="Permanent link"> ¶</a></h2>
+<p><code>repo.referenceUsage({ source: 'crm', sheet: 'accounts' })</code> (<code>git sheet usage crm:accounts</code>) lists every record of the target sheet as unreferenced, referenced once, or referenced more than once, with the referring records. A sync tool uses it to prove it accounted for every mirrored record. It reads the target&rsquo;s keys from the tree listing and each working record&rsquo;s frontmatter once, so it stays linear on sheets of hundreds of thousands of records.</p>
 <h2 id="what-values-mean">What values mean<a class="headerlink" href="#what-values-mean" title="Permanent link"> ¶</a></h2>
 <table>
 <thead>
@@ -1365,7 +1663,7 @@
 </ul>
 <p>Order inside the transaction does not matter: creating an organization and a dataset that names it in one transaction works, and so does renaming a category while rewriting every dataset that used it. Nothing cascades: to delete a target in use, change or delete its referrers in the same transaction.</p>
 <p>Records a transaction does not touch are not checked, so references can be added to data that does not satisfy them yet; other writes keep working while you clean up.</p>
-<p>A failure throws <code>ValidationError</code> with code <code>reference_unresolved</code>. Each issue has <code>source: 'reference'</code>, the field <code>path</code>, the referring <code>record</code> and <code>sheet</code>, the <code>target</code> sheet, and the <code>value</code>:</p>
+<p>A failure throws <code>ValidationError</code> with code <code>reference_unresolved</code>. Each issue has <code>source: 'reference'</code>, the field <code>path</code>, the referring <code>record</code> and <code>sheet</code>, the <code>target</code> sheet (and <code>targetSource</code> for a reference into a source), and the <code>value</code>:</p>
 <div class="highlight"><pre><span></span><code>gitsheets: ValidationError: datasets/bus-routes: organization: "City of Philly" matches no organizations record (by title)
   code:   reference_unresolved
   issue:  organization: "City of Philly" matches no organizations record (by title) (reference) [datasets/bus-routes]
@@ -1384,9 +1682,9 @@ gitsheets-axi<span class="w"> </span>check<span class="w"> </span>datasets<span 
 <p>In Python, <code>gitsheets.check_records(git_dir, tree_ref, 'datasets')</code> returns the same issues as dicts.</p>
 <p>To adopt references on an existing project: add the declarations, commit them, run the check, and fix what it lists.</p>
 <h2 id="cost">Cost<a class="headerlink" href="#cost" title="Permanent link"> ¶</a></h2>
-<p>gitsheets is built for human-scale data, and so is this check. A commit in a repository with references reads the sheet configs. A write to a referring sheet parses the frontmatter of the records it changed, does one tree read per key reference, and reads a target&rsquo;s records once when references match on a <code>field</code>. Deleting or changing a target scans the referring sheets only when a value actually disappears.</p>
+<p>gitsheets is built for human-scale data, and so is this check. A commit in a repository with references reads the sheet configs. A write to a referring sheet parses the frontmatter of the records it changed, does one tree read per key reference, and reads a target&rsquo;s records once when references match on a <code>field</code>. Deleting or changing a target scans the referring sheets only when a value actually disappears. A source is resolved once per check, not per record, and only when a source reference must be checked: one walk back to the nearest reconcile (commit objects only; 23 ms for 3,000 commits), then the source commit&rsquo;s tree and sheet configs, kept for the check. A rewrite that leaves its source references unchanged resolves no source at all. Moving a source diffs each referenced source sheet between the two source commits.</p>
 <h2 id="not-in-v1">Not in v1<a class="headerlink" href="#not-in-v1" title="Permanent link"> ¶</a></h2>
-<p>Expanding references on read, cascade rules, references to another repository, checks at sync, and per-prefix references are not supported yet. Contracts do not carry references.</p>
+<p>Expanding references inside query results, cascade rules, references to another repository, checks at sync, and per-prefix references are not supported yet. Contracts do not carry references. Reconciling and reading source records are not exposed over the HTTP API; its writes still validate source-qualified references.</p>
 
 
 

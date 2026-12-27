@@ -1927,6 +1927,26 @@
 <td>Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow <code>prefer</code> (<code>fail</code> · <code>ours</code> · <code>theirs</code>) or are reported in the result, never thrown. Outcomes <code>up-to-date</code> · <code>fast-forward</code> · <code>merged</code> · <code>conflict</code> · <code>dry-run</code>. <code>fastForward: false</code> writes a merge commit <code>[ours, theirs]</code> even when it could fast-forward; <code>trailers</code> (as <code>transact</code> takes them) go on the merge commit. Runs the <a href="../references/">reference check</a> on the tree it would land: a dangling reference throws <code>reference_unresolved</code> and nothing moves; a dry run returns the issues in <code>result.issues</code></td>
 </tr>
 <tr>
+<td><code>repo.reconcile(sources, opts?)</code></td>
+<td>A <a href="../references/#reconciling">reconcile commit</a>: <code>['crm']</code> (to what the declared ref names now) or <code>{ crm: '4f1c2e0…' }</code> (a commit on that ref; for an undeclared source, the full ref that declares it) — each source that moves as an extra parent with a <code>Reconciled</code> trailer; <code>result.reconciled</code> lists them. <code>opts.allowUnresolved</code> lands a reconcile that loses referenced records, returning them in <code>result.issues</code>. With record changes, pass <code>reconcile</code> (and <code>allowUnresolved</code>) to <code>repo.transact</code></td>
+</tr>
+<tr>
+<td><code>repo.sources({ ref?, resolve? })</code></td>
+<td><code>Promise&lt;SourceInfo[]&gt;</code> — the declared <a href="../references/#references-into-a-source">sources</a>: <code>{ name, description, ref, commit }</code>, <code>commit</code> the nearest reconcile&rsquo;s (<code>resolve: false</code>: <code>null</code>, no history read)</td>
+</tr>
+<tr>
+<td><code>repo.checkSources({ ref? })</code></td>
+<td><code>Promise&lt;{ commit, sources, problems }&gt;</code> — every <code>Reconciled</code> trailer names an additional parent of a declared source, no merge dropped a later reconcile</td>
+</tr>
+<tr>
+<td><code>repo.readReference({ source?, sheet, key }, { ref? })</code></td>
+<td><code>Promise&lt;{ source, sheet, key, record } \| null&gt;</code> — resolve and read one reference</td>
+</tr>
+<tr>
+<td><code>repo.referenceUsage({ source?, sheet }, { ref? })</code></td>
+<td><code>Promise&lt;{ target, total, unreferenced, once, multiple }&gt;</code> — which records of a target sheet are referenced, and by which records</td>
+</tr>
+<tr>
 <td><code>repo.refresh()</code></td>
 <td>Rebind every live Sheet to the default branch&rsquo;s current tree — for out-of-band ref movement (a successful <code>transact</code> and <code>repo.sync()</code> auto-refresh)</td>
 </tr>
@@ -1992,6 +2012,14 @@
 <tr>
 <td><code>sheet.checkRecords()</code></td>
 <td><code>Promise&lt;ValidationIssue[]&gt;</code> — every schema failure and dangling <a href="../references/">reference</a> among the sheet&rsquo;s records at its read tree; writes nothing</td>
+</tr>
+<tr>
+<td><code>sheet.follow(path, field)</code></td>
+<td><code>Promise&lt;FollowedReference[]&gt;</code> — every reference the record holds in <code>field</code>, read through to its record: <code>{ path, target: { source, sheet, key }, record \| null, problem? }</code></td>
+</tr>
+<tr>
+<td><code>sheet.migrateReferences()</code></td>
+<td><code>Promise&lt;string[]&gt;</code> — on a transaction-bound sheet, after writing its new config: rewrite the records whose references the <a href="../references/#widening-or-narrowing-a-declaration">declaration change</a> left in the old form; returns their paths</td>
 </tr>
 <tr>
 <td><code>sheet.geometry()</code></td>
@@ -2361,7 +2389,7 @@
 </tr>
 <tr>
 <td><code>TransactionError</code></td>
-<td><code>transaction_in_progress</code>, <code>transaction_required</code>, <code>parent_moved</code>, <code>commit_failed</code>, <code>push_daemon_running</code>, <code>transaction_closed</code>, <code>lock_held</code></td>
+<td><code>transaction_in_progress</code>, <code>transaction_required</code>, <code>parent_moved</code>, <code>commit_failed</code>, <code>push_daemon_running</code>, <code>transaction_closed</code>, <code>lock_held</code>, <code>reconcile_invalid</code> (a bad <code>reconcile</code> option, or a <code>Reconciled</code> trailer passed by hand)</td>
 </tr>
 <tr>
 <td><code>IndexError</code></td>
@@ -2369,7 +2397,7 @@
 </tr>
 <tr>
 <td><code>RefError</code></td>
-<td><code>ref_not_found</code>, <code>not_an_ancestor</code></td>
+<td><code>ref_not_found</code>, <code>not_an_ancestor</code>, <code>source_history_incomplete</code> and <code>source_objects_missing</code> (a source must be resolved and this clone lacks the history or the source commit: <a href="../references/#in-a-shallow-clone">shallow clones</a>)</td>
 </tr>
 <tr>
 <td><code>PathTemplateError</code></td>

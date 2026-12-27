@@ -885,6 +885,61 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#gitsheets-reconcile-sourcecommit-ish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets reconcile &lt;source&gt;[=&lt;commit-ish&gt;]...
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-sources-check-no-resolve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets sources [--check] [--no-resolve]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-migrate-references-sheet-config-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets migrate-references &lt;sheet&gt; &lt;config-file&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-follow-sheet-path-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets follow &lt;sheet&gt; &lt;path&gt; &lt;field&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-usage-sourcesheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets usage &lt;[source:]sheet&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gitsheets-contracts-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1559,6 +1614,61 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#gitsheets-reconcile-sourcecommit-ish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets reconcile &lt;source&gt;[=&lt;commit-ish&gt;]...
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-sources-check-no-resolve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets sources [--check] [--no-resolve]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-migrate-references-sheet-config-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets migrate-references &lt;sheet&gt; &lt;config-file&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-follow-sheet-path-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets follow &lt;sheet&gt; &lt;path&gt; &lt;field&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gitsheets-usage-sourcesheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gitsheets usage &lt;[source:]sheet&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gitsheets-contracts-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2012,6 +2122,20 @@ git<span class="w"> </span>config<span class="w"> </span>merge.gitsheets.driver<
 <span class="nb">printf</span><span class="w"> </span><span class="s1">'users/**/*.toml merge=gitsheets\n'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>.gitattributes
 </code></pre></div>
 <p>The driver resolves the sheet owning <code>&lt;path&gt;</code> from HEAD&rsquo;s configs, field-merges the three files, and writes the canonical result over <code>&lt;ours&gt;</code> (exit 0). On a field conflict — or a path no sheet owns — it falls back to <code>git merge-file</code>, leaving git&rsquo;s usual markers, and exits 1.</p>
+<h3 id="gitsheets-reconcile-sourcecommit-ish"><code>gitsheets reconcile &lt;source&gt;[=&lt;commit-ish&gt;]...</code><a class="headerlink" href="#gitsheets-reconcile-sourcecommit-ish" title="Permanent link"> ¶</a></h3>
+<p>Move one or more <a href="../references/#references-into-a-source">sources</a> in one reconcile commit. A bare <code>&lt;source&gt;</code> moves to what its declared <code>ref</code> names now; <code>&lt;source&gt;=&lt;commit-ish&gt;</code> moves to a commit on that ref&rsquo;s history, or, for a source not declared yet, declares it with that full ref in the same commit. Each source that moves becomes an additional parent with a <code>Reconciled: &lt;source&gt;=&lt;id&gt;</code> trailer. Prints the commit, or <code>no change</code>. A reconcile that loses a record a working record still references exits 22 listing the referrers; <code>--allow-unresolved</code> commits anyway and lists them on stderr. Takes <code>--message</code> and the commit-shape flags.</p>
+<div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>reconcile<span class="w"> </span>crm
+gitsheets<span class="w"> </span>reconcile<span class="w"> </span><span class="nv">crm</span><span class="o">=</span>4f1c2e0<span class="w"> </span>billing<span class="w"> </span>--allow-unresolved
+gitsheets<span class="w"> </span>reconcile<span class="w"> </span><span class="nv">erp</span><span class="o">=</span>refs/heads/mirror/erp<span class="w">     </span><span class="c1"># declares erp</span>
+</code></pre></div>
+<h3 id="gitsheets-sources-check-no-resolve"><code>gitsheets sources [--check] [--no-resolve]</code><a class="headerlink" href="#gitsheets-sources-check-no-resolve" title="Permanent link"> ¶</a></h3>
+<p>List the declared sources at <code>--ref</code> (default: the default branch) as <code>&lt;name&gt; &lt;ref&gt; &lt;commit&gt; [description]</code>, the commit being the one its nearest reconcile names (<code>unreconciled</code> when none; <code>-</code> with <code>--no-resolve</code>, which reads no history). <code>--check</code> checks that commit instead: every <code>Reconciled</code> trailer names an additional parent of a declared source, and no merge dropped a later reconcile; one <code>&lt;source&gt;: &lt;code&gt;: &lt;message&gt;</code> line per problem, exit 22 when there are any.</p>
+<h3 id="gitsheets-migrate-references-sheet-config-file"><code>gitsheets migrate-references &lt;sheet&gt; &lt;config-file&gt;</code><a class="headerlink" href="#gitsheets-migrate-references-sheet-config-file" title="Permanent link"> ¶</a></h3>
+<p>Write the file as the sheet&rsquo;s config and rewrite every record whose references the change leaves in the old form, in one commit (<a href="../references/#widening-or-narrowing-a-declaration">Widening or narrowing a declaration</a>). Lists each rewritten record on stderr.</p>
+<h3 id="gitsheets-follow-sheet-path-field"><code>gitsheets follow &lt;sheet&gt; &lt;path&gt; &lt;field&gt;</code><a class="headerlink" href="#gitsheets-follow-sheet-path-field" title="Permanent link"> ¶</a></h3>
+<p>Read through the references the record at <code>&lt;path&gt;</code> holds in <code>&lt;field&gt;</code>, local or into a source: one JSON line <code>{ path, target, record }</code> per reference (<code>--format toml</code> prints each target record as TOML after a <code># [source:]sheet/key</code> comment). Exit 22 when a reference does not resolve.</p>
+<h3 id="gitsheets-usage-sourcesheet"><code>gitsheets usage &lt;[source:]sheet&gt;</code><a class="headerlink" href="#gitsheets-usage-sourcesheet" title="Permanent link"> ¶</a></h3>
+<p>Which records of the target sheet the working records reference: <code>total … unreferenced … once … multiple …</code>, then <code>unreferenced &lt;key&gt;</code> and <code>multiple &lt;key&gt; &lt;sheet&gt;/&lt;record&gt;,…</code> lines. <code>--json</code> prints the whole object.</p>
 <h3 id="gitsheets-contracts-subcommand"><code>gitsheets contracts &lt;subcommand&gt;</code><a class="headerlink" href="#gitsheets-contracts-subcommand" title="Permanent link"> ¶</a></h3>
 <p>Manage <a href="../contracts/">schema contracts</a> — vendored, immutable JSON Schema documents that sheets declare via <code>implements</code> and that compose into write-time validation. All writes land under <code>.gitsheets/contracts/</code>; sheet configs are never rewritten by tooling.</p>
 <div class="highlight"><pre><span></span><code>gitsheets<span class="w"> </span>contracts<span class="w"> </span>adopt<span class="w"> </span>&lt;source&gt;<span class="w"> </span><span class="o">[</span>--sheet<span class="w"> </span>&lt;name&gt;<span class="o">]</span>...<span class="w">     </span><span class="c1"># vendor a document (file, https:// URL, or - for stdin)</span>
