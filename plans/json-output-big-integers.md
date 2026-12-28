@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/geometry.md
@@ -8,6 +8,7 @@ specs:
   - specs/api/axi.md
   - specs/api/http.md
 issues: [404]
+pr: 434
 ---
 
 # Plan: JSON output writes an integer beyond 2^53 exactly
@@ -33,12 +34,25 @@ all on one writer. Out of scope: JSON input, which rounds such an integer.
 
 ## Validation
 
-- [ ] Encoder test: an integer beyond 2^53 in properties and in coordinates.
-- [ ] CLI tests: `query` (json, geojson, nested csv), `read`, `follow`, `aggregate`.
-- [ ] axi tests: each export format and `diff --patches`.
-- [ ] `gitsheets-api`'s existing writer tests pass on the shared writer.
-- [ ] Full local suites and CI green.
+- [x] Encoder test: an integer beyond 2^53 in properties and in coordinates.
+- [x] CLI tests: `query` (json, geojson, nested csv), `read`, `follow`, `aggregate`.
+- [x] axi tests: each export format and `diff --patches`.
+- [x] `gitsheets-api`'s existing writer tests pass on the shared writer.
+- [x] Full local suites and CI green.
 
 ## Risks / unknowns
 
 - None of note: output that did not throw before is unchanged.
+
+## Notes
+
+- Plain JSON output threw too, which the issue had left unchecked: `query`, `read`,
+  `follow`, `aggregate`, nested CSV cells, axi's exports and `diff --patches`.
+- The writer came from `gitsheets-api` unchanged, with an indent argument added for
+  `read`'s pretty output.
+- JSON input still rounds an integer beyond 2^53 − 1, since `JSON.parse` does. The spec
+  says so; a JSON export of one does not survive `upsert`.
+
+## Follow-ups
+
+None.
