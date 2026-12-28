@@ -126,7 +126,7 @@ type = 'string'
 
 The library does **not** auto-inject a body schema. Consumers can validate body length, allowed-content rules, etc. on their own terms.
 
-Validation runs on writes only. Body-less reads (see below) skip validation as they always do.
+Validation runs on writes only. Body-less reads (see below) skip validation as they always do. A write with no body is validated with the body `''` it will read back with ([Upsert with a body-less record](#upsert-with-a-body-less-record)).
 
 ## Path template + uniqueness
 
@@ -181,6 +181,8 @@ The body-less path uses `format.parseHeaderOnly`, which reads bytes from the blo
 - Rationale: `upsert` is a full-record replace. A body-less record would erase the on-disk body, which is rarely the intent. Explicit opt-in keeps the trade visible.
 - An **explicit `null`** body is not a forgotten field — it states that the record has no body — so `upsert({ ..., body: null })` is accepted **without** the opt-in and writes frontmatter with an empty body, exactly as `allowMissingBody: true` would. A consumer whose schema declares the body as `string | null` (an event with no description, a post with no content yet) never has to disable the guard for the writes it exists to protect. The null is dropped before serialization like any other null-valued key ([normalization.md](normalization.md) "Null / undefined handling"); on disk there is no difference between a null body, an empty-string body, and an opted-in missing body.
 - Reads do not distinguish them either: an empty body reads back as `''` (the body field is always a string on a content-typed sheet). Consumers with a nullable body field fold `''` to `null` on read. Reading an empty body back as `null` would be the first place a record carried a null and is out of scope until a spec decision says otherwise ([#308](https://github.com/JarvusInnovations/gitsheets/issues/308), point 2).
+- **A body-less write validates as it will read back.** Before the persisted layers run (the effective schema, contracts included, then [checks](checks.md)), an absent or null body becomes `''`, the value the stored record reads back with. So a write and a later check of the record it stored (`contracts verify`, `check`, `sheet.checkRecords`) agree: a body rule the empty string breaks, such as `minLength = 1`, refuses the write with `ValidationError`, and a `required` body field is satisfied. This holds however the body came to be missing: an explicit null, the opt-in, or a patch that deletes it. `sheet.validateRecord` applies it too. A consumer's Standard Schema validator is not affected; it still sees the value the caller passed.
+- Every binding takes the null: Python's `None` body needs no opt-in either. (Python has no `allow_missing_body`; a record with no body key is refused.)
 - Consumers wanting body-preserving frontmatter updates use `sheet.patch(query, partial)`.
 
 ### CLI

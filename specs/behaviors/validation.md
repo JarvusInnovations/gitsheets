@@ -136,7 +136,7 @@ gitsheets' exported `StandardSchemaV1<Input, Output>` type (and every result/iss
 ## Order
 
 1. Record arrives at `Sheet.upsert(record)` (or `Sheet.patch(query, partial)` after the merge step).
-2. [Generated ids](generated-ids.md): on a create, a missing field that declares `generate` is filled. Everything after sees the filled record.
+2. [Generated ids](generated-ids.md): on a create, a missing field that declares `generate` is filled. Everything after sees the filled record. On a content-typed sheet, a missing body is set to `''`, the value it will read back with ([content-types.md](content-types.md#upsert-with-a-body-less-record)).
 3. JSON Schema validation — the effective schema (declared contracts composed via `allOf` with `[gitsheet.schema]`; see [behaviors/contracts.md](contracts.md)). On failure: `ValidationError` with all JSON Schema issues. No transform.
 4. [Checks](checks.md) — each contract's, then the sheet's own. On failure: `ValidationError` with one issue per failing check. No transform.
 5. Standard Schema validation (if configured). On failure: `ValidationError` with all Standard Schema issues. Record may be transformed; steps 3 and 4 then run again on the result, so the record written satisfies them.
