@@ -19,6 +19,13 @@ export type {
   PushResult,
   CommitInfo,
   TreeEntry,
+  SourceInfo,
+  SourceProblem,
+  SourceReport,
+  ReferenceTarget,
+  ReadReferenceResult,
+  ReferenceHolder,
+  ReferenceUsage,
 } from './repository.js';
 
 export { Sheet, RECORD_PATH_KEY, RECORD_SHEET_KEY } from './sheet.js';
@@ -27,6 +34,8 @@ export type {
   SheetFieldConfig,
   SortRule,
   UpsertResult,
+  GeneratedFields,
+  CheckRecordsOptions,
   UpsertOptions,
   WillChangeResult,
   SheetConstructorOptions,
@@ -50,6 +59,7 @@ export type {
   AttachmentContent,
   AttachmentEntry,
   GeoJSONQueryOptions,
+  FollowedReference,
 } from './sheet.js';
 
 export {
@@ -135,6 +145,7 @@ export type {
 export { validateRecord } from './validation.js';
 export type {
   JSONSchema,
+  RecordCheck,
   SchemaSource,
   StandardSchemaV1,
   StandardSchemaProps,

@@ -9,7 +9,8 @@ canonical TOML form, that is **composed into the sheet's write-time validation**
 by construction. A consumer wiring itself to another repo's sheet can verify
 conformance mechanically: fast-path by content identity (the vendored bytes hash
 to the same document the consumer holds), fallback by structural validation of
-the records themselves.
+the records themselves. A contract may also carry **checks**, expressions every
+record must satisfy, which are enforced and verified the same way.
 
 Contracts make cross-system sheet consumption a **checked interface instead of a
 hopeful convention**: the producer's conformance is enforced where writes happen,
@@ -26,13 +27,15 @@ the repo that didn't.
 - [api/cli.md](../api/cli.md) — the `contracts` command group
 - [api/errors.md](../api/errors.md) — `ContractError`
 - [behaviors/geometry.md](geometry.md) — a contract may mark its records' geometry
+- [behaviors/checks.md](checks.md) — the checks a contract may carry
 
 ## Concepts
 
 - **Contract document** — a self-contained JSON Schema (Draft-07, same dialect
   as `[gitsheet.schema]`) with a required `$id`. It describes the shape and
   semantics of records; its `title`/`description` annotations are the semantic
-  payload (units, meanings — what structural checking can't see).
+  payload (units, meanings — what structural checking can't see). It may hold
+  one top-level key that is not JSON Schema, `checks` ([Checks](#checks)).
 - **Contract name** — the document's `$id` with the URL scheme stripped:
   `$id = 'https://gitsheets.io/meals/v1'` → name `gitsheets.io/meals/v1`. Names
   are host-qualified paths; the name is the identity humans and configs use.
@@ -103,6 +106,11 @@ the rule:
    gitsheets records, records are TOML, and TOML has no null — a null branch
    could never match anything.
 5. **Required `$id`** conforming to the name rules above.
+6. **Well-formed checks** — `checks`, when present, is a list in the
+   [`[[gitsheet.checks]]` form](checks.md#declaration): valid names, unique
+   within the document, and expressions that compile. It is allowed at the top
+   level of the document only; a `checks` key in a subschema is an unknown
+   keyword.
 
 ## Canonical form
 
@@ -179,6 +187,62 @@ evaluated as layer 1 of the validation pipeline (before Standard Schema — see
   explicitly out of scope, permanently. The practical gate is adoption's
   validate-existing-records pass (below) and ordinary write-time failure.
 
+## Checks
+
+A contract may carry [checks](checks.md) beside its schema, for the promises
+about one record that JSON Schema cannot state:
+
+```toml
+"$id" = "https://example.com/ledger/transaction/v1"
+type = "object"
+required = ["lines"]
+
+[[checks]]
+name = "balanced"
+expr = "lines.reduce((s, l) => s + l.amount, 0) === 0"
+message = "lines must sum to zero"
+
+[properties.lines]
+type = "array"
+```
+
+`checks` is a sibling of the schema's keywords, not one of them. The core
+takes it out before compiling the schema, so the rest of the document stays
+plain Draft-07.
+
+- **Effective checks.** A sheet's checks are the union of those of every
+  contract it implements, in `implements` order, and its own. All of them run
+  on every write, after the effective schema passes
+  ([checks.md § When checks run](checks.md#when-checks-run)), so checks are
+  enforced by construction like the rest of the contract.
+- **Names are scoped to their document.** A check is identified by its contract
+  and its name: an issue carries `contract` beside `code`. Two contracts, or a
+  contract and the sheet, may each have a check called `balanced`, and both
+  run. This is required for [evolution](#evolution): a sheet that implements
+  `…/v1` and `…/v1.1` side by side meets the same check name in both. A name
+  used twice *within* one document is an error (`contract_invalid` for a
+  contract, `config_invalid` for a sheet).
+- **Checks are part of identity.** They are in the canonical bytes, so adding,
+  editing or reordering a check makes a different contract, with a different
+  hash. A published contract's checks are as immutable as its schema. A
+  document with no `checks` hashes as it always has.
+- **Adoption** (`adopt --sheet`) runs the effective checks, the candidate's
+  included, over every existing record, and refuses until they pass.
+- **`contracts verify`** re-runs them over every record.
+- **Consumer verification** covers them at both rungs: rung 1 through the hash,
+  rung 2 by running the consumer document's own checks on every record
+  ([below](#consumer-verification)).
+- **`contracts export`** emits the whole document, `checks` included. A general
+  JSON Schema validator ignores the key (one in a strict mode may refuse it)
+  and so checks only the shape.
+- A gitsheets release from before checks refuses a contract that carries them:
+  strict compilation reports `checks` as an unknown keyword
+  (`contract_invalid`). It never enforces half a contract silently.
+
+A check can only be tightened under a new name, like any other constraint, and
+no static comparison is made between the checks of two contracts
+([Principles](#principles)).
+
 ## The sources sidecar
 
 `.gitsheets/contracts/sources.toml` — tool-managed provenance, one entry per
@@ -214,7 +278,8 @@ ladder (surfaced as `openSheet(name, { contract })` — see
    contract (this contract, not a namesake). Pass → verified, present and
    future, zero records read.
 2. **Rung 2 — structural.** Every record of the sheet validates against the
-   consumer's document. Pass → verified for the current tree only. This rung
+   consumer's document: its schema and, for each record the schema passes, its
+   [checks](#checks). Pass → verified for the current tree only. This rung
    is what makes contract-unaware sheets consumable — pure duck typing against
    any sheet ever written.
 
@@ -247,7 +312,7 @@ only). Exact API shape in [api/repository.md](../api/repository.md).
   when its known consumers have moved — or never; carrying both is nearly free.
 - **Adoption is gated on existing data.** `contracts adopt` validates every
   existing record of each newly-declaring sheet against the new effective
-  schema and refuses to write the declaration until the data conforms. Adopting
+  schema and [checks](#checks), and refuses to write the declaration until the data conforms. Adopting
   a contract is a commit that cannot lie.
 - **Breaking revision** — a new name (`…/v2`) whose constraints conflict with
   the old. Preferred migration is the **bridge**: design v2 rename-by-addition
@@ -279,17 +344,17 @@ other part of the document:
   mark different geometry fails to open
   ([geometry.md § Config errors](geometry.md#config-errors)).
 
-## References are not part of a contract
+## References and generated ids are not part of a contract
 
-A sheet's [references](references.md) are a store-level rule about this repository's other sheets, not record shape, so a contract neither carries nor asserts them, and consumer verification ignores them. A sheet that implements a contract may declare references; the two compose without touching each other. Assertions about sheet-level structure are deferred ([deferred.md](../deferred.md#contract-assertions-beyond-record-shape)).
+A sheet's [references](references.md) are a store-level rule about this repository's other sheets, not record shape, so a contract neither carries nor asserts them, and consumer verification ignores them. A sheet that implements a contract may declare references; the two compose without touching each other. The same holds for [`generate`](generated-ids.md): it is how the producer makes a value, and the contract sees only the string. Assertions about sheet-level structure are deferred ([deferred.md](../deferred.md#contract-assertions-beyond-record-shape)).
 
 ## Failure modes
 
 | Condition | Error | When |
 | --- | --- | --- |
 | `implements` names a contract with no vendored document | `ContractError('contract_missing')` | sheet-open |
-| Vendored/adopted document violates document requirements (compile failure, `$id`/path mismatch, non-canonical bytes, external `$ref`, null-bearing keyword, closed) | `ContractError('contract_invalid')` | sheet-open / adopt |
-| Record fails a contract branch on write | `ValidationError('validation_failed')` (issue names the contract) | write |
+| Vendored/adopted document violates document requirements (compile failure, `$id`/path mismatch, non-canonical bytes, external `$ref`, null-bearing keyword, closed, malformed or non-compiling `checks`) | `ContractError('contract_invalid')` | sheet-open / adopt |
+| Record fails a contract branch, or a contract's check, on write | `ValidationError('validation_failed')` (issue names the contract) | write |
 | A sheet's contracts (or a contract and its local schema) mark different geometry | `ConfigError('config_invalid')` naming both documents | sheet-open |
 | Consumer verification fails both rungs | `ContractError('contract_unsatisfied')` (carries conformance report) | `openSheet` with `contract` / `contracts test` |
 | Vendored document no sheet declares | not an error — `contracts prune` lists/removes | CLI |

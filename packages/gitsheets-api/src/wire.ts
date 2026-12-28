@@ -215,7 +215,8 @@ export interface WriteResult {
   /** The commit, or `null` when every change was already true. */
   commit: string | null;
   ref: string;
-  changes: Array<{ sheet: string; path: string; action: 'create' | 'update' | 'delete' }>;
+  /** `generated`: the generated ids a created record was given, by field, when any. */
+  changes: Array<{ sheet: string; path: string; action: 'create' | 'update' | 'delete'; generated?: Record<string, string> }>;
 }
 
 /** `POST /v0/submissions`: `null` when every change was already true. */
@@ -258,7 +259,7 @@ export interface ValidationIssue {
   path: string[];
   /** Human-readable. Never parse it. */
   message: string;
-  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   /** `json-schema`: the failing keyword's location in the schema (`#/required`). */
   schemaPath?: string;
   /** `json-schema`: the keyword (`required`, `type`, …); `reference`; or the attachment policy key. */
@@ -271,6 +272,8 @@ export interface ValidationIssue {
   record?: string;
   /** Reference issues: the sheet referred to. */
   target?: string;
+  /** Reference issues: the target's source, for a reference into a named source. */
+  targetSource?: string;
   /** Reference issues: the unresolved value, as a string. */
   value?: string;
   /** A write's issues: the index in `changes` of the change the issue belongs to. */

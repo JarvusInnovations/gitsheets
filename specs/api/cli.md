@@ -184,12 +184,12 @@ Honors the same transaction flags as `upsert`.
 
 ### `git sheet check <sheet> [file]`
 
-With a file: verify a record file in the working tree is parseable, schema-valid, and in canonical form. Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
+With a file: verify a record file in the working tree is parseable, valid, and in canonical form. Valid means [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord): the sheet's effective schema, contracts included, and its [checks](../behaviors/checks.md). Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
 
-Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecords) — schema validity and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references in data that predates the declaration.
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
 
 ```bash
-git sheet check datasets                          # every committed dataset: schema + references
+git sheet check datasets                          # every committed dataset: schema + checks + references
 ```
 
 ```bash
@@ -206,7 +206,7 @@ Exit codes:
 
 - `0` — file is canonical and valid (or `--fix` rewrote it successfully)
 - `1` — file is parseable + schema-valid but not canonical (without `--fix`)
-- `22` — `ValidationError` (schema), or — without a file — any issue
+- `22` — `ValidationError` (schema or check), or — without a file — any issue
 - `64` — `ConfigError` (file failed to parse as the sheet's format)
 
 ### `git sheet normalize <sheet>`
@@ -295,13 +295,39 @@ Registers the merge driver ([behaviors/merge.md](../behaviors/merge.md#merge-dri
 
 The git merge driver ([behaviors/merge.md](../behaviors/merge.md#merge-driver)). Resolves the sheet owning `<path>` from `HEAD`'s configs, field-merges the three files, writes the canonical result over `<ours>`, exits 0. On a field conflict it writes git's own text merge (`git merge-file` markers) and exits 1. A `<path>` under no sheet is text-merged the same way. Install with `git config merge.gitsheets.driver "git sheet merge-driver %O %A %B %P"` and a `.gitattributes` `merge=gitsheets` pattern.
 
+### `git sheet reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message <m>]`
+
+Make a [reconcile commit](../behaviors/sources.md#reconciling) on the default branch (or `--branch`) through `repo.reconcile`. A bare `<source>` moves to the commit its declared ref names now; `<source>=<commit-ish>` moves to a commit that ref reaches, or, for an undeclared source, declares it with that full ref (`refs/…` or a full commit id) in the same commit. Takes the [commit-shape flags](#commit-shape-flags). Prints the new commit hash (and `gitsheets reconcile: <source> <commit>` on stderr per source moved), or `no change` when every source was already there. A reconcile that would leave a reference dangling is refused (exit `22`, one line per issue on stderr) unless `--allow-unresolved` is given, in which case it commits and prints each tolerated issue on stderr. Default message: `Reconcile <source>[, <source>…]`.
+
+```bash
+git sheet reconcile crm
+git sheet reconcile crm=4f1c2e0 billing --allow-unresolved
+git sheet reconcile erp=refs/remotes/origin/mirror/erp   # first reconcile: declares erp
+```
+
+### `git sheet sources [--check] [--no-resolve] [--ref <rev>]`
+
+List the [sources](../behaviors/sources.md) declared at the default branch's tip (or `--ref`), one per line as `<name> <ref> <commit> <description>`, `<commit>` being the nearest reconcile's (`unreconciled` when none). `--no-resolve` reads no history and prints `-` for the commit (for a shallow clone). With `--check`, run [`repo.checkSources`](repository.md#repochecksourcesopts) on that commit instead and print one line per problem, `<source>: <code>: <message>`; exit `22` when there are any.
+
+### `git sheet migrate-references <sheet> <config-file>`
+
+Write `<config-file>` as the sheet's config and rewrite every record whose references the change leaves in the previous declaration's form, in one commit ([behaviors/references.md § Changing a declaration](../behaviors/references.md#changing-a-declaration)). Takes the commit-shape flags and `--message`. Prints the commit hash (or `no change`), and `gitsheets migrate-references: rewrote <sheet>/<record>` on stderr per record. A source that must be resolved and cannot be (a shallow clone) exits `65` with `source_history_incomplete` or `source_objects_missing`, as every command does.
+
+### `git sheet follow <sheet> <path> <field>`
+
+Read through a reference ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)): resolve every reference the record at `<path>` holds in `<field>` and print each target record as JSON lines (`--format json`, default) `{ path, target, record }`, or as the target's TOML after a `# [source:]sheet/key` comment (`--format toml`). An unresolved reference prints `record: null` with its `problem` and makes the exit code `22`. Reads at `--ref` when given.
+
+### `git sheet usage <[source:]sheet>`
+
+Which records of the target sheet the working records reference, through [`repo.referenceUsage`](repository.md#reporeferenceusagetarget-opts): a summary line `total <n> unreferenced <n> once <n> multiple <n>`, then one line per unreferenced key (`unreferenced <key>`) and per multiply-referenced key (`multiple <key> <sheet>/<record>,…`). `--json` prints the whole `ReferenceUsage` object instead. Reads at `--ref` when given.
+
 ### `git sheet contracts <subcommand>`
 
 Manage schema contracts ([behaviors/contracts.md](../behaviors/contracts.md)). All state these commands write lives under `.gitsheets/contracts/`; sheet configs are never rewritten by tooling — adding a name to `implements` is the author's edit.
 
 #### `git sheet contracts adopt <source> [--sheet <name>]...`
 
-Read a contract document from `<source>` (local file path or HTTPS URL; JSON or TOML), enforce the [document requirements](../behaviors/contracts.md#contract-document-requirements), canonicalize, and vendor it at its derived path. Records provenance in `.gitsheets/contracts/sources.toml`. With `--sheet`, also validates **every existing record** of each named sheet against the new effective schema and refuses adoption (per-record issues on stderr) until the data conforms — the author adds the name to `implements` only after adopt succeeds.
+Read a contract document from `<source>` (local file path or HTTPS URL; JSON or TOML), enforce the [document requirements](../behaviors/contracts.md#contract-document-requirements), canonicalize, and vendor it at its derived path. Records provenance in `.gitsheets/contracts/sources.toml`. With `--sheet`, also validates **every existing record** of each named sheet against the new effective schema and [checks](../behaviors/contracts.md#checks) and refuses adoption (per-record issues on stderr) until the data conforms — the author adds the name to `implements` only after adopt succeeds.
 
 ```bash
 git sheet contracts adopt https://raw.githubusercontent.com/org/contracts/main/meals/v1.schema.json --sheet meal-bank
@@ -310,11 +336,11 @@ git sheet contracts adopt ./meals-v1.schema.json
 
 #### `git sheet contracts verify [<sheet>]...`
 
-Offline conformance gate (CI-friendly; no network). For the named sheets (default: all declaring sheets): every declared name resolves to a vendored document; each document satisfies the document requirements, is byte-canonical, and its `$id` matches its path; every record validates against the sheet's effective schema. Warns when a declaring sheet's local schema sets `additionalProperties: false`. A sheet whose config fails to open — including a path template naming a field the effective schema does not require ([behaviors/path-templates.md](../behaviors/path-templates.md#template-fields-must-be-schema-required)) — is a failure, reported with the config error. Non-zero exit on any failure.
+Offline conformance gate (CI-friendly; no network). For the named sheets (default: all declaring sheets): every declared name resolves to a vendored document; each document satisfies the document requirements, is byte-canonical, and its `$id` matches its path; every record validates against the sheet's effective schema and checks. Warns when a declaring sheet's local schema sets `additionalProperties: false`. A sheet whose config fails to open — including a path template naming a field the effective schema does not require ([behaviors/path-templates.md](../behaviors/path-templates.md#template-fields-must-be-schema-required)) — is a failure, reported with the config error. Non-zero exit on any failure.
 
 #### `git sheet contracts test <sheet> --against <file-or-name>`
 
-Consumer-side structural check (rung 2 of [consumer verification](../behaviors/contracts.md#consumer-verification)) from the CLI: validate `<sheet>`'s records against an arbitrary contract document (a file, or the name of a vendored contract). Reports conformance per record; non-zero exit on failure. Works against sheets that declare nothing — duck typing.
+Consumer-side structural check (rung 2 of [consumer verification](../behaviors/contracts.md#consumer-verification)) from the CLI: validate `<sheet>`'s records against an arbitrary contract document (a file, or the name of a vendored contract), its [checks](../behaviors/contracts.md#checks) included. Reports conformance per record; non-zero exit on failure. Works against sheets that declare nothing — duck typing.
 
 #### `git sheet contracts sync [<name>]...`
 
@@ -322,7 +348,7 @@ Re-fetch each contract's recorded source and report drift between upstream and v
 
 #### `git sheet contracts export <name>`
 
-Emit the vendored contract as interchange JSON on stdout, for the wider JSON Schema toolchain.
+Emit the vendored contract (its `checks` included) as interchange JSON on stdout, for the wider JSON Schema toolchain.
 
 #### `git sheet contracts prune [--dry-run]`
 

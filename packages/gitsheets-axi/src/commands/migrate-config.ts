@@ -129,6 +129,8 @@ export async function migrateConfigCommand(
     if (cfg['sort'] !== undefined) remainingField['sort'] = cfg['sort'];
     // A reference is a store-level rule, not shape: it stays on the field (behaviors/references.md).
     if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
+    // So is a generated id (behaviors/generated-ids.md).
+    if (cfg['generate'] !== undefined) remainingField['generate'] = cfg['generate'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       warnings.push(`${name}.trueValues/falseValues dropped (moved to CSV ingest)`);
     }

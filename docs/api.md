@@ -35,7 +35,7 @@ Type-only exports (selected highlights):
 import type {
   OpenRepoOptions, OpenSheetOptions, OpenSheetsOptions,
   TransactionOptions, TransactionResult, TransactionHandler, Author,
-  SheetConfig, SheetFieldConfig, SortRule, UpsertResult, UpsertOptions, WillChangeResult,
+  SheetConfig, SheetFieldConfig, SortRule, RecordCheck, UpsertResult, GeneratedFields, CheckRecordsOptions, UpsertOptions, WillChangeResult,
   SheetConstructorOptions, IndexKeyFn, DefineIndexOptions, QueryFilter, RangeFilter, QueryOptions,
   DiffStatus, DiffOptions, DiffChange,
   AggregateSpec, AggregatesSpec, AggregateModifiers, AggregateOptions,
@@ -106,6 +106,11 @@ const store = await openStore(repo, {
 | `repo.tag(name, target?, { force? })` | Lightweight tag (default target: the default branch's tip, `HEAD` when bound to a detached `HEAD`); refuses an existing tag unless `force` — `git tag -f` without the spawn |
 | `repo.listTree(ref, path?)` | Direct entries `{ name, type, mode, hash }` of the tree at `<ref>:<path>`, or `null` — `git ls-tree` without the spawn |
 | `repo.merge({ theirs, ours?, prefer?, commit?, fastForward?, message?, trailers?, author?, committer? })` | Sheet-aware merge: record files changed on both sides are field-merged and written canonically; conflicts follow `prefer` (`fail` · `ours` · `theirs`) or are reported in the result, never thrown. Outcomes `up-to-date` · `fast-forward` · `merged` · `conflict` · `dry-run`. `fastForward: false` writes a merge commit `[ours, theirs]` even when it could fast-forward; `trailers` (as `transact` takes them) go on the merge commit. Runs the [reference check](references.md) on the tree it would land: a dangling reference throws `reference_unresolved` and nothing moves; a dry run returns the issues in `result.issues` |
+| `repo.reconcile(sources, opts?)` | A [reconcile commit](references.md#reconciling): `['crm']` (to what the declared ref names now) or `{ crm: '4f1c2e0…' }` (a commit on that ref; for an undeclared source, the full ref that declares it) — each source that moves as an extra parent with a `Reconciled` trailer; `result.reconciled` lists them. `opts.allowUnresolved` lands a reconcile that loses referenced records, returning them in `result.issues`. With record changes, pass `reconcile` (and `allowUnresolved`) to `repo.transact` |
+| `repo.sources({ ref?, resolve? })` | `Promise<SourceInfo[]>` — the declared [sources](references.md#references-into-a-source): `{ name, description, ref, commit }`, `commit` the nearest reconcile's (`resolve: false`: `null`, no history read) |
+| `repo.checkSources({ ref? })` | `Promise<{ commit, sources, problems }>` — every `Reconciled` trailer names an additional parent of a declared source, no merge dropped a later reconcile |
+| `repo.readReference({ source?, sheet, key }, { ref? })` | `Promise<{ source, sheet, key, record } \| null>` — resolve and read one reference |
+| `repo.referenceUsage({ source?, sheet }, { ref? })` | `Promise<{ target, total, unreferenced, once, multiple }>` — which records of a target sheet are referenced, and by which records |
 | `repo.refresh()` | Rebind every live Sheet to the default branch's current tree — for out-of-band ref movement (a successful `transact` and `repo.sync()` auto-refresh) |
 | `repo.branch` | The default branch's short name, or `null` when bound to a detached `HEAD` |
 | `repo.submodule` | Submodule mode: the submodule's path (`'data'`), or `null` |
@@ -131,7 +136,11 @@ const store = await openStore(repo, {
 | `sheet.loadBody(record)` | `Promise<T>` — hydrate a body-less record (content-typed sheets) |
 | `sheet.refresh()` | Rebind this sheet's read snapshot to the default branch's current tree (out-of-band movement; own commits auto-refresh) |
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
-| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` — every schema failure and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing |
+| `sheet.validateRecord(record)` | `Promise<T>` — run every validation layer the sheet has (schema, contracts, [checks](checks.md), its validator) without writing; throws `ValidationError` |
+| `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` — each record with its missing [generated ids](generated-ids.md) filled as a create would; writes nothing |
+| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` — every schema failure, failed [check](checks.md) and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing. `references: false` leaves references out |
+| `sheet.follow(path, field)` | `Promise<FollowedReference[]>` — every reference the record holds in `field`, read through to its record: `{ path, target: { source, sheet, key }, record \| null, problem? }` |
+| `sheet.migrateReferences()` | `Promise<string[]>` — on a transaction-bound sheet, after writing its new config: rewrite the records whose references the [declaration change](references.md#widening-or-narrowing-a-declaration) left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` — the geometry its schema or contracts mark: `{ form: 'field', field, format? }` or `{ form: 'pair', latitude, longitude }` ([Geometry and GeoJSON](geometry.md)) |
 | `sheet.queryGeoJSON(filter?, opts?)` | `AsyncGenerator<string>` — the matching records as one GeoJSON `FeatureCollection`, in text chunks; `opts` adds `fields`, `limit` and `onInvalidGeometry` to `query`'s. `ConfigError('geometry_undeclared')` when the sheet declares no geometry |
 | `sheet.normalizeRecord(record)` | `Promise<T>` — canonical form, no write: the core's normalization of the marshalled record (array order and key order exactly as a write commits them; `null` keys dropped; unrepresentable values throw `ValidationError`) |
@@ -140,7 +149,7 @@ const store = await openStore(repo, {
 
 | Method | Purpose |
 | --- | --- |
-| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path }`. A record loaded from the sheet whose rendered path changes is **renamed**: the old file is deleted and its attachment directory moves with it. `opts.allowMissingBody` for content-typed sheets (an explicit `null` body needs no opt-in; absent/`undefined` throws) |
+| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path, record }`, `record` being the full record as written, [generated ids](generated-ids.md) included. A record loaded from the sheet whose rendered path changes is **renamed**: the old file is deleted and its attachment directory moves with it. `opts.allowMissingBody` for content-typed sheets (an explicit `null` body needs no opt-in; absent/`undefined` throws) |
 | `sheet.delete(recordOrPath)` | Remove a record + cascade attachments |
 | `sheet.patch(query, partial)` | RFC 7396 merge patch over an existing record. For content-typed sheets with `[gitsheet.format].title` configured (v1.3): a title-only patch rewrites the body's H1; a body-only patch re-derives the title |
 | `sheet.willChange(record, opts?)` | Pre-flight idempotency check — returns `{ changed, path, currentBlobHash?, nextText }` without mutating the tree (v1.3) |
@@ -150,7 +159,7 @@ const store = await openStore(repo, {
 
 All write methods route through a transaction — permissive mode auto-opens one; strict mode requires `repo.transact`.
 
-`willChange` runs upsert's full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — "only commit if something actually changed." Throws the same errors upsert would on the same input (`ValidationError`, `IndexError`, `PathTemplateError`). Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use `willChangeAll`: it returns `{ status: 'fulfilled', value }` or `{ status: 'rejected', reason }` per record, in input order, each the outcome `willChange` would give that record alone.
+`willChange` runs upsert's full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — "only commit if something actually changed." Throws the same errors upsert would on the same input (`ValidationError`, `IndexError`, `PathTemplateError`). It does not generate ids. Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use `willChangeAll`: it returns `{ status: 'fulfilled', value }` or `{ status: 'rejected', reason }` per record, in input order, each the outcome `willChange` would give that record alone.
 
 ### Attachments
 
@@ -361,9 +370,9 @@ Subclasses:
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
 | `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit or on `repo.merge`, when a [reference](references.md) names nothing or a removed target is still referenced; `attachment_type_refused` / `attachment_too_large` / `attachment_count_exceeded` when a sheet's attachment policy refuses an attachment |
-| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held` |
+| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `lock_held`, `id_generation_failed` (no free [generated id](generated-ids.md)), `reconcile_invalid` (a bad `reconcile` option, or a `Reconciled` trailer passed by hand) |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
-| `RefError` | `ref_not_found`, `not_an_ancestor` |
+| `RefError` | `ref_not_found`, `not_an_ancestor`, `source_history_incomplete` and `source_objects_missing` (a source must be resolved and this clone lacks the history or the source commit: [shallow clones](references.md#in-a-shallow-clone)) |
 | `PathTemplateError` | `path_render_failed`, `path_invalid_chars` |
 | `NotFoundError` | `record_not_found` |
 | `ContractError` | `contract_missing`, `contract_invalid`, `contract_unsatisfied` (carries `contract` and, on `contract_unsatisfied`, the conformance report in `issues`) |
@@ -387,7 +396,7 @@ Consumers switch on `instanceof` or `err.code` — never on `err.message`.
 
 RFC 7396 JSON Merge Patch as a pure function. Useful when you want the patch semantic without going through `Sheet.patch`. See [`specs/behaviors/patch-semantics.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/patch-semantics.md).
 
-### `validateRecord({ record, schema, validator?, schemaSource? })`
+### `validateRecord({ record, schema, checks?, validator?, schemaSource? })`
 
 Run the same validation pipeline `Sheet.upsert` uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws `ValidationError` on failure. When `schema` has a `$ref` to a [schema file](validation.md#schema-files), pass `schemaSource: { gitDir, treeRef, configPath }` (the repository, the tree or commit the config was read from, and the config's path in it) so the ref resolves; without it such a schema throws `ConfigError(config_invalid)`. See [`specs/behaviors/validation.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md).
 

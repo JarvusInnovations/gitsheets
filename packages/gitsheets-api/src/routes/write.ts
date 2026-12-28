@@ -148,6 +148,8 @@ function listingOf(listings: SheetListing[], name: string): SheetListing {
 interface Prepared {
   tip: string;
   target: string;
+  /** The body's changes, each record completed with the ids `inspect` generated for it. */
+  changes: Change[];
   facts: ChangeFacts[];
   actions: Array<'create' | 'update' | 'delete'>;
   files: Map<string, Uint8Array>;
@@ -263,7 +265,11 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
         throw explainIssues(withChange(err, i), body.changes, paths);
       }
     }
-    return { tip, target: resolved.ref, facts, actions, files: out };
+    const changes = body.changes.map((c, i) => {
+      const generated = facts[i]!.generated;
+      return c.op === 'upsert' && generated !== undefined ? { ...c, record: { ...c.record, ...generated } } : c;
+    });
+    return { tip, target: resolved.ref, changes, facts, actions, files: out };
   };
 
   /** Run `attempt` once more when an out-of-process writer moved the target (`parent_moved`). */
@@ -325,12 +331,17 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
           const paths = p.facts.map((f) => f.path);
           const commit = writeCommit({ action: 'record.write', actor, identity, message: body.message, changes: body.changes, paths });
           const written = await backend
-            .write({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor)
+            .write({ target: p.target, parent: p.tip, changes: p.changes, files: p.files, commit }, actor)
             .catch((err: unknown) => Promise.reject(explainIssues(err, body.changes, paths)));
           return {
             commit: written.commit,
             ref: p.target,
-            changes: body.changes.map((c, i) => ({ sheet: c.sheet, path: paths[i]!, action: p.actions[i]! })),
+            changes: p.facts.map((f, i) => ({
+              sheet: f.sheet,
+              path: f.path,
+              action: p.actions[i]!,
+              ...(f.generated !== undefined ? { generated: f.generated } : {}),
+            })),
           };
         }),
       );
@@ -374,7 +385,7 @@ export async function writeRoutes(app: FastifyInstance, deps: WriteDeps): Promis
             submissionId: id,
           });
           return backend
-            .submit({ target: p.target, parent: p.tip, changes: body.changes, files: p.files, commit }, actor, id)
+            .submit({ target: p.target, parent: p.tip, changes: p.changes, files: p.files, commit }, actor, id)
             .catch((err: unknown) => Promise.reject(explainIssues(err, body.changes, paths)));
         });
       });

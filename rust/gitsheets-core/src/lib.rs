@@ -20,14 +20,16 @@
 pub mod aggregate;
 pub mod attachment_strip;
 pub mod canonical;
+pub mod checks;
 pub mod codec;
 pub mod collator;
 pub mod config;
 pub mod contract;
 pub mod diff;
 pub mod engine;
-pub mod geometry;
 pub mod error;
+pub mod generate;
+pub mod geometry;
 pub mod history;
 pub mod index;
 pub mod merge;
@@ -38,6 +40,7 @@ pub mod reference;
 pub mod rollup;
 pub mod schema_refs;
 pub mod sheet;
+pub mod source;
 pub mod store;
 pub mod sync;
 pub mod transaction;
@@ -49,7 +52,7 @@ pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
 pub use config::{
     AttachmentMetadata, AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind,
-    ReferenceConfig, SheetConfig, SortDir, SortRule,
+    valid_source_name, ReferenceConfig, SheetConfig, SortDir, SortRule, TargetPattern,
 };
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
@@ -57,6 +60,7 @@ pub use contract::{
 };
 pub use diff::{apply_merge_patch, create_patch, MergePatch, PatchOp, PatchOpKind, PatchValue};
 pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, ValidationIssue};
+pub use generate::{GenerateKind, IdSource};
 pub use index::{MultiIndex, UniqueIndex};
 pub use merge::{merge_record_texts, merge_sheets, merge_values, MergeConflict, MergeOptions, MergeOutcome, MergeResult, Prefer, RecordMergeOutcome};
 pub use query::{matches as query_matches, query_candidate_paths, query_records, Filter, FilterPred};
@@ -114,6 +118,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 reference: Some(ReferenceIssue {
                     sheet: "datasets".into(),
                     target: "organizations".into(),
+                    target_source: None,
                     value: "Nobody".into(),
                 }),
             }],
@@ -158,7 +163,11 @@ pub fn example_error(code: &str) -> Option<Error> {
         "push_daemon_running" => Error::PushDaemonRunning { message: msg },
         "transaction_closed" => Error::TransactionClosed { message: msg },
         "sheet_derived" => Error::SheetDerived { message: msg },
+        "id_generation_failed" => Error::IdGenerationFailed { message: msg },
         "trailer_invalid" => Error::TrailerInvalid { message: msg },
+        "reconcile_invalid" => Error::ReconcileInvalid { message: msg },
+        "source_history_incomplete" => Error::SourceHistoryIncomplete { message: msg },
+        "source_objects_missing" => Error::SourceObjectsMissing { message: msg },
         "tip_mismatch" => Error::TipMismatch {
             message: msg,
             expected: "0000000000000000000000000000000000000001".into(),
@@ -237,6 +246,7 @@ mod tests {
             "push_daemon_running",
             "transaction_closed",
             "sheet_derived",
+            "id_generation_failed",
             "index_unique_conflict",
             "index_not_defined",
             "ref_not_found",
@@ -248,6 +258,9 @@ mod tests {
             "contract_invalid",
             "contract_unsatisfied",
             "aggregation_failed",
+            "reconcile_invalid",
+            "source_history_incomplete",
+            "source_objects_missing",
         ] {
             let err = example_error(code).expect("known code");
             assert_eq!(err.code(), code);
@@ -264,3 +277,6 @@ mod schema_refs_tests;
 
 #[cfg(test)]
 mod geometry_tests;
+
+#[cfg(test)]
+mod checks_and_ids_tests;

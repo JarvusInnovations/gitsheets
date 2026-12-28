@@ -111,6 +111,9 @@ are not supported.
 
 ## Template fields must be schema-required
 
+A field that [generates its value](generated-ids.md) belongs in `required` too: it
+is filled before the schema runs.
+
 A record the template can't render against can't be stored: every `upsert`
 of it throws `path_render_failed` and aborts the transaction. So when a sheet
 declares a persisted schema (`[gitsheet.schema]`, declared contracts, or

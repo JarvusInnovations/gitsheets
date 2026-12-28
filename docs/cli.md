@@ -238,13 +238,13 @@ Validation failures abort with a clear message rather than re-opening the editor
 
 ### `gitsheets check <sheet> [file]`
 
-Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
+Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema, its [checks](checks.md) and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
 
 ```bash
 gitsheets check datasets
 ```
 
-With a file, verify a record file in the working tree is parseable, schema-valid, and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:
+With a file, verify a record file in the working tree is parseable, valid against the sheet's schema (contracts included) and [checks](checks.md), and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:
 
 **CI / pre-commit verification** — exit non-zero if the file isn't canonical; don't touch it:
 
@@ -258,7 +258,7 @@ gitsheets check posts posts/hello.md
 gitsheets check posts posts/hello.md --fix
 ```
 
-Useful as a post-edit hook for AI agents that modify record files directly: the hook runs `gitsheets check <sheet> $file --fix` after each edit, leaving the file in canonical form (deep-sorted keys, normalized markdown body for content-typed sheets) and rejecting it loudly if it fails schema.
+Useful as a post-edit hook for AI agents that modify record files directly: the hook runs `gitsheets check <sheet> $file --fix` after each edit, leaving the file in canonical form (deep-sorted keys, normalized markdown body for content-typed sheets) and rejecting it loudly if it fails the schema or a check.
 
 Exit codes:
 
@@ -369,6 +369,32 @@ printf 'users/**/*.toml merge=gitsheets\n' >> .gitattributes
 ```
 
 The driver resolves the sheet owning `<path>` from HEAD's configs, field-merges the three files, and writes the canonical result over `<ours>` (exit 0). On a field conflict — or a path no sheet owns — it falls back to `git merge-file`, leaving git's usual markers, and exits 1.
+
+### `gitsheets reconcile <source>[=<commit-ish>]...`
+
+Move one or more [sources](references.md#references-into-a-source) in one reconcile commit. A bare `<source>` moves to what its declared `ref` names now; `<source>=<commit-ish>` moves to a commit on that ref's history, or, for a source not declared yet, declares it with that full ref in the same commit. Each source that moves becomes an additional parent with a `Reconciled: <source>=<id>` trailer. Prints the commit, or `no change`. A reconcile that loses a record a working record still references exits 22 listing the referrers; `--allow-unresolved` commits anyway and lists them on stderr. Takes `--message` and the commit-shape flags.
+
+```bash
+gitsheets reconcile crm
+gitsheets reconcile crm=4f1c2e0 billing --allow-unresolved
+gitsheets reconcile erp=refs/heads/mirror/erp     # declares erp
+```
+
+### `gitsheets sources [--check] [--no-resolve]`
+
+List the declared sources at `--ref` (default: the default branch) as `<name> <ref> <commit> [description]`, the commit being the one its nearest reconcile names (`unreconciled` when none; `-` with `--no-resolve`, which reads no history). `--check` checks that commit instead: every `Reconciled` trailer names an additional parent of a declared source, and no merge dropped a later reconcile; one `<source>: <code>: <message>` line per problem, exit 22 when there are any.
+
+### `gitsheets migrate-references <sheet> <config-file>`
+
+Write the file as the sheet's config and rewrite every record whose references the change leaves in the old form, in one commit ([Widening or narrowing a declaration](references.md#widening-or-narrowing-a-declaration)). Lists each rewritten record on stderr.
+
+### `gitsheets follow <sheet> <path> <field>`
+
+Read through the references the record at `<path>` holds in `<field>`, local or into a source: one JSON line `{ path, target, record }` per reference (`--format toml` prints each target record as TOML after a `# [source:]sheet/key` comment). Exit 22 when a reference does not resolve.
+
+### `gitsheets usage <[source:]sheet>`
+
+Which records of the target sheet the working records reference: `total … unreferenced … once … multiple …`, then `unreferenced <key>` and `multiple <key> <sheet>/<record>,…` lines. `--json` prints the whole object.
 
 ### `gitsheets contracts <subcommand>`
 

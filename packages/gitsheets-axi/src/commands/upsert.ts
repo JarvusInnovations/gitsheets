@@ -1,5 +1,5 @@
 import { AxiError } from 'axi-sdk-js';
-import type { Repository, Sheet } from 'gitsheets';
+import type { GeneratedFields, Repository, Sheet } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -33,6 +33,10 @@ idempotency:
   Unchanged records are skipped; a batch where nothing changed is a no-op with
   no commit. A single invalid record aborts the batch (nothing committed) and
   names the row — run --dry-run to see all invalid rows at once.
+generated ids:
+  On a sheet whose config declares generate, leave the field out to create a
+  record: "generated" in the output gives the id. Sending the same input again
+  creates another record.
 note:
   gitsheets writes to the git ref, not your working tree. After a commit run
   \`git checkout HEAD -- .\` to materialize the record files on disk.
@@ -140,7 +144,11 @@ async function singleUpsert(
   prefixOpts: { prefix?: string },
 ): Promise<string> {
   let willResult;
+  let generated: Readonly<Record<string, string>>;
   try {
+    // Fill generated ids first, so the preflight, the commit message and the
+    // write all speak of one record (specs/behaviors/generated-ids.md).
+    [{ record, generated }] = (await sheet.generateFields([record as never])) as [GeneratedFields];
     willResult = await sheet.willChange(record as never, upsertOpts);
   } catch (error) {
     throw translateError(error);
@@ -166,6 +174,7 @@ async function singleUpsert(
         result: 'committed',
         sheet: flags.sheet,
         path: result.value.path,
+        ...(Object.keys(generated).length > 0 ? { generated } : {}),
         hash: result.value.blob.hash,
         commit: result.commitHash,
       }),
@@ -197,21 +206,29 @@ async function batchUpsert(
   // default-branch resolve and one read-only core transaction for the whole
   // batch, not a `git` process and a transaction per record (#387).
   const changed: Array<Record<string, unknown>> = [];
+  const created: Array<Record<string, unknown>> = [];
   const batchPaths = new Set<string>();
   const invalid: InvalidRow[] = [];
   let unchanged = 0;
 
-  const results = await sheet.willChangeAll(records as never[], upsertOpts);
+  let filled: GeneratedFields[];
+  try {
+    filled = await sheet.generateFields(records as never[]);
+  } catch (error) {
+    throw translateError(error);
+  }
+  const results = await sheet.willChangeAll(filled.map((f) => f.record) as never[], upsertOpts);
   for (let i = 0; i < records.length; i++) {
-    const record = records[i]!;
+    const { record, generated } = filled[i]!;
     const r = results[i]!;
     if (r.status === 'fulfilled') {
       batchPaths.add(r.value.path);
       if (r.value.changed) changed.push(record);
       else unchanged++;
+      if (Object.keys(generated).length > 0) created.push({ row: i + 1, path: r.value.path, ...generated });
     } else {
       const axi = translateError(r.reason);
-      invalid.push({ row: i + 1, id: recordLabel(record), reason: axi.message, code: axi.code });
+      invalid.push({ row: i + 1, id: recordLabel(records[i]!), reason: axi.message, code: axi.code });
     }
   }
 
@@ -272,6 +289,9 @@ async function batchUpsert(
         ...(flags.deleteMissing ? { deleted: deletions.length } : {}),
         commit: result.commitHash,
       }),
+      ...(created.length > 0
+        ? [renderList('generated', created, Object.keys(Object.assign({}, ...created)).map((name) => field(name)))]
+        : []),
       renderHelp(await materializeHints(repo)),
     );
   } catch (error) {

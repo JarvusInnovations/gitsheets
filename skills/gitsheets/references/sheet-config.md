@@ -164,9 +164,39 @@ Notes:
 - Default values from `default:` apply on write if the field is unset.
 - **Annotations and geometry**: any keyword beginning with `x-` is an annotation, accepted anywhere and never evaluated. Mark a record's geometry on a top-level property: `x-ogc-role = 'primary-geometry'` (optionally `format = 'geometry-point'` etc.) on a GeoJSON field, or `x-gitsheets-role = 'latitude'` / `'longitude'` on two number fields. Ranges and shapes stay ordinary schema (`minimum`/`maximum`, a geometry subschema). Enables `query --format=geojson` / `sheet.queryGeoJSON()`.
 
+## `[[gitsheet.checks]]`
+
+Rules between the fields of **one record** that JSON Schema cannot express:
+
+```toml
+[[gitsheet.checks]]
+name = 'balanced'
+expr = 'lines.reduce((s, l) => s + l.amount, 0) === 0'
+message = 'lines must sum to zero'    # optional
+```
+
+- A JS expression bound like a path-template expression: top-level fields by name, `record` for the whole. Truthy passes. A throw fails, and naming an absent field throws: write `typeof ends === 'undefined' || ends >= starts`.
+- Runs after the JSON Schema passes and before the Standard Schema validator. Every failing check is an issue with `source: 'check'`, `code: <name>`, `path: []`.
+- Deterministic: no clock, no randomness, UTC. No other record is visible (use `reference` or a rollup).
+- Changing a check rewrites nothing; `gitsheets check <sheet>` lists the records that fail it.
+- A contract may carry the same list in a top-level `checks` array.
+
 ## `[gitsheet.fields.<name>]`
 
-Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Two keys: `sort` (array order on write) and `reference` (the field names records of another sheet, checked at commit).
+Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Three keys: `sort` (array order on write), `reference` (the field names records of another sheet, of one of several sheets, or of a sheet in a named source; checked at commit) and `generate` (fill an id on create).
+
+### `generate`
+
+```toml
+[gitsheet.fields.id]
+generate = 'microid'   # 8 chars, minute + 15 random bits; or 'ulid', 26 chars
+```
+
+- Filled only when a write creates a record whose field is absent, `null` or `""`, before validation and path rendering, so keep the field in `required` with `type = 'string'`. A supplied value is kept; an update never generates.
+- `upsert` returns the full record (`result.record`). Upserting the same id-less input twice creates two records.
+- `willChange` / `pathForRecord` / `normalizeRecord` do not generate; `sheet.generateFields(records)` gives ids ahead of a write.
+- A taken path is drawn again; running out is `TransactionError('id_generation_failed')`. Across branches a clash is a merge conflict: use `ulid` where branches create independently.
+- No sequential ids, by design: two branches would pick the same number.
 
 ### `reference`
 
@@ -181,7 +211,34 @@ reference = { sheet = 'people' }                          # by key: the record p
 - A string or integer is one reference; an array is one per element; an absent field is none; `""` must resolve like any value.
 - Checked when a transaction commits, against the resulting tree: records it writes must resolve; a target it deletes, renames or re-identifies must not still be referenced. Failure: `ValidationError` code `reference_unresolved`, issues with `source: 'reference'`, `record`, `sheet`, `target`, `value`. No cascades: rewrite the referrers in the same transaction.
 - Untouched records are not checked, so references can be added over existing data; `sheet.checkRecords()` / `gitsheets check <sheet>` (no file) lists what dangles.
-- Never put a reference in `[gitsheet.schema]` — strict mode rejects unknown keywords. Merge, sync and plain `git commit` don't run the check.
+- Never put a reference in `[gitsheet.schema]` — strict mode rejects unknown keywords. `repo.merge` runs the check; sync and plain `git commit` don't.
+
+**Several possible targets** — never one field per possible parent, never an unchecked string like `"invoice:2026-014"`:
+
+```toml
+[gitsheet.fields.subject]
+reference = { targets = ['invoices', 'estimates'] }   # also '*' (any sheet), 'crm:accounts', 'crm:*'
+```
+
+A value holds **exactly the parts the declaration leaves open**, one canonical form, no default among alternatives:
+
+| Declaration fixes | Value |
+| --- | --- |
+| source and sheet (`{ sheet }`, `{ source, sheet }`) | bare key `"a1"` |
+| one place (`['invoices', 'estimates']`, `['crm:*']`) | `{ sheet, key }` |
+| several places (`['crm:*', 'invoices']`, `['crm:*', 'erp:items']`) | `{ source, sheet, key }`; no `source` for a sheet of this tree |
+
+A list is an array of them (`[[links]]`). Fixed parts given on input are checked and dropped on write; a mismatching one is `reference_unresolved`, as are a disallowed sheet, a missing `key`, an unknown key. Reads (`follow`, `usage`, issues) always give the full `{ source, sheet, key }`. **Widening or narrowing** a declaration changes the stored form: the config change alone is refused naming the records; rewrite them in the same commit with `tx.sheet(name).migrateReferences()` after `tx.writeFile(config)`, or `git sheet migrate-references <sheet> <config-file>` / `gitsheets-axi migrate-references …`.
+
+**Sources** — records on another branch (a mirror a sync tool maintains), never resolved by branch name:
+
+- Declared in `.gitsheets/sources/<name>.toml`: `[source]` with `ref` (the channel: a full ref like `refs/heads/mirror/crm`, or a tag or full commit id for a frozen import) and optional `description`. No commit is stored there. Name: letters, digits, `_ . -`. `refs/heads/<b>` also finds `refs/remotes/origin/<b>`.
+- Referenced as `reference = { source = 'crm', sheet = 'accounts' }` (bare key values) or via `targets` (tables, per the forms above).
+- The commit a source stands at is the **nearest reconcile**: the first `Reconciled: crm=<id>` trailer on the working commit's first-parent chain. → that commit's tree → its own `.gitsheets/<sheet>.toml` → key. Records added upstream don't resolve until the next reconcile.
+- A source moves only by a **reconcile**: `repo.reconcile(['crm'])` (to what the declared ref names now), `repo.reconcile({ crm: '<commit on that ref>' })`, `transact({ reconcile: ['crm'] }, …)`, `git sheet reconcile crm`, `gitsheets-axi reconcile crm`. One commit: source commit as extra parent + `Reconciled` trailer. First reconcile of an undeclared source: `reconcile crm=refs/heads/mirror/crm` writes the file too. Already there: commits nothing. A commit off the declared ref, or a hand-written `Reconciled` trailer: `reconcile_invalid`. Never merge the source's files into the working tree.
+- A reconcile that loses a referenced record is refused (`reference_unresolved`, naming the referrers); fix them in the same transaction, or `allowUnresolved: true` / `--allow-unresolved` to land it and get the issues back in `result.issues`. `repo.merge` keeps the later of two reconciles; divergent ones (rewritten mirror) are `not_an_ancestor`.
+- **Shallow clones** work until a source is needed: reads, writes without source references, same-tree references, and rewrites that leave source references unchanged all succeed. Adding/changing a source reference, `checkRecords`, `follow`/`usage` on a source and reconcile throw `RefError` `source_history_incomplete` (deepen: `git fetch --deepen=<n>`) or `source_objects_missing` (fetch the named commit).
+- `repo.checkSources()` / `git sheet sources --check` verifies every `Reconciled` trailer names an extra parent of a declared source, on any commit. Read through with `sheet.follow(path, field)` / `repo.readReference(...)` / `follow <sheet> <path> <field>`; prove coverage of a mirror with `repo.referenceUsage({ source, sheet })` / `usage crm:accounts` (unreferenced / once / multiple).
 
 ### `sort`
 
@@ -208,7 +265,7 @@ sort = { 'priority' = 'DESC', 'updatedAt' = 'ASC' }    # explicit directions
 
 The sort is applied on canonical normalization (every write goes through this, and `sheet.normalizeRecord` runs the same code). Array order on disk is byte-stable.
 
-`fields` and `schema` are different concepts: `fields` holds per-field store rules (sort order on disk, references to other sheets), `schema` controls per-record *validity* (type/required/pattern/etc.).
+`fields` and `schema` are different concepts: `fields` holds per-field store rules (sort order on disk, references to other sheets, generated ids), `schema` controls per-record *validity* (type/required/pattern/etc.).
 
 ## `[gitsheet.format]`
 
@@ -409,7 +466,7 @@ required = ['projectSlug', 'slug']
 - Validation runs **on writes only**. Reads return whatever's on disk.
 - Failures throw `ValidationError` with `issues: ValidationIssue[]`. Each issue carries `path`, `message`, `source` ('json-schema' or 'standard-schema'), and optionally `schemaPath` / `code`.
 - The Standard Schema layer can transform the record (lowercasing, defaulting, parsing). The transformed value is what gets normalized + written.
-- To pre-validate without writing, use `validateRecord({ record, schema, validator? })` from the package root.
+- To pre-validate without writing, use `sheet.validateRecord(record)`, or `validateRecord({ record, schema, checks?, validator? })` from the package root.
 
 ## Canonical normalization
 

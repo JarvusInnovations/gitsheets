@@ -168,9 +168,11 @@ A write's body is `{ "message"?, "changes": [...] }`, each change one of:
 { "op": "delete", "sheet": "areas", "path": "north" }
 ```
 
+An `upsert` may leave out a field the sheet [generates](https://github.com/JarvusInnovations/gitsheets/blob/develop/docs/generated-ids.md); `POST /v0/records` answers with the value it was given, in that change's `generated`. Sending such a body twice makes two records, so a client that may retry sends its own id.
+
 Without files, send it as `application/json`. With files, send `multipart/form-data`: a first part named `changes` holding that JSON, then one part per file, each with its `Content-Type`; `attachments` maps the attachment's name to its part. The client does this for you.
 
-Everything is checked before anything is written, and a refused write leaves no commit and no branch: the body's shape (`400`), the sheet's policy (`403 sheet_not_writable`), each file (`413`, `415`), then the library's own validation of every record against the sheet's schema and contracts and of every reference (`422 validation_failed`, `422 reference_unresolved`). An accept runs the same checks on the merged records; two submissions that change the same field make the second accept `409 merge_conflict`, naming the field.
+Everything is checked before anything is written, and a refused write leaves no commit and no branch: the body's shape (`400`), the sheet's policy (`403 sheet_not_writable`), each file (`413`, `415`), then the library's own validation of every record against the sheet's schema, [checks](https://github.com/JarvusInnovations/gitsheets/blob/develop/docs/checks.md) and contracts and of every reference (`422 validation_failed`, `422 reference_unresolved`). An accept runs the same checks on the merged records; two submissions that change the same field make the second accept `409 merge_conflict`, naming the field.
 
 Every commit names its author by slug at a no-reply address (`jane <jane@noreply.invalid>`; one `Anonymous` author for every anonymous writer) and carries trailers saying what happened (`Action: submission.accept`, `Actor-Slug`, `Subject-Type` / `Subject-Id` per record, `Submission-Id`). It never carries an IP address, a user agent or anything else about the request.
 

@@ -41,13 +41,18 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 
 ### Contract assertions beyond record shape
 
-- **What:** Contracts asserting sheet-level semantics — path-template/key structure (a consumer doing keyed lookups depends on `${{ slug }}` semantics), required indexes.
+- **What:** Contracts asserting sheet-level semantics — path-template/key structure (a consumer doing keyed lookups depends on `${{ slug }}` semantics), required indexes. (Relations between the fields of *one* record are built: a contract's [checks](behaviors/contracts.md#checks).)
 - **Why deferred:** Record schema covers the motivating cases; key-semantics assertions are where scope creep would live. Needs concrete consumer demand first. [References](behaviors/references.md) fall here too: a contract does not carry a sheet's references, because they name sheets of the producer's repository that a consumer does not have.
+
+### Sequential or counter ids
+
+- **What:** A [`generate`](behaviors/generated-ids.md) kind that numbers records: 1, 2, 3, or `INV-0042`.
+- **Why deferred:** The next number depends on what every other writer has done, and a branch cannot see that. Two branches that each create a record both take the next number, so ordinary parallel work ends in a conflict, or in two different things known by one id outside the repository. The kinds that exist draw from time and randomness, so branches rarely meet. A consumer with a single writer can compute a number and pass it as the record's own value. Would need an answer for who hands out numbers across branches; speculative.
 
 ### Reference expansion on read
 
 - **What:** Reading a record with its references expanded: the organization record in place of its title, on `query` / `get` or as a CLI flag ([behaviors/references.md](behaviors/references.md)).
-- **Why deferred:** v1 references are an integrity rule. Expansion is a read-shape feature with its own questions (depth, cycles, bodies, what a pinned read expands against), and a consumer can look the target up itself in one call. Speculative until a consumer asks.
+- **Why deferred:** v1 references are an integrity rule. Expansion is a read-shape feature with its own questions (depth, cycles, bodies, what a pinned read expands against), and a consumer can look the target up itself in one call. Speculative until a consumer asks. Following a reference *explicitly* (`sheet.follow`, `repo.readReference`, `follow` on the CLIs) is built ([behaviors/references.md § Reading through a reference](behaviors/references.md#reading-through-a-reference)); what stays deferred is expansion inside query and read results.
 
 ### Reference cascade rules
 
@@ -57,7 +62,7 @@ When in doubt about whether an entry belongs in `deferred.md`, the litmus test i
 ### References across repositories
 
 - **What:** A reference whose target sheet lives in another repository or a data submodule.
-- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative.
+- **Why deferred:** The check needs the target's tree at the referrer's commit, which means pinning another repository's state into this one's commits. No consumer needs it yet; within one repository the check is a tree diff. Speculative. A reference into another *branch* of the same repository is built, as a [named source](behaviors/sources.md) moved by reconcile commits, which keep the source's objects reachable from the working branch; what stays deferred is a target whose objects this repository does not hold.
 
 ### Reference checks on sync
 

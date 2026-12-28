@@ -110,8 +110,13 @@ gitsheets-axi upsert <sheet>             # create or replace (idempotent)
 gitsheets-axi patch <sheet> <q> <p>      # RFC 7396 merge patch (idempotent)
 gitsheets-axi rename <sheet> <old> <new> # move a record (and its attachments) to a new path
 gitsheets-axi delete <sheet> <path>      # remove a record (idempotent)
+gitsheets-axi reconcile crm             # move a source to its declared ref (one reconcile commit)
+gitsheets-axi sources [--check]          # declared sources and their commits; check trailers and parents
+gitsheets-axi migrate-references <sheet> <config>  # change a declaration and rewrite its records
+gitsheets-axi follow <sheet> <path> <f>  # read through a reference to its record
+gitsheets-axi usage <[source:]sheet>     # which target records are referenced, and how often
 gitsheets-axi check <sheet> <file>       # verify + optionally --fix
-gitsheets-axi check <sheet>              # every committed record: schema + references
+gitsheets-axi check <sheet>              # every committed record: schema, checks + references
 gitsheets-axi diff <sheet> [<src-ref>]   # TOON change summary
 gitsheets-axi normalize <sheet>          # bulk re-canonicalize
 gitsheets-axi init <sheet>               # commit a starter config
@@ -263,7 +268,8 @@ help[1]: Run `gitsheets-axi sheets view users` to see the schema
 Stable codes the agent can switch on (agents switch on `code`, never on the message):
 
 - `VALIDATION_ERROR` — a usage error: unknown command or flag, missing argument, malformed `--filter` / `--agg` or global flag, a command applied to the wrong kind of sheet. The only code that exits `2`.
-- `VALIDATION_FAILED` — a record failed the sheet's JSON Schema or a contract (a data error, not a usage error).
+- `VALIDATION_FAILED` — a record failed the sheet's JSON Schema, a [check](checks.md) or a contract (a data error, not a usage error).
+- `ID_GENERATION_FAILED` — no free [generated id](generated-ids.md) was found, or a record took its path first; nothing was committed, so run the command again.
 - `NOT_FOUND`, `CONFIG_MISSING` (the data submodule is not set up), `CONFIG_INVALID`, `CONFIG_EXISTS`, `INVALID_JSON`, `NO_RECORDS`, `NOT_A_REPOSITORY`, `NOT_CANONICAL`, `INDEX_CONFLICT`, `PATH_TEMPLATE_ERROR`, `REF_ERROR`, `SHEET_DERIVED`, `TRANSACTION_ERROR`, `ROLLUP_STALE`, `AGGREGATION_FAILED`, `CONTRACT_MISSING` / `CONTRACT_INVALID` / `CONTRACT_UNSATISFIED`, `WRITE_ERROR`, `NON_FAST_FORWARD`, `PUSH_FAILED`, `HOOK_INSTALL_FAILED`, `TRAILER_INVALID`, `PARENT_NOT_FOUND`, `TIP_MISMATCH`, `TIP_PUBLISHED`, `ATTACHMENT_TYPE_REFUSED` / `ATTACHMENT_TOO_LARGE` / `ATTACHMENT_MALFORMED` / `ATTACHMENT_COUNT_EXCEEDED` (a sheet's `[gitsheet.attachments]` policy refused `attachment set`; nothing is committed. `ATTACHMENT_MALFORMED`: the policy strips metadata and the file is too broken to strip), `UNKNOWN_ERROR`.
 
 Exit codes are stable: `0` for success (incl. no-ops), `2` for `VALIDATION_ERROR`, `1` for every other code. See [`specs/api/axi.md`](../specs/api/axi.md#errors) for what raises each code.

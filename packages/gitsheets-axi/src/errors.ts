@@ -98,12 +98,30 @@ export function translateError(error: unknown): AxiError {
     return new AxiError(error.message, 'PARENT_NOT_FOUND', ['--also-parent must name a commit in this repository']);
   }
 
+  if (error instanceof RefError && error.code === 'source_history_incomplete') {
+    return new AxiError(error.message, 'SOURCE_HISTORY_INCOMPLETE', [
+      'Deepen the clone (git fetch --deepen=<n>, or --unshallow) so the nearest reconcile of the source is in the repository',
+    ]);
+  }
+
+  if (error instanceof RefError && error.code === 'source_objects_missing') {
+    return new AxiError(error.message, 'SOURCE_OBJECTS_MISSING', [
+      'Fetch the source commit the error names (git fetch <remote> <commit>), or the source\'s branch',
+    ]);
+  }
+
   if (error instanceof RefError) {
     return new AxiError(error.message, 'REF_ERROR', []);
   }
 
   if (error instanceof TransactionError && error.code === 'trailer_invalid') {
     return new AxiError(error.message, 'TRAILER_INVALID', ["Trailers are 'Key: value' with an HTTP-header-style key and a one-line value"]);
+  }
+
+  if (error instanceof TransactionError && error.code === 'reconcile_invalid') {
+    return new AxiError(error.message, 'RECONCILE_INVALID', [
+      'Reconcile with `gitsheets-axi reconcile <source>` (its declared ref) or `<source>=<commit-ish>` (a commit that ref reaches, or the full ref that declares a new source); Reconciled trailers are never written by hand',
+    ]);
   }
 
   if (error instanceof TransactionError && error.code === 'tip_mismatch') {
@@ -123,6 +141,12 @@ export function translateError(error: unknown): AxiError {
   if (error instanceof TransactionError && error.code === 'sheet_derived') {
     return new AxiError(error.message, 'SHEET_DERIVED', [
       'Rollup records are regenerated from their source sheet — write the source, or run `gitsheets-axi rollup <sheet>` to repair stale ones',
+    ]);
+  }
+
+  if (error instanceof TransactionError && error.code === 'id_generation_failed') {
+    return new AxiError(error.message, 'ID_GENERATION_FAILED', [
+      'Nothing was committed: run the same command again to draw another id, in a later minute if many records were created in this one',
     ]);
   }
 

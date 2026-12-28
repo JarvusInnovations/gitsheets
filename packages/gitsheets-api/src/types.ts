@@ -130,6 +130,11 @@ export interface ChangeFacts {
   exists: boolean;
   /** The sheet is a rollup sheet. */
   rollup: boolean;
+  /**
+   * Upsert: the generated ids this change was given, by field, when any. The
+   * plugin puts them in the record it hands to `write` or `submit`.
+   */
+  generated?: Record<string, string>;
 }
 
 export interface WriteInput {

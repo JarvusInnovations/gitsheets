@@ -988,6 +988,7 @@ function joinDeps(c) {
 
 // src/cli/git.ts
 import { execFileSync } from "node:child_process";
+import { basename as basename3, dirname } from "node:path";
 var UNIT = "";
 function recentlyDone(plansDir, doneSlugs, limit) {
   if (doneSlugs.length === 0 || limit <= 0) return [];
@@ -1043,6 +1044,172 @@ function recentlyDone(plansDir, doneSlugs, limit) {
     }
   }
   return results;
+}
+function historyAvailable(dir) {
+  try {
+    const out = execFileSync("git", ["rev-parse", "--is-inside-work-tree", "--is-shallow-repository"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const [inside, shallow] = out.trim().split("\n");
+    return inside === "true" && shallow === "false";
+  } catch {
+    return false;
+  }
+}
+function statusWhenAdded(file) {
+  let out;
+  try {
+    out = execFileSync(
+      "git",
+      ["log", "--follow", "--diff-filter=A", "-p", "-U0", "--no-color", `--format=${UNIT}%H`, "--", basename3(file)],
+      {
+        cwd: dirname(file),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 8 * 1024 * 1024
+      }
+    );
+  } catch {
+    return void 0;
+  }
+  const blocks = out.split(UNIT).filter((b) => b.trim() !== "");
+  const first = blocks[blocks.length - 1];
+  if (first === void 0) return void 0;
+  const m = first.match(/^\+status:[ \t]*["']?([^"'\s#]*)/m);
+  return m ? m[1] : null;
+}
+
+// src/cli/decisions.ts
+import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
+import { basename as basename4, dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
+var VALID_DECISION_STATUSES = ["proposed", "accepted", "superseded"];
+var FILENAME = /^(\d{4})-[a-z0-9][a-z0-9-]*$/;
+var FILLER = /reason not recorded/i;
+function refId(ref) {
+  const m = ref.match(/^(\d+)/);
+  return m ? m[1].padStart(4, "0") : ref;
+}
+function parseScalar2(block, key) {
+  const m = block.match(new RegExp(`^${key}:[ \\t]*(.*?)[ \\t]*$`, "m"));
+  if (!m) return null;
+  const value = m[1].replace(/^["']|["']$/g, "");
+  return value === "" || value === "null" || value === "~" ? null : value;
+}
+function parseListOrScalar(block, key) {
+  const list = parseList(block, key);
+  if (list.length > 0) return list;
+  const scalar = parseScalar2(block, key);
+  if (scalar === null || scalar === "[]") return [];
+  return [scalar];
+}
+function parseDecision(filePath) {
+  const fm = readFrontmatter(filePath);
+  if (fm === null) return null;
+  const slug = basename4(filePath, ".md");
+  const m = slug.match(/^(\d+)-/);
+  return {
+    id: m ? m[1] : "",
+    slug,
+    file: filePath,
+    status: parseScalar2(fm, "status") || "unknown",
+    date: parseScalar2(fm, "date"),
+    supersedes: parseListOrScalar(fm, "supersedes"),
+    supersededBy: parseScalar2(fm, "superseded_by"),
+    governs: parseList(fm, "governs")
+  };
+}
+function decisionsDirExists(dir) {
+  return existsSync2(dir) && statSync2(dir).isDirectory();
+}
+function decisionsDirFor(plansDir) {
+  return join2(dirname2(resolve2(plansDir)), "specs", "decisions");
+}
+function loadDecisions(dir, root = resolve2(dir, "..", "..")) {
+  const decisions = [];
+  const warnings = [];
+  if (!decisionsDirExists(dir)) return { decisions, warnings };
+  const entries = readdirSync2(dir).filter((n) => n.endsWith(".md")).filter((n) => n !== "README.md").filter((n) => !n.startsWith("_")).sort();
+  for (const name of entries) {
+    const decision = parseDecision(join2(dir, name));
+    if (decision === null) {
+      warnings.push(`${name}: no YAML frontmatter, skipping`);
+      continue;
+    }
+    if (!FILENAME.test(decision.slug)) {
+      warnings.push(`${decision.slug}: filename is not NNNN-slug.md (four digits, then a kebab-case slug)`);
+    }
+    if (!VALID_DECISION_STATUSES.includes(decision.status)) {
+      warnings.push(`${decision.slug}: unknown status "${decision.status}"`);
+    }
+    decisions.push(decision);
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of decisions) {
+    if (!d.id) continue;
+    const key = refId(d.id);
+    byId.set(key, [...byId.get(key) ?? [], d]);
+  }
+  for (const [id, group] of byId) {
+    if (group.length > 1) {
+      warnings.push(`decision id ${id} is used by ${group.length} records: ${group.map((d) => d.slug).join(", ")}`);
+    }
+  }
+  const find = (ref) => byId.get(refId(ref))?.[0];
+  for (const d of decisions) {
+    for (const path of d.governs) {
+      const file = path.split("#")[0];
+      if (!existsSync2(resolve2(root, file))) {
+        warnings.push(`${d.slug}: governs "${path}" which does not exist`);
+      }
+    }
+  }
+  for (const d of decisions) {
+    if (d.status === "superseded") {
+      if (!d.supersededBy) {
+        warnings.push(`${d.slug}: status: superseded with no superseded_by`);
+      } else {
+        const successor = find(d.supersededBy);
+        if (!successor) {
+          warnings.push(`${d.slug}: superseded_by "${d.supersededBy}" which has no record`);
+        } else if (!successor.supersedes.some((ref) => refId(ref) === refId(d.id))) {
+          warnings.push(`${d.slug}: superseded_by ${successor.slug}, whose supersedes does not point back`);
+        }
+      }
+    } else if (d.supersededBy) {
+      warnings.push(`${d.slug}: has superseded_by but status is "${d.status}", not superseded`);
+    }
+    for (const ref of d.supersedes) {
+      const old = find(ref);
+      if (!old) {
+        warnings.push(`${d.slug}: supersedes "${ref}" which has no record`);
+      } else if (old.status !== "superseded" && d.status === "accepted") {
+        warnings.push(`${d.slug}: supersedes ${old.slug}, which is still "${old.status}"`);
+      }
+    }
+  }
+  for (const d of decisions) {
+    if (FILLER.test(readFileSync2(d.file, "utf8"))) {
+      warnings.push(`${d.slug}: says "reason not recorded"; ask why the option lost, or there is no record`);
+    }
+  }
+  if (historyAvailable(dir)) {
+    for (const d of decisions) {
+      const added = statusWhenAdded(d.file);
+      const createdAs = added === void 0 ? d.status : added;
+      if (createdAs === "accepted") {
+        warnings.push(
+          `${d.slug}: created as accepted; a record starts proposed and is accepted after a person reviews it`
+        );
+      }
+    }
+  }
+  return { decisions, warnings };
+}
+function decisionsSummary(decisions) {
+  const count = (status2) => decisions.filter((d) => d.status === status2).length;
+  return `${count("accepted")} accepted \xB7 ${count("proposed")} proposed \xB7 ${count("superseded")} superseded`;
 }
 
 // src/cli/commands/home.ts
@@ -1110,13 +1277,19 @@ async function homeCommand(args) {
       )
     );
   }
-  if (a.warnings.length) {
-    blocks.push(renderLines("warnings", a.warnings));
+  const d = loadDecisions(decisionsDirFor(dir));
+  if (d.decisions.length) {
+    blocks.push(renderObject({ decisions: decisionsSummary(d.decisions) }));
+  }
+  const warnings = [...a.warnings, ...d.warnings];
+  if (warnings.length) {
+    blocks.push(renderLines("warnings", warnings));
   }
   blocks.push(
     renderHelp([
       `Run \`${cli} next\` for the full readiness breakdown`,
       `Run \`${cli} dag --fence\` to visualize the dependency graph`,
+      ...d.decisions.length || d.warnings.length ? [`Run \`${cli} decisions\` to list the decision records`] : [],
       `Run \`${cli} --help\` to see the full command list, or \`${cli} <command> --help\` for usage on any command`
     ])
   );
@@ -1344,31 +1517,228 @@ async function dagCommand(args) {
   return renderOutput2([diagram, renderLines("warnings", warnings)]);
 }
 
-// src/cli/commands/hook.ts
-import { readFileSync as readFileSync2, writeFileSync, mkdirSync, existsSync as existsSync2 } from "node:fs";
+// src/cli/commands/decisions.ts
+import { resolve as resolve3 } from "node:path";
+
+// src/cli/flags.ts
+var FLAG_START = /^--?[A-Za-z]/;
+function parseFlags(command, argv, spec) {
+  const valueFlags = spec.value ?? [];
+  const booleanFlags = spec.boolean ?? [];
+  const positionals = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (!FLAG_START.test(arg)) {
+      positionals.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const typed = eq === -1 ? arg : arg.slice(0, eq);
+    const name = typed.startsWith("--") ? typed.slice(2) : void 0;
+    const isValue = name !== void 0 && valueFlags.includes(name);
+    const isBoolean = name !== void 0 && booleanFlags.includes(name);
+    if (!isValue && !isBoolean) {
+      const hint = spec.deprecated?.[typed];
+      throw new AxiError(`Unknown flag \`${typed}\` for \`${command}\``, "VALIDATION_ERROR", [
+        hint ?? validFlagsLine(command, spec)
+      ]);
+    }
+    if (name in flags) {
+      throw new AxiError(`Flag --${name} was given more than once`, "VALIDATION_ERROR", [
+        validFlagsLine(command, spec)
+      ]);
+    }
+    if (isBoolean) {
+      if (eq !== -1) {
+        throw new AxiError(`Flag --${name} takes no value`, "VALIDATION_ERROR");
+      }
+      flags[name] = true;
+      continue;
+    }
+    let value;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+    } else {
+      const next = argv[i + 1];
+      if (next !== void 0 && !/^--[A-Za-z]/.test(next) && next !== "--") {
+        value = next;
+        i++;
+      }
+    }
+    if (value === void 0 || value === "") {
+      throw new AxiError(`Flag --${name} requires a value`, "VALIDATION_ERROR", [
+        validFlagsLine(command, spec)
+      ]);
+    }
+    flags[name] = value;
+  }
+  return { positionals, flags };
+}
+function validFlagsLine(command, spec) {
+  const all = [...(spec.value ?? []).map((f) => `--${f} <value>`), ...(spec.boolean ?? []).map((f) => `--${f}`)];
+  return `Valid flags for \`${command}\`: ${all.length ? all.join(", ") : "(none)"} (--help is always allowed)`;
+}
+function shellQuote(arg) {
+  if (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+// src/cli/commands/decisions.ts
+var COMMAND = "specops decisions";
+var FLAG_SPEC = { value: ["dir", "status"] };
+var DECISIONS_HELP = `usage: specops decisions [decisions-dir] [flags]
+
+Lists the decision records in specs/decisions/ and checks them. A decision
+record holds the reasoning behind a choice: the options weighed and why one won.
+The list is oldest first: id, slug, status, date, the specs it governs, and
+what it supersedes or was superseded by.
+
+Checks (reported under warnings):
+  every governs path exists
+  a superseded record names a successor that exists and whose supersedes
+    points back
+  record ids are unique
+  a record was not created as accepted (the status in the commit that added
+    it, following renames; an uncommitted file by its current status;
+    skipped outside git and in shallow clones)
+  a record does not say "reason not recorded"
+
+Warnings do not change the exit code.
+
+flags:
+  --dir <path>      decisions directory (default ./specs/decisions; also positional)
+  --status <status> list only proposed, accepted or superseded records
+  --help
+
+To read a record, open its file. See references/decisions-protocol.md.
+
+examples:
+  specops decisions
+  specops decisions --status accepted`;
+async function decisionsCommand(args) {
+  const { positionals, flags } = parseFlags(COMMAND, args, FLAG_SPEC);
+  if (positionals.length > 1) {
+    throw new AxiError(`Unexpected argument: ${positionals[1]}`, "VALIDATION_ERROR", [
+      `Run \`${cliInvocation()} decisions --help\` for usage`
+    ]);
+  }
+  const dirFlag = flags.dir;
+  const dir = resolve3(typeof dirFlag === "string" ? dirFlag : positionals[0] ?? "./specs/decisions");
+  const status2 = typeof flags.status === "string" ? flags.status : void 0;
+  if (status2 !== void 0 && !VALID_DECISION_STATUSES.includes(status2)) {
+    throw new AxiError(`Unknown status: ${status2}`, "VALIDATION_ERROR", [
+      `Valid statuses: ${VALID_DECISION_STATUSES.join(", ")}`
+    ]);
+  }
+  if (!decisionsDirExists(dir)) {
+    return renderOutput2([
+      renderObject({ decisions: `no decisions directory at ${collapseHome2(dir)}` }),
+      renderHelp([
+        "No records is a normal state. Write specs/decisions/0001-<slug>.md only when a discussion passes the three gates (see references/decisions-protocol.md)"
+      ])
+    ]);
+  }
+  const { decisions, warnings } = loadDecisions(dir);
+  if (decisions.length === 0 && warnings.length === 0) {
+    return renderOutput2([
+      renderObject({ decisions: `0 decision records in ${collapseHome2(dir)}` }),
+      renderHelp(["Records are named NNNN-slug.md (see references/decisions-protocol.md)"])
+    ]);
+  }
+  const shown = status2 ? decisions.filter((d) => d.status === status2) : decisions;
+  const blocks = [renderObject({ summary: decisionsSummary(decisions) })];
+  if (shown.length) {
+    blocks.push(
+      renderList(
+        "decisions",
+        shown.map((d) => ({
+          id: d.id,
+          slug: d.slug,
+          status: d.status,
+          date: d.date,
+          governs: d.governs.length ? d.governs.join("; ") : "none",
+          supersedes: d.supersedes.length ? d.supersedes.join("; ") : null,
+          superseded_by: d.supersededBy
+        }))
+      )
+    );
+  } else if (status2) {
+    blocks.push(renderObject({ decisions: `0 records with status ${status2}` }));
+  }
+  if (warnings.length) {
+    blocks.push(renderLines("warnings", warnings));
+  }
+  blocks.push(renderHelp(["To read a record, open its file under specs/decisions/"]));
+  return renderOutput2(blocks);
+}
+
+// src/cli/commands/setup.ts
+import { readFileSync as readFileSync3, writeFileSync, mkdirSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { dirname, join as join2, resolve as resolve2 } from "node:path";
+import { dirname as dirname3, join as join3, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { execSync } from "node:child_process";
-var HOOK_HELP = `usage: specops hook <install|uninstall> [--scope project|global] [--dir <path>]
-       specops hook status
+var SETUP_HELP = `usage: specops setup hooks           [--scope user|project] [--dir <path>]
+       specops setup hooks status    [--scope user|project] [--dir <path>]
+       specops setup hooks uninstall [--scope user|project] [--dir <path>]
 
 Manage the SessionStart hook that loads this repo's plans dashboard at the start
 of every agent session \u2014 so an agent sees what's ready / blocked from turn 1.
 
+Bare \`setup hooks\` installs the hook, or repairs it if it is stale. It is
+idempotent: a repeat that changes nothing leaves the settings file untouched.
+
 Default scope is project: the hook is written to <repo>/.claude/settings.json, so
 it only fires for sessions in that repo and reads its plans/ (sessions start at
 the repo root). --dir sets the repo root (default: the git repo root of the
-current directory). Use --scope global to install it in ~/.claude/settings.json
-for every session instead.
+current directory; never the bare current directory). Use --scope user to
+install it in ~/.claude/settings.json for every session instead.
 
-  hook install                              project hook for the current repo (default)
-  hook install --dir ../other-repo          project hook for another repo
-  hook install --scope global               hook for every session, any repo
-  hook uninstall [--scope project|global]   remove it (default scope project)
-  hook status                               report where the hook is installed`;
+  setup hooks                          project hook for the current repo (default)
+  setup hooks --dir ../other-repo      project hook for another repo
+  setup hooks --scope user             hook for every session, any repo
+  setup hooks status                   report where the hook is installed (both scopes)
+  setup hooks status --scope project   report one scope only
+  setup hooks uninstall                remove it (default scope project)
+`;
 var MARKER = "specops";
 var TIMEOUT_SECONDS = 10;
+var COMMAND2 = "setup hooks";
+var TOPICS = ["hooks"];
+var ACTIONS = ["status", "uninstall"];
+var SCOPES = ["user", "project"];
+var FLAG_SPEC2 = {
+  value: ["scope", "dir"],
+  deprecated: {
+    "--global": "--global is not a flag of this command; use --scope user",
+    "--user": "--user is not a flag of this command; use --scope user",
+    "--project": "--project is not a flag of this command; use --scope project (the default)"
+  }
+};
+function call(action, flags) {
+  const parts = [cliInvocation(), COMMAND2];
+  if (action) parts.push(action);
+  if (flags.scope) parts.push("--scope", shellQuote(flags.scope));
+  if (flags.dir) parts.push("--dir", shellQuote(flags.dir));
+  return parts.join(" ");
+}
+function usageLines() {
+  const cli = cliInvocation();
+  return [
+    `Usage: ${cli} setup hooks [--scope user|project] [--dir <path>]   (install or repair)`,
+    `Usage: ${cli} setup hooks status [--scope user|project] [--dir <path>]`,
+    `Usage: ${cli} setup hooks uninstall [--scope user|project] [--dir <path>]`
+  ];
+}
+function stringFlag(flags, name) {
+  const value = flags[name];
+  return typeof value === "string" ? value : void 0;
+}
 function gitRoot() {
   try {
     const root = execSync("git rev-parse --show-toplevel", {
@@ -1381,8 +1751,8 @@ function gitRoot() {
   }
 }
 function projectBase(flags) {
-  const dir = flags.dir;
-  if (typeof dir === "string" && dir) return resolve2(dir);
+  const dir = stringFlag(flags, "dir");
+  if (dir) return resolve4(dir);
   const root = gitRoot();
   if (root) return root;
   throw new AxiError(
@@ -1391,164 +1761,286 @@ function projectBase(flags) {
     ["Pass --dir <project-path>, or run from inside the target repo"]
   );
 }
-function resolveScope(flags) {
-  const scope = flags.scope;
-  if (scope === void 0) return "project";
-  if (scope !== "project" && scope !== "global") {
-    throw new AxiError("--scope must be project or global", "VALIDATION_ERROR", [
-      "specops hook install                 (project \u2014 the default)",
-      "specops hook install --scope global"
+function parseScope(flags, action) {
+  const scope = stringFlag(flags, "scope");
+  if (scope === void 0) return void 0;
+  if (scope === "global") {
+    throw new AxiError("--scope global is now --scope user", "VALIDATION_ERROR", [
+      `Run \`${call(action, { scope: "user", dir: stringFlag(flags, "dir") })}\``
+    ]);
+  }
+  if (!SCOPES.includes(scope)) {
+    throw new AxiError(`Unknown --scope value: ${scope}`, "VALIDATION_ERROR", [
+      `Valid --scope values: ${SCOPES.join(", ")} (default: project)`
     ]);
   }
   return scope;
 }
 function settingsPath(scope, flags) {
-  const base = scope === "global" ? homedir4() : projectBase(flags);
-  return join2(base, ".claude", "settings.json");
+  const base = scope === "user" ? homedir4() : projectBase(flags);
+  return join3(base, ".claude", "settings.json");
 }
 function shimPath() {
-  return join2(dirname(fileURLToPath2(import.meta.url)), "specops");
+  return join3(dirname3(fileURLToPath2(import.meta.url)), "specops");
 }
 var PROJECT_HOOK_COMMAND = '"${CLAUDE_PROJECT_DIR}/.claude/skills/specops/scripts/specops"';
 function hookCommand(scope) {
-  return scope === "global" ? JSON.stringify(shimPath()) : PROJECT_HOOK_COMMAND;
+  return scope === "user" ? JSON.stringify(shimPath()) : PROJECT_HOOK_COMMAND;
+}
+function isPlainObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readSettings(path) {
-  if (!existsSync2(path)) return {};
+  let raw;
   try {
-    const parsed = JSON.parse(readFileSync2(path, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    throw new AxiError(`Could not parse ${path}`, "CONFIG_INVALID", ["Fix or remove the malformed JSON file"]);
+    raw = readFileSync3(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return void 0;
+    throw new AxiError(`Could not read ${path}: ${messageOf(error)}`, "CONFIG_UNREADABLE", [
+      "Fix the file's permissions; it was left untouched"
+    ]);
   }
+  const invalid = (why) => new AxiError(`Could not parse ${path}: ${why}`, "CONFIG_INVALID", [
+    "Fix or remove the malformed JSON file; it was left untouched"
+  ]);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw invalid(messageOf(error));
+  }
+  if (!isPlainObject2(parsed)) throw invalid("expected a JSON object at the top level");
+  if (parsed.hooks !== void 0) {
+    if (!isPlainObject2(parsed.hooks)) throw invalid("`hooks` is not an object");
+    const groups = parsed.hooks.SessionStart;
+    if (groups !== void 0 && !(Array.isArray(groups) && groups.every(isPlainObject2))) {
+      throw invalid("`hooks.SessionStart` is not an array of hook groups");
+    }
+  }
+  return parsed;
 }
 function writeSettings(path, settings) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(settings, null, 2)}
+  try {
+    mkdirSync(dirname3(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(settings, null, 2)}
 `, "utf8");
+  } catch (error) {
+    throw new AxiError(`Could not write ${path}: ${messageOf(error)}`, "SETUP_FAILED", [
+      "Nothing was installed or removed; fix the path's permissions and re-run"
+    ]);
+  }
+}
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function isManaged(hook) {
+  return typeof hook.command === "string" && hook.command.includes(MARKER);
 }
 function managedCommand(settings) {
-  const groups = settings.hooks?.SessionStart;
-  if (!Array.isArray(groups)) return void 0;
-  for (const group of groups) {
-    for (const hook of group.hooks ?? []) {
-      if (typeof hook.command === "string" && hook.command.includes(MARKER)) return hook.command;
+  for (const group of settings.hooks?.SessionStart ?? []) {
+    if (!Array.isArray(group.hooks)) continue;
+    for (const hook of group.hooks) {
+      if (isManaged(hook)) return hook.command;
     }
   }
   return void 0;
 }
-async function hookCommand_(args) {
-  const verb = args[0];
-  const rest = args.slice(1);
-  switch (verb) {
-    case "install":
-      return install(rest);
-    case "uninstall":
-      return uninstall(rest);
+async function setupCommand(args) {
+  const { positionals, flags } = parseFlags(COMMAND2, args, FLAG_SPEC2);
+  const [topic, action, ...extra] = positionals;
+  const carried = { scope: stringFlag(flags, "scope"), dir: stringFlag(flags, "dir") };
+  if (topic !== "hooks") {
+    throw new AxiError(
+      topic === void 0 ? "Missing setup subcommand" : `Unknown setup subcommand: ${topic}`,
+      "VALIDATION_ERROR",
+      [`Valid setup subcommands: ${TOPICS.join(", ")}`, ...usageLines()]
+    );
+  }
+  if (action !== void 0 && !ACTIONS.includes(action)) {
+    if (action === "install" || action === "repair") {
+      throw new AxiError(
+        `\`setup hooks ${action}\` is not an action \u2014 bare \`setup hooks\` installs or repairs`,
+        "VALIDATION_ERROR",
+        [`Run \`${call(void 0, carried)}\``]
+      );
+    }
+    throw new AxiError(`Unknown setup hooks action: ${action}`, "VALIDATION_ERROR", [
+      `Valid actions: ${ACTIONS.join(", ")} (no action = install or repair)`,
+      ...usageLines()
+    ]);
+  }
+  if (extra.length > 0) {
+    throw new AxiError(
+      `Unexpected argument${extra.length > 1 ? "s" : ""}: ${extra.map(shellQuote).join(" ")}`,
+      "VALIDATION_ERROR",
+      [`\`setup hooks\` takes at most one action (${ACTIONS.join(", ")})`, ...usageLines()]
+    );
+  }
+  const scope = parseScope(flags, action);
+  switch (action) {
     case "status":
-      return status();
+      return status(scope, flags);
+    case "uninstall":
+      return uninstall(scope ?? "project", flags);
     default:
-      throw new AxiError(`Unknown hook subcommand: ${verb ?? "(none)"}`, "VALIDATION_ERROR", [
-        "Use: hook install [--scope] [--dir] | hook uninstall [--scope] | hook status"
-      ]);
+      return install(scope ?? "project", flags);
   }
 }
-function install(args) {
-  const { flags } = parseArgs(args);
-  const scope = resolveScope(flags);
+function install(scope, flags) {
   const path = settingsPath(scope, flags);
   const command = hookCommand(scope);
-  const settings = readSettings(path);
+  const settings = readSettings(path) ?? {};
   const [updated, changed] = computeSessionStartHookUpdate(settings, {
     marker: MARKER,
     command,
     timeoutSeconds: TIMEOUT_SECONDS
   });
-  if (changed) writeSettings(path, updated);
+  if (changed) {
+    writeSettings(path, updated);
+    const written = readSettings(path);
+    if (!written || managedCommand(written) !== command) {
+      throw new AxiError(`Hook was not found in ${path} after writing it`, "SETUP_FAILED", [
+        `Run \`${call("status", { scope, dir: stringFlag(flags, "dir") })}\` to inspect`
+      ]);
+    }
+  }
+  const dir = stringFlag(flags, "dir");
   return renderOutput2([
-    renderObject({ hook: changed ? "installed" : "already up to date", scope, file: path, runs: command }),
+    renderObject({ hook: changed ? "installed" : "already up to date (no-op)", scope, file: path, runs: command }),
     renderHelp([
-      "Every session in this scope opens with the plans dashboard",
-      `Run \`specops hook uninstall --scope ${scope}\` to remove it`
+      changed ? "Restart your agent session to load the hook \u2014 every session in this scope opens with the plans dashboard" : "Every session in this scope opens with the plans dashboard",
+      `Run \`${call("uninstall", { scope, dir })}\` to remove it`
     ])
   ]);
 }
-function uninstall(args) {
-  const { flags } = parseArgs(args);
-  const scope = resolveScope(flags);
+function uninstall(scope, flags) {
   const path = settingsPath(scope, flags);
-  if (!existsSync2(path)) {
+  const settings = readSettings(path);
+  if (!settings) {
     return renderObject({ hook: "not installed (no-op)", scope, file: path });
   }
-  const settings = readSettings(path);
   const groups = settings.hooks?.SessionStart;
   let removed = 0;
   if (Array.isArray(groups)) {
     for (const group of groups) {
-      const before = group.hooks?.length ?? 0;
-      if (group.hooks) {
-        group.hooks = group.hooks.filter(
-          (h) => !(typeof h.command === "string" && h.command.includes(MARKER))
-        );
-      }
-      removed += before - (group.hooks?.length ?? 0);
+      if (!Array.isArray(group.hooks)) continue;
+      const before = group.hooks.length;
+      group.hooks = group.hooks.filter((h) => !isManaged(h));
+      removed += before - group.hooks.length;
     }
-    settings.hooks.SessionStart = groups.filter((g) => (g.hooks?.length ?? 0) > 0);
+    if (removed > 0) {
+      settings.hooks.SessionStart = groups.filter((g) => !Array.isArray(g.hooks) || g.hooks.length > 0);
+    }
   }
   if (removed > 0) writeSettings(path, settings);
   return renderObject({ hook: removed > 0 ? "removed" : "not installed (no-op)", scope, file: path });
 }
-function status() {
+function status(scope, flags) {
   const describe = (path) => {
-    const command = existsSync2(path) ? managedCommand(readSettings(path)) : void 0;
+    const settings = readSettings(path);
+    const command = settings ? managedCommand(settings) : void 0;
     return command ? { installed: "yes", runs: command } : { installed: "no" };
   };
-  const globalPath = join2(homedir4(), ".claude", "settings.json");
-  const rows = [{ scope: "global", file: globalPath, ...describe(globalPath) }];
-  const root = gitRoot();
-  if (root) {
-    const projectPath = join2(root, ".claude", "settings.json");
+  const rows = [];
+  if (scope === void 0 || scope === "user") {
+    const userPath = settingsPath("user", flags);
+    rows.push({ scope: "user", file: userPath, ...describe(userPath) });
+  }
+  if (scope === "project") {
+    const projectPath = settingsPath("project", flags);
     rows.push({ scope: "project", file: projectPath, ...describe(projectPath) });
-  } else {
-    rows.push({ scope: "project", file: "(cwd is not a git repo \u2014 pass --dir)", installed: "n/a" });
+  } else if (scope === void 0) {
+    const dir = stringFlag(flags, "dir");
+    const root = dir ? resolve4(dir) : gitRoot();
+    if (root) {
+      const projectPath = join3(root, ".claude", "settings.json");
+      rows.push({ scope: "project", file: projectPath, ...describe(projectPath) });
+    } else {
+      rows.push({ scope: "project", file: "(cwd is not a git repo \u2014 pass --dir)", installed: "n/a" });
+    }
   }
   return renderOutput2([
     renderObject({ hooks: rows }),
-    renderHelp(["Run `specops hook install` to load this repo's plans dashboard each session"])
+    renderHelp(
+      rows.some((row) => row.installed === "yes") ? [] : [`Run \`${call(void 0, {})}\` to load this repo's plans dashboard each session`]
+    )
+  ]);
+}
+var RETIRED_VERBS = {
+  install: "setup hooks",
+  status: "setup hooks status",
+  uninstall: "setup hooks uninstall"
+};
+async function retiredHookCommand(args) {
+  const cli = cliInvocation();
+  const verbIndex = args.findIndex((a) => !a.startsWith("-"));
+  const verb = verbIndex === -1 ? void 0 : args[verbIndex];
+  const replacement = verb === void 0 ? void 0 : RETIRED_VERBS[verb];
+  if (!replacement) {
+    throw new AxiError("`hook` is now `setup hooks`", "VALIDATION_ERROR", [
+      `Run \`${cli} setup hooks\` to install or repair (was \`hook install\`)`,
+      `Run \`${cli} setup hooks status\` (was \`hook status\`)`,
+      `Run \`${cli} setup hooks uninstall\` (was \`hook uninstall\`)`
+    ]);
+  }
+  const rest = args.filter((_, i) => i !== verbIndex);
+  const carried = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--scope=global") {
+      carried.push("--scope", "user");
+    } else if (arg === "--scope" && rest[i + 1] === "global") {
+      carried.push("--scope", "user");
+      i++;
+    } else {
+      carried.push(shellQuote(arg));
+    }
+  }
+  throw new AxiError(`\`hook ${verb}\` is now \`${replacement}\``, "VALIDATION_ERROR", [
+    `Run \`${[cli, replacement, ...carried].join(" ")}\``
   ]);
 }
 
 // src/cli/cli.ts
-var VERSION = true ? "v1.1.2" : "dev";
+var VERSION = true ? "v1.7.0-16-g0cb09bf" : "dev";
 var TOP_HELP = `usage: specops [command] [args] [flags]
 
 commands:
   (none)=home dashboard for the current repo's plans
   next        plans ordered by readiness (ready / awaiting / blocked)
   dag         Mermaid graph of the plans DAG
-  hook        manage the SessionStart plans-dashboard hook
+  decisions   list and check the decision records in specs/decisions/
+  setup hooks install / repair, report, or remove the SessionStart plans-dashboard hook
 
 flags: --help, -v/--version, --dir <path> (plans dir; default ./plans)
 
 specops reads the plans/ directory of the current repo. It is a thin determinism
 layer over a files-first workflow \u2014 it computes readiness, ordering, the DAG, and
 hygiene warnings across all plan files; to read a single plan, open its file.
+It also checks the decision records in specs/decisions/ (ids, governs paths,
+supersession links, records created as accepted, "reason not recorded").
 
 examples:
   specops
   specops next --include-in-progress
   specops dag --fence --direction LR
-  specops hook install
+  specops decisions
+  specops setup hooks
 `;
 var COMMAND_HELP = {
   next: NEXT_HELP,
   dag: DAG_HELP,
-  hook: HOOK_HELP
+  decisions: DECISIONS_HELP,
+  setup: SETUP_HELP
+  // No entry for the retired `hook`: `hook … --help` must fail with the redirect too.
 };
 var COMMANDS = {
   next: nextCommand,
   dag: dagCommand,
-  hook: hookCommand_
+  decisions: decisionsCommand,
+  setup: setupCommand,
+  // Retired: renamed to `setup hooks`. Kept registered so it fails with a redirect.
+  hook: retiredHookCommand
 };
 async function main(argv) {
   await runAxiCli({
@@ -1559,7 +2051,7 @@ async function main(argv) {
     home: homeCommand,
     commands: COMMANDS,
     getCommandHelp: (command) => COMMAND_HELP[command]
-    // Hooks are managed explicitly via the `hook` command. The SDK's auto-install
+    // Hooks are managed explicitly via the `setup hooks` command. The SDK's auto-install
     // is a no-op for a `.mjs`-named bundle (it only infers from `dist/bin/<name>.js`
     // or an extension-less binary), so no `hooks: false` is needed here.
   });

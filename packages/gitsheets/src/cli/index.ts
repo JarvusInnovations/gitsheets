@@ -77,6 +77,33 @@ interface CommitArgs extends GlobalArgs {
 
 type HeadArgs = GlobalArgs;
 
+interface ReconcileArgs extends GlobalArgs {
+  sources: string[];
+  allowUnresolved: boolean;
+}
+
+interface SourcesArgs extends GlobalArgs {
+  check: boolean;
+  resolve: boolean;
+}
+
+interface MigrateReferencesArgs extends GlobalArgs {
+  sheet: string;
+  config: string;
+}
+
+interface FollowArgs extends GlobalArgs {
+  sheet: string;
+  path: string;
+  field: string;
+  format?: string;
+}
+
+interface UsageArgs extends GlobalArgs {
+  target: string;
+  json: boolean;
+}
+
 interface PushArgs extends GlobalArgs {
   remote: string;
   to?: string;
@@ -891,6 +918,8 @@ async function runMigrateConfig(argv: MigrateConfigArgs): Promise<void> {
     if (cfg['sort'] !== undefined) remainingField['sort'] = cfg['sort'];
     // A reference is a store-level rule, not shape: it stays on the field (behaviors/references.md).
     if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
+    // So is a generated id (behaviors/generated-ids.md).
+    if (cfg['generate'] !== undefined) remainingField['generate'] = cfg['generate'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       process.stderr.write(
         `gitsheets: warning — ${name}.trueValues/falseValues moved out of validation (use a CSV-ingest helper)\n`,
@@ -1113,7 +1142,7 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
 
 /**
  * `gitsheets check <sheet> <file>` — verify a single record file in the
- * working tree is parseable, schema-valid, and in canonical form. Pass
+ * working tree is parseable, valid, and in canonical form. Pass
  * `--fix` to also rewrite the file in canonical form when it isn't.
  *
  * Two use cases:
@@ -1127,13 +1156,13 @@ async function runMergeDriver(argv: MergeDriverArgs): Promise<void> {
  * Exit codes:
  * - `0` — file is canonical and valid (or `--fix` rewrote it successfully)
  * - `1` — file is parseable + valid but not canonical (without `--fix`)
- * - `22` — `ValidationError` (record fails schema)
+ * - `22` — `ValidationError` (record fails the schema or a check)
  * - `64` — `ConfigError` (file failed to parse as the sheet's format)
  *
  * Works against the working tree only. Never commits.
  */
 async function runCheck(argv: CheckArgs): Promise<void> {
-  const { repo, sheet } = await loadRepoAndSheet(argv);
+  const { sheet } = await loadRepoAndSheet(argv);
   if (argv.file === undefined) {
     if (argv.fix) throw new CliUsageError('check --fix needs a file: the whole-sheet check writes nothing');
     await runCheckSheet(argv.sheet, sheet);
@@ -1171,18 +1200,11 @@ async function runCheck(argv: CheckArgs): Promise<void> {
     );
   }
 
-  // Validate the parsed record through the sheet's schema (and any registered
-  // Standard Schema validator). Throws ValidationError on failure — the CLI
-  // error handler maps it to exit 22.
-  const { validateRecord } = await import('../validation.js');
-  const validated = await validateRecord({
-    record: { ...record },
-    schema: config.schema,
-    schemaSourcePath: `.gitsheets/${argv.sheet}.toml`,
-    // The sheet config's tree, so the schema's file `$ref`s resolve
-    // (specs/behaviors/validation.md "Schema files").
-    schemaSource: { gitDir: repo.gitDir, treeRef: readRef(argv, repo), configPath: sheet.configPath },
-  });
+  // Validate the parsed record against everything the sheet declares (its
+  // effective schema, contracts included, and its checks), on the tree its
+  // config was read from. Throws ValidationError on failure — the CLI error
+  // handler maps it to exit 22.
+  const validated = await sheet.validateRecord(record);
 
   // Normalize the record (deep key sort + per-field array sort rules) and
   // re-serialize via the sheet's format. For markdown sheets the body also
@@ -1212,7 +1234,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
 
 /**
  * `gitsheets check <sheet>` (no file) — every committed record of the sheet
- * (at `--ref` when given) against its schema and its references, through
+ * (at `--ref` when given) against its schema, checks and references, through
  * `sheet.checkRecords()`. One line per issue on stdout; exit 22 when any.
  * See specs/api/cli.md and specs/behaviors/references.md.
  */
@@ -1338,6 +1360,117 @@ async function runHead(argv: HeadArgs): Promise<void> {
   process.stdout.write(`${JSON.stringify(info, null, 2)}\n`);
 }
 
+/**
+ * `git sheet reconcile <source>[=<commit-ish>]...` — a reconcile commit
+ * through `repo.reconcile` (specs/api/cli.md, specs/behaviors/sources.md). A
+ * bare name moves to the declared ref's commit; `name=<rev>` reconciles to an
+ * explicit commit the declared ref reaches, or declares an undeclared source
+ * with that full ref.
+ */
+async function runReconcile(argv: ReconcileArgs): Promise<void> {
+  const sources: Record<string, string | null> = {};
+  for (const item of argv.sources) {
+    const eq = item.indexOf('=');
+    if (eq === 0 || eq === item.length - 1) throw new CliUsageError(`reconcile expects <source> or <source>=<commit-ish>, got ${item}`);
+    const name = eq === -1 ? item : item.slice(0, eq);
+    if (name in sources) throw new CliUsageError(`reconcile: source ${name} given twice`);
+    sources[name] = eq === -1 ? null : item.slice(eq + 1);
+  }
+  const repo = await openCliRepo(argv);
+  const { message: _m, ...txOpts } = buildTxOpts(argv, '');
+  const opts: Parameters<typeof repo.reconcile>[1] = {
+    ...txOpts,
+    ...(argv.message !== undefined ? { message: argv.message } : {}),
+    ...(argv.allowUnresolved ? { allowUnresolved: true } : {}),
+  };
+  const result = await repo.reconcile(sources, opts);
+  for (const i of result.issues) {
+    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${i.record}: ${i.path.join('.')}: ${i.message}\n`);
+  }
+  for (const r of result.reconciled) process.stderr.write(`gitsheets reconcile: ${r.source} ${r.commit}\n`);
+  process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
+}
+
+/** `git sheet sources [--check]` — list the declared sources, or check a commit. */
+async function runSources(argv: SourcesArgs): Promise<void> {
+  const repo = await openCliRepo(argv);
+  const refOpt = argv.ref !== undefined ? { ref: argv.ref } : {};
+  if (!argv.check) {
+    for (const s of await repo.sources({ ...refOpt, resolve: argv.resolve })) {
+      const at = s.commit ?? (argv.resolve ? 'unreconciled' : '-');
+      process.stdout.write(`${s.name} ${s.ref} ${at}${s.description ? ` ${s.description}` : ''}\n`);
+    }
+    return;
+  }
+  const report = await repo.checkSources(refOpt);
+  for (const p of report.problems) process.stdout.write(`${p.source}: ${p.code}: ${p.message}\n`);
+  if (report.problems.length > 0) {
+    throw new ValidationError('validation_failed', `sources: ${report.problems.length} problem(s) at ${report.commit}`, { issues: [] });
+  }
+}
+
+/**
+ * `git sheet migrate-references <sheet> <config-file>` — write the sheet's
+ * new config and rewrite every record's references into the new
+ * declaration's canonical form, in one commit
+ * (specs/behaviors/references.md "Changing a declaration").
+ */
+async function runMigrateReferences(argv: MigrateReferencesArgs): Promise<void> {
+  const text = await readFile(argv.config, 'utf8');
+  const repo = await openCliRepo(argv);
+  const txOpts = buildTxOpts(argv, argv.message ?? `Change the ${argv.sheet} declaration and migrate its references`);
+  let rewritten: string[] = [];
+  const result = await repo.transact(txOpts, async (tx) => {
+    const configPath = tx.sheet(argv.sheet, argv.prefix ? { prefix: argv.prefix } : {}).configPath;
+    tx.writeFile(configPath, text);
+    rewritten = await tx.sheet(argv.sheet, argv.prefix ? { prefix: argv.prefix } : {}).migrateReferences();
+  });
+  for (const r of rewritten) process.stderr.write(`gitsheets migrate-references: rewrote ${argv.sheet}/${r}\n`);
+  process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
+}
+
+/** `git sheet follow <sheet> <path> <field>` — read through a reference. */
+async function runFollow(argv: FollowArgs): Promise<void> {
+  const { sheet } = await loadRepoAndSheet(argv);
+  const target = argv.path.replace(/\.(toml|md|mdx)$/, '');
+  const followed = await sheet.follow(target, argv.field);
+  const format = argv.format ?? 'json';
+  let unresolved = 0;
+  for (const f of followed) {
+    if (f.record === null) unresolved += 1;
+    if (format === 'toml') {
+      const label = `${f.target.source !== null ? `${f.target.source}:` : ''}${f.target.sheet}/${f.target.key}`;
+      process.stdout.write(`# ${label}${f.record === null ? ` (unresolved: ${f.problem ?? ''})` : ''}\n`);
+      if (f.record !== null) process.stdout.write(stringifyRecord_text(f.record, 'toml'));
+    } else {
+      process.stdout.write(`${JSON.stringify(f)}\n`);
+    }
+  }
+  if (unresolved > 0) {
+    throw new ValidationError('reference_unresolved', `follow: ${unresolved} reference(s) did not resolve`, { issues: [] });
+  }
+}
+
+/** `git sheet usage <[source:]sheet>` — who refers to each record of a target sheet. */
+async function runUsage(argv: UsageArgs): Promise<void> {
+  const repo = await openCliRepo(argv);
+  const colon = argv.target.indexOf(':');
+  const target =
+    colon === -1 ? { sheet: argv.target } : { source: argv.target.slice(0, colon), sheet: argv.target.slice(colon + 1) };
+  const u = await repo.referenceUsage(target, argv.ref !== undefined ? { ref: argv.ref } : {});
+  if (argv.json) {
+    process.stdout.write(`${JSON.stringify(u)}\n`);
+    return;
+  }
+  process.stdout.write(
+    `total ${u.total} unreferenced ${u.unreferenced.length} once ${u.once.length} multiple ${u.multiple.length}\n`,
+  );
+  for (const k of u.unreferenced) process.stdout.write(`unreferenced ${k}\n`);
+  for (const m of u.multiple) {
+    process.stdout.write(`multiple ${m.key} ${m.by.map((h) => `${h.sheet}/${h.record}`).join(',')}\n`);
+  }
+}
+
 async function runPush(argv: PushArgs): Promise<void> {
   const repo = await openCliRepo(argv);
   const opts: { remote: string; to?: string } = { remote: argv.remote };
@@ -1446,6 +1579,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
         ['also-parent', ['alsoParent', 'also-parent']],
         ['replace', ['replace']],
         ['allow-empty', ['allowEmpty', 'allow-empty']],
+        ['allow-unresolved', ['allowUnresolved', 'allow-unresolved']],
       ] as const) {
         if (!onCommandLine(flag)) for (const k of keys) delete a[k];
       }
@@ -1610,7 +1744,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     )
     .command<CheckArgs>(
       'check <sheet> [file]',
-      'Verify a working-tree record file is parseable, valid, and canonical (--fix rewrites it); with no file, check every committed record\'s schema and references.',
+      'Verify a working-tree record file is parseable, valid, and canonical (--fix rewrites it); with no file, check every committed record\'s schema, checks and references.',
       (y) =>
         y
           .positional('sheet', { type: 'string', demandOption: true })
@@ -1715,6 +1849,69 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
             describe: 'Commit even though no record changes',
           }),
       runCommit,
+    )
+    .command<ReconcileArgs>(
+      'reconcile <sources..>',
+      'Reconcile named sources: <source>... moves each to the commit its declared ref names now; <source>=<commit-ish> to a commit that ref reaches (or declares an undeclared source with that full ref). One commit: each source commit an extra parent with a Reconciled trailer (see specs/behaviors/sources.md)',
+      (y) =>
+        y
+          .positional('sources', { type: 'string', array: true, demandOption: true })
+          .option('allow-unresolved', {
+            type: 'boolean',
+            default: false,
+            describe: 'Commit even when moving a source loses records that working records still reference (they are listed on stderr)',
+          }),
+      runReconcile,
+    )
+    .command<SourcesArgs>(
+      'sources',
+      'List the named sources declared at --ref (default: the default branch) with their declared ref and the commit each stands at; --check verifies the commit\'s Reconciled trailers and parents',
+      (y) =>
+        y
+          .option('check', {
+            type: 'boolean',
+            default: false,
+            describe: 'Check the commit instead of listing; exit 22 on any problem',
+          })
+          .option('resolve', {
+            type: 'boolean',
+            default: true,
+            describe: 'Read history for the commit each source stands at (--no-resolve: declarations only, for a shallow clone)',
+          }),
+      runSources,
+    )
+    .command<MigrateReferencesArgs>(
+      'migrate-references <sheet> <config>',
+      'Write <config> as the sheet\'s config and rewrite its records\' references into the new declaration\'s canonical form, in one commit (see specs/behaviors/references.md)',
+      (y) =>
+        y
+          .positional('sheet', { type: 'string', demandOption: true })
+          .positional('config', { type: 'string', demandOption: true, describe: 'Path of the new sheet config file' }),
+      runMigrateReferences,
+    )
+    .command<FollowArgs>(
+      'follow <sheet> <path> <field>',
+      'Read through the references a record holds in <field> to the records they name (local or in a named source)',
+      (y) =>
+        y
+          .positional('sheet', { type: 'string', demandOption: true })
+          .positional('path', { type: 'string', demandOption: true })
+          .positional('field', { type: 'string', demandOption: true })
+          .option('format', {
+            type: 'string',
+            choices: ['json', 'toml'] as const,
+            describe: 'Output: one JSON line per reference (default), or each target record as TOML',
+          }),
+      runFollow,
+    )
+    .command<UsageArgs>(
+      'usage <target>',
+      'Which records of a target sheet (<sheet> or <source>:<sheet>) the working records reference: unreferenced, once, or more than once',
+      (y) =>
+        y
+          .positional('target', { type: 'string', demandOption: true })
+          .option('json', { type: 'boolean', default: false, describe: 'Print the whole usage object as JSON' }),
+      runUsage,
     )
     .command<HeadArgs>(
       'head',

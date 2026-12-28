@@ -99,11 +99,38 @@ Returns `Promise<T>` — the record with canonical normalization applied (sorted
 
 It runs the core's normalization — the same code the write path applies — on the record as marshalled into the core, and returns the core's value marshalled back. So the result is exactly the value an upsert would serialize: array order (`sort = true` by the pinned ICU collator, directives and raw-JS comparators in the core engine) and key order match the committed bytes. Marshalling applies both ways ([normalization.md § Normalization runs on the marshalled record](../behaviors/normalization.md#normalization-runs-on-the-marshalled-record)): the result is a fresh plain object, `null` / `undefined` keys are absent from it, and a record the core cannot represent — including a `null` / `undefined` record itself — throws `ValidationError` (`validation_failed`, no issues) naming the marshal failure. A raw-JS comparator that throws is `ConfigError` (`config_invalid`) naming the field, as on write.
 
-### `sheet.checkRecords()`
+### `sheet.validateRecord(record)`
 
-Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target` and `value` ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
+Returns `Promise<T>` — the record, after every validation layer this sheet has, without writing: the effective JSON Schema (contracts included), the [checks](../behaviors/checks.md) (contracts' and own), then the sheet's Standard Schema validator, whose transform is what comes back. Throws `ValidationError` (`validation_failed`) with the failing layer's issues. The config is read at the sheet's read snapshot (a transaction-bound sheet: the transaction's tree).
+
+The record is taken as given: [generated ids](../behaviors/generated-ids.md) are not filled, the path is not rendered, references are not resolved and unique indexes are not consulted. For "what would this write do", use `willChange`. It backs `check <sheet> <file>` in both CLIs. The exported `validateRecord({ record, schema, … })` helper is for a schema in hand with no sheet ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)).
+
+### `sheet.checkRecords(opts?)`
+
+Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), each record the schema passes is run through the sheet's effective [checks](../behaviors/checks.md) (issues with `source: 'check'`), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target`, `value`, and `targetSource` for a reference into a [source](../behaviors/sources.md) ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
+
+`opts.references: false` (default `true`) leaves the references out, so nothing outside the sheet is read and no source history is needed. `contracts verify` uses it: a contract says nothing about references.
 
 It never throws for a bad record: a record that fails to parse is an issue at path `[]` with `code: 'parse'`. It throws for a bad definition (`ConfigError`, `ContractError`) as opening the sheet would. The consumer validator (Standard Schema) does not run: the check covers what the repository itself declares. This is the adoption path for references on existing data ([behaviors/references.md § Whole-sheet check](../behaviors/references.md#whole-sheet-check)); it backs `check <sheet>` in both CLIs and `check_records` in Python.
+
+### `sheet.follow(path, field)`
+
+Returns `Promise<FollowedReference[]>`: every reference the record at `path` holds in `field`, resolved in order to the record it names ([behaviors/references.md § Reading through a reference](../behaviors/references.md#reading-through-a-reference)). Local and source-qualified references read alike; a source-qualified one is read from the commit the source stands at for the sheet's snapshot (its nearest reconcile), which needs that history ([behaviors/sources.md § Shallow clones](../behaviors/sources.md#shallow-clones)). `target` is always the full `{ source, sheet, key }`, whatever form the record stores.
+
+### `sheet.migrateReferences()`
+
+Returns `Promise<string[]>`. On a transaction-bound sheet only (`TypeError` otherwise): rewrites the references of every record whose stored form the sheet's config change in this transaction left behind, reading each value with the previous declaration (from the first parent's config) and writing it as the new declaration stores that target; returns the record paths rewritten. Write the new config in the same transaction first ([behaviors/references.md § Changing a declaration](../behaviors/references.md#changing-a-declaration)).
+
+```typescript
+interface FollowedReference {
+  path: string[];                                         // [field] or [field, index]
+  target: { source: string | null; sheet: string; key: string };
+  record: Record<string, unknown> | null;                 // the target record, or null when unresolved
+  problem?: string;                                       // why it did not resolve
+}
+```
+
+A `field` the sheet does not declare as a reference is `ConfigError` (`config_invalid`); a `path` with no record is `NotFoundError` (`record_not_found`). An absent field returns `[]`.
 
 ### `sheet.geometry()`
 
@@ -130,23 +157,26 @@ All write methods stage to the current transaction's tree (or, in permissive mod
 ### `sheet.upsert(record, opts?)`
 
 ```typescript
-const { blob, path } = await sheet.upsert({
+const { blob, path, record } = await sheet.upsert({
   slug: 'janedoe',
   email: 'jane@x.org',
   fullName: 'Jane Doe',
 });
 ```
 
-- Validates the record (JSON Schema + optional Standard Schema; see [behaviors/validation.md](../behaviors/validation.md))
+- On a create, fills every missing field that declares [`generate`](../behaviors/generated-ids.md)
+- Validates the record (JSON Schema, [checks](../behaviors/checks.md), optional Standard Schema; see [behaviors/validation.md](../behaviors/validation.md))
 - Applies canonical normalization
 - Renders the record's path from the template
 - If the record was loaded from disk (has the `Symbol.for('gitsheets-path')` annotation) and the new rendered path differs, the old path's file is deleted and its attachment directory moves to the new path (rename semantics — see [behaviors/attachments.md](../behaviors/attachments.md#move-on-record-rename))
 - Serializes through the configured sheet format (TOML by default, markdown/mdx for content-typed sheets — see [behaviors/content-types.md](../behaviors/content-types.md)) and writes the blob
-- Returns the staged blob + its path
+- Returns the staged blob, its path, and `record`: the full record as written (canonical normalization applied, generated values included), carrying the same path annotation a query result does, so passing it back to `upsert` is an update. On a content-typed sheet its body is the body as given, before the formatter runs
 
 `opts.allowMissingBody?: boolean` — content-typed sheets only. Permits an upsert whose record omits the configured body field (absent or `undefined`); without it, a missing body throws `TypeError` so a body-less upsert can't silently erase on-disk content. An explicit `null` body needs no opt-in: it is written as an empty body. See [behaviors/content-types.md](../behaviors/content-types.md#upsert-with-a-body-less-record).
 
-Throws `ValidationError` on invalid input. Throws `PathTemplateError` if the template can't render against the record. A reference that does not resolve ([behaviors/references.md](../behaviors/references.md)) is found at commit, not here: in permissive mode the auto-transaction's commit throws `ValidationError` (`reference_unresolved`); inside `repo.transact`, the transaction's commit does.
+For a typed sheet whose `T` requires the generated field, pass the empty string: it counts as missing.
+
+Throws `ValidationError` on invalid input. Throws `TransactionError` (`id_generation_failed`) when no free generated id could be found. Throws `PathTemplateError` if the template can't render against the record. A reference that does not resolve ([behaviors/references.md](../behaviors/references.md)) is found at commit, not here: in permissive mode the auto-transaction's commit throws `ValidationError` (`reference_unresolved`); inside `repo.transact`, the transaction's commit does.
 
 ### `sheet.willChange(record, opts?)`
 
@@ -162,7 +192,8 @@ if (changed) {
 }
 ```
 
-- Runs the same pipeline as `upsert` (body-presence guard, JSON Schema + Standard Schema validation, canonical normalization, path rendering, unique-index conflict check, format serialization) — throws the same errors `upsert` would on the same input.
+- Runs the same pipeline as `upsert` (body-presence guard, JSON Schema, checks and Standard Schema validation, canonical normalization, path rendering, unique-index conflict check, format serialization) — throws the same errors `upsert` would on the same input.
+- The one step it leaves out is [generation](../behaviors/generated-ids.md#operations-that-do-not-generate): a record that lacks a generated field is taken as given, so it fails if the schema or the path needs the field. Preflight a create through `generateFields` first.
 - Compares the serialized bytes to the existing blob at the rendered path.
 - Returns `{ changed, path, currentBlobHash, nextText }`:
   - `changed: boolean` — `true` if the bytes differ, `false` for a logical no-op.
@@ -195,6 +226,22 @@ for (const [i, r] of results.entries()) {
 
 The agent-facing CLI's bulk `upsert` and `normalize` preflight through it, so a batch costs one tree read rather than one transaction and one `git` process per record.
 
+### `sheet.generateFields(records)`
+
+```typescript
+const [{ record, generated }] = await sheet.generateFields([{ title: 'Buy paint' }]);
+// record    → { title: 'Buy paint', id: '3q1rkm8f' }
+// generated → { id: '3q1rkm8f' }
+```
+
+The [generated values](../behaviors/generated-ids.md) a create of each record would get, without writing: one `{ record, generated }` per input, in order. `record` is a copy with the values filled; `generated` holds just those values, and is empty for a record that already has them, that would not be a create, or on a sheet that declares none.
+
+- The paths the filled records render to are clear of the sheet's read snapshot (a transaction-bound sheet: the transaction's tree) and of each other.
+- Nothing is reserved. `upsert` recognizes a record filled here (by a symbol annotation, which a spread keeps and JSON does not) and refuses it with `id_generation_failed` if its path has been taken since, instead of overwriting.
+- Records are not validated. One whose path cannot be rendered even with its id is returned filled; the write reports why.
+
+For a preflight that needs the id or path before the write. A plain `upsert` needs none of this.
+
 ### `sheet.delete(recordOrPath)`
 
 ```typescript
@@ -224,7 +271,7 @@ Steps:
 3. Validate the merged record (same pipeline as `upsert`).
 4. `upsert` the result.
 
-Returns `Promise<{ blob, path }>` matching `upsert`.
+Returns `Promise<{ blob, path, record }>` matching `upsert`.
 
 ### `sheet.clear()`
 
@@ -371,6 +418,8 @@ See [api/errors.md](errors.md). Common: `ValidationError`, `NotFoundError`, `Pat
 - [api/errors.md](errors.md)
 - [behaviors/path-templates.md](../behaviors/path-templates.md)
 - [behaviors/validation.md](../behaviors/validation.md)
+- [behaviors/checks.md](../behaviors/checks.md)
+- [behaviors/generated-ids.md](../behaviors/generated-ids.md)
 - [behaviors/normalization.md](../behaviors/normalization.md)
 - [behaviors/transactions.md](../behaviors/transactions.md)
 - [behaviors/freshness.md](../behaviors/freshness.md)

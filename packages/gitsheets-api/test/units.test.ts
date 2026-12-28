@@ -152,6 +152,9 @@ describe('schemas', () => {
         ['tags', null],
       ]),
     );
+    // A contract's record checks are no JSON Schema keyword: the published schema leaves them out.
+    const checked = { ...contract, checks: [{ name: 'c', expr: 'true' }] };
+    expect(composeSchema(own, [{ name: 'example.org/things/v1', doc: checked }])).toEqual(composed);
     const onlyContract = composeSchema(null, [{ name: 'example.org/things/v1', doc: contract }]) as any;
     expect([...schemaFields(onlyContract)!.keys()].sort()).toEqual(['kind', 'lat', 'tags']);
     expect(composeSchema(null, [])).toBeNull();

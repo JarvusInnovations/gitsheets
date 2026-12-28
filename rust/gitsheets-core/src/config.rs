@@ -11,7 +11,9 @@
 //! to the `ConfigError` taxonomy ([`Error::ConfigMissing`] /
 //! [`Error::ConfigInvalid`]) — never a record error.
 
+use crate::checks::{parse_checks, CheckDef};
 use crate::error::{Error, Result};
+use crate::generate::GenerateKind;
 use crate::value::Value;
 use indexmap::IndexMap;
 
@@ -38,23 +40,72 @@ pub enum SortDir {
 }
 
 /// Per-field configuration (`[gitsheet.fields.<name>]`): the per-field rules
-/// that are not record shape — `sort` (normalization) and `reference`
-/// (`specs/behaviors/references.md`).
+/// that are not record shape — `sort` (normalization), `reference`
+/// (`specs/behaviors/references.md`) and `generate`
+/// (`specs/behaviors/generated-ids.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldConfig {
     pub sort: Option<SortRule>,
     pub reference: Option<ReferenceConfig>,
+    pub generate: Option<GenerateKind>,
 }
 
-/// A parsed `[gitsheet.fields.<name>].reference`: the field's values name
-/// records of the `sheet` sheet, by its key (`field = None`) or by the value
-/// of a target field (`specs/behaviors/references.md`).
+/// A parsed `[gitsheet.fields.<name>].reference` (`specs/behaviors/references.md`
+/// "Declaration"): one fixed target, whose values are bare keys (or values of
+/// a target field), or a list of allowed targets, whose values are reference
+/// tables `{ sheet, key, source? }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReferenceConfig {
-    /// The target sheet's name (`.gitsheets/<sheet>.toml` beside this one).
-    pub sheet: String,
-    /// The target field that identifies a record; `None` → the target's key.
-    pub field: Option<String>,
+pub enum ReferenceConfig {
+    /// `{ sheet, field?, source? }` — the form references have always had,
+    /// plus an optional source.
+    One {
+        /// The target sheet's name.
+        sheet: String,
+        /// The target field that identifies a record; `None` → the target's key.
+        field: Option<String>,
+        /// The source the target sheet belongs to; `None` → this tree.
+        source: Option<String>,
+    },
+    /// `{ targets = [...] }` — values name their own target.
+    Many { targets: Vec<TargetPattern> },
+}
+
+/// One entry of a `targets` list: `'<sheet>'`, `'*'`, `'<source>:<sheet>'`
+/// or `'<source>:*'`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TargetPattern {
+    /// `None` → this tree.
+    pub source: Option<String>,
+    /// `None` → any sheet (`*`).
+    pub sheet: Option<String>,
+}
+
+impl TargetPattern {
+    /// Whether a concrete `(source, sheet)` is allowed by this pattern.
+    pub fn allows(&self, source: Option<&str>, sheet: &str) -> bool {
+        self.source.as_deref() == source && self.sheet.as_deref().is_none_or(|s| s == sheet)
+    }
+
+    /// The pattern as written in config.
+    pub fn render(&self) -> String {
+        let sheet = self.sheet.as_deref().unwrap_or("*");
+        match &self.source {
+            Some(src) => format!("{src}:{sheet}"),
+            None => sheet.to_string(),
+        }
+    }
+}
+
+/// Whether `name` is a valid source name (`specs/behaviors/sources.md` "The
+/// source file"): one or more of `A-Z a-z 0-9 _ . -`, starting with a letter
+/// or digit.
+pub fn valid_source_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 /// The storage format a sheet's records are written as.
@@ -135,6 +186,9 @@ pub struct SheetConfig {
     /// (`specs/behaviors/attachments.md` "Attachment policy"). `None`: no
     /// limits.
     pub attachments: Option<AttachmentPolicy>,
+    /// `[[gitsheet.checks]]`, in declared order (`specs/behaviors/checks.md`).
+    /// Compiled at sheet-open.
+    pub checks: Vec<CheckDef>,
 }
 
 /// An attachment type the policy can allow: its MIME type, the name
@@ -324,6 +378,14 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
             if let Some(reference) = fcfg_table.get("reference") {
                 entry.reference = Some(parse_reference(reference, source, fname)?);
             }
+            if let Some(generate) = fcfg_table.get("generate") {
+                let kind = as_str(generate).and_then(GenerateKind::from_name);
+                entry.generate = Some(kind.ok_or_else(|| Error::ConfigInvalid {
+                    message: format!(
+                        "{source}: gitsheet.fields.{fname}.generate must be \"ulid\" or \"microid\""
+                    ),
+                })?);
+            }
             fields.insert(fname.clone(), entry);
         }
     }
@@ -407,6 +469,15 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         Some(raw) => Some(parse_attachment_policy(raw, source)?),
     };
 
+    let checks = match gitsheet.get("checks") {
+        None => Vec::new(),
+        Some(raw) => parse_checks(&crate::validation::value_to_json(raw)).map_err(|why| {
+            Error::ConfigInvalid {
+                message: format!("{source}: gitsheet.checks{why}"),
+            }
+        })?,
+    };
+
     Ok(SheetConfig {
         root,
         path,
@@ -416,6 +487,7 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         implements,
         rollup,
         attachments,
+        checks,
     })
 }
 
@@ -491,25 +563,86 @@ fn parse_reference(raw: &Value, source: &str, field: &str) -> Result<ReferenceCo
     let invalid = |m: &str| Error::ConfigInvalid {
         message: format!("{source}: gitsheet.fields.{field}.reference {m}"),
     };
-    let table = as_table(raw)
-        .ok_or_else(|| invalid("must be a table like { sheet = '<target sheet>', field = '<target field>' }"))?;
+    let table = as_table(raw).ok_or_else(|| {
+        invalid("must be a table like { sheet = '<target sheet>', field = '<target field>' } or { targets = ['<sheet>', '<source>:<sheet>'] }")
+    })?;
+    if table.contains_key("targets") {
+        if let Some(other) = table.keys().find(|k| k.as_str() != "targets") {
+            return Err(invalid(&format!(
+                "has key {other:?} beside `targets` — a reference to several targets takes `targets` alone"
+            )));
+        }
+        let Some(Value::Array(items)) = table.get("targets") else {
+            return Err(invalid("`targets` must be a non-empty array of strings"));
+        };
+        if items.is_empty() {
+            return Err(invalid("`targets` must be a non-empty array of strings"));
+        }
+        let mut targets: Vec<TargetPattern> = Vec::new();
+        for item in items {
+            let Value::String(entry) = item else {
+                return Err(invalid("`targets` must be a non-empty array of strings"));
+            };
+            let pattern = parse_target(entry).map_err(|m| invalid(&format!("target {entry:?} {m}")))?;
+            if targets.contains(&pattern) {
+                return Err(invalid(&format!("lists target {entry:?} twice")));
+            }
+            targets.push(pattern);
+        }
+        return Ok(ReferenceConfig::Many { targets });
+    }
     for key in table.keys() {
-        if key != "sheet" && key != "field" {
-            return Err(invalid(&format!("has unknown key {key:?} — expected `sheet` and optionally `field`")));
+        if key != "sheet" && key != "field" && key != "source" {
+            return Err(invalid(&format!(
+                "has unknown key {key:?} — expected `sheet` and optionally `field` and `source`, or `targets`"
+            )));
         }
     }
     let sheet = match table.get("sheet") {
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
-        _ => return Err(invalid("needs `sheet`, the target sheet's name (a non-empty string)")),
+        _ => return Err(invalid("needs `sheet`, the target sheet's name (a non-empty string), or `targets`")),
     };
     let target_field = match table.get("field") {
         None => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         Some(_) => return Err(invalid("`field` must be a non-empty string naming a field of the target sheet")),
     };
-    Ok(ReferenceConfig {
+    let target_source = match table.get("source") {
+        None => None,
+        Some(Value::String(s)) if valid_source_name(s) => Some(s.clone()),
+        Some(_) => {
+            return Err(invalid(
+                "`source` must be a source name (letters, digits, `_`, `.`, `-`, starting with a letter or digit)",
+            ))
+        }
+    };
+    Ok(ReferenceConfig::One {
         sheet,
         field: target_field,
+        source: target_source,
+    })
+}
+
+/// Parse one `targets` entry; the error is the reason, for the caller to
+/// wrap.
+fn parse_target(entry: &str) -> std::result::Result<TargetPattern, String> {
+    let (src, sheet) = match entry.split_once(':') {
+        Some((src, sheet)) => (Some(src), sheet),
+        None => (None, entry),
+    };
+    if sheet.is_empty() || sheet.contains(':') {
+        return Err("must be '<sheet>', '*', '<source>:<sheet>' or '<source>:*'".into());
+    }
+    if let Some(src) = src {
+        if !valid_source_name(src) {
+            return Err(format!(
+                "names source {src:?}, which is not a source name (letters, digits, `_`, `.`, `-`, starting with a letter or digit)"
+            ));
+        }
+    }
+    Ok(TargetPattern {
+        source: src.map(str::to_string),
+        sheet: if sheet == "*" { None } else { Some(sheet.to_string()) },
     })
 }
 
@@ -913,12 +1046,40 @@ mod tests {
         let c = cfg("[gitsheet]\npath = '${{ slug }}'\n[gitsheet.fields.org]\nreference = { sheet = 'orgs', field = 'title' }\n[gitsheet.fields.owner.reference]\nsheet = 'people'\n").unwrap();
         assert_eq!(
             c.fields["org"].reference,
-            Some(ReferenceConfig { sheet: "orgs".into(), field: Some("title".into()) })
+            Some(ReferenceConfig::One { sheet: "orgs".into(), field: Some("title".into()), source: None })
         );
         assert_eq!(
             c.fields["owner"].reference,
-            Some(ReferenceConfig { sheet: "people".into(), field: None })
+            Some(ReferenceConfig::One { sheet: "people".into(), field: None, source: None })
         );
+    }
+
+    #[test]
+    fn parses_source_and_target_lists() {
+        let c = cfg("[gitsheet]\npath = '${{ slug }}'\n[gitsheet.fields.acct]\nreference = { source = 'crm', sheet = 'accounts' }\n[gitsheet.fields.subject]\nreference = { targets = ['invoices', '*', 'crm:accounts', 'crm:*'] }\n").unwrap();
+        assert_eq!(
+            c.fields["acct"].reference,
+            Some(ReferenceConfig::One { sheet: "accounts".into(), field: None, source: Some("crm".into()) })
+        );
+        let Some(ReferenceConfig::Many { targets }) = &c.fields["subject"].reference else { panic!() };
+        let rendered: Vec<String> = targets.iter().map(TargetPattern::render).collect();
+        assert_eq!(rendered, vec!["invoices", "*", "crm:accounts", "crm:*"]);
+        assert!(targets[1].allows(None, "anything"));
+        assert!(!targets[1].allows(Some("crm"), "anything"));
+        assert!(targets[2].allows(Some("crm"), "accounts"));
+        assert!(!targets[2].allows(Some("crm"), "contacts"));
+        assert!(targets[3].allows(Some("crm"), "contacts"));
+        assert!(!targets[3].allows(Some("erp"), "contacts"));
+    }
+
+    #[test]
+    fn source_names() {
+        for good in ["crm", "a", "0", "my-src.v2_x"] {
+            assert!(valid_source_name(good), "{good}");
+        }
+        for bad in ["", "-x", ".x", "a:b", "a=b", "a b", "a/b"] {
+            assert!(!valid_source_name(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -929,11 +1090,51 @@ mod tests {
             "reference = { sheet = '' }",
             "reference = { sheet = 'orgs', field = 1 }",
             "reference = { sheet = 'orgs', on_delete = 'cascade' }",
+            "reference = { sheet = 'orgs', source = 'bad name' }",
+            "reference = { sheet = 'orgs', source = ':x' }",
+            "reference = { targets = [] }",
+            "reference = { targets = 'orgs' }",
+            "reference = { targets = [1] }",
+            "reference = { targets = ['orgs', 'orgs'] }",
+            "reference = { targets = ['orgs'], sheet = 'orgs' }",
+            "reference = { targets = ['a:b:c'] }",
+            "reference = { targets = ['crm:'] }",
+            "reference = { targets = [':accounts'] }",
+            "reference = { targets = ['bad name:accounts'] }",
         ] {
             let err = cfg(&format!("[gitsheet]\npath = '${{{{ slug }}}}'\n[gitsheet.fields.org]\n{bad}\n")).unwrap_err();
             assert_eq!(err.code(), "config_invalid", "{bad}");
             assert!(err.message().contains("gitsheet.fields.org.reference"), "{bad}: {}", err.message());
         }
+    }
+
+    #[test]
+    fn parses_generate_and_refuses_other_kinds() {
+        let head = "[gitsheet]\npath = '${{ id }}'\n[gitsheet.fields.id]\n";
+        for (kind, want) in [("ulid", GenerateKind::Ulid), ("microid", GenerateKind::Microid)] {
+            let c = cfg(&format!("{head}generate = '{kind}'\n")).unwrap();
+            assert_eq!(c.fields["id"].generate, Some(want));
+        }
+        for bad in ["'uuid'", "'ULID'", "''", "true", "1", "{ kind = 'ulid' }"] {
+            let err = cfg(&format!("{head}generate = {bad}\n")).unwrap_err();
+            assert_eq!(err.code(), "config_invalid", "{bad}");
+            assert!(err.message().contains("gitsheet.fields.id.generate must be"), "{}", err.message());
+        }
+    }
+
+    #[test]
+    fn parses_checks_in_order_and_names_the_config_on_error() {
+        let head = "[gitsheet]\npath = '${{ id }}'\n";
+        assert!(cfg(head).unwrap().checks.is_empty());
+        let c = cfg(&format!("{head}[[gitsheet.checks]]\nname = 'b'\nexpr = 'true'\n[[gitsheet.checks]]\nname = 'a'\nexpr = 'x > 1'\nmessage = 'm'\n")).unwrap();
+        assert_eq!(c.checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(c.checks[1].message.as_deref(), Some("m"));
+        let err = cfg(&format!("{head}[[gitsheet.checks]]\nname = 'b'\n")).unwrap_err();
+        assert_eq!(err.code(), "config_invalid");
+        assert_eq!(
+            err.message(),
+            ".gitsheets/test.toml: gitsheet.checks \"b\" needs `expr`, a non-empty JS expression"
+        );
     }
 
     #[test]

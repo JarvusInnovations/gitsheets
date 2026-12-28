@@ -136,8 +136,26 @@ with gitsheets.transact(git_dir, "add jane", time_seconds, author=("Jane", "jane
     tx.upsert("people", {"slug": "jane", "email": "jane@x.org"}, validate=Person.model_validate)
 ```
 
-JSON-Schema validation declared in the sheet config runs in-core, identically
-to the Node binding.
+JSON-Schema validation and [record checks](https://github.com/JarvusInnovations/gitsheets/blob/develop/docs/checks.md)
+declared in the sheet config run in-core, identically to the Node binding, before
+this hook. A failed check is an issue with `source: "check"` and the check's name
+in `code`. `gitsheets.validate_batch(schema, records, checks=[...])` runs both
+standalone, and `gitsheets.check_records(git_dir, "HEAD", "people")` reports every
+committed record that fails.
+
+## Generated ids
+
+When the sheet config declares
+[`generate`](https://github.com/JarvusInnovations/gitsheets/blob/develop/docs/generated-ids.md)
+on a field, a create that leaves it out gets a value, and the result carries the
+full record:
+
+```python
+note = tx.upsert("notes", {"title": "Buy paint"})
+note["path"], note["record"]["id"]    # the same generated id
+```
+
+`will_change` generates nothing.
 
 ## Schema contracts
 

@@ -14,7 +14,8 @@
       "sourceType": "github"
     },
     "specops": {
-      "computedHash": "d1ed59e127dfa0ee193faf1ce0ae231e7bc8c0bb2df63cd34b2840d2dea8595d",
+      "commit": "553dbfbeae8962af58ff5bae26bba420e97c3a41",
+      "computedHash": "6e2e21b0f1d962258161609ecb226a9a986aab0169edd1d41fbd48ecd41a9e0a",
       "skillPath": "skills/specops/SKILL.md",
       "source": "JarvusInnovations/specops",
       "sourceType": "github"

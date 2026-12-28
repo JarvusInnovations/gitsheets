@@ -82,10 +82,11 @@ impl boa_engine::context::HostHooks for DeterministicHooks {
 }
 
 /// Evaluated once into every realm: removes the clock and entropy sources a
-/// definition snippet (path expression, comparator, aggregate `reduce` /
-/// `finalize`) could reach. Calling one throws a `TypeError`, which each call
+/// definition snippet (path expression, comparator, record check, aggregate
+/// `reduce` / `finalize`) could reach. Calling one throws a `TypeError`, which each call
 /// site maps to its specced error (`PathTemplateError` for a path expression,
-/// `ConfigError` for a comparator, `AggregationError` for a fold). `Date` stays
+/// `ConfigError` for a comparator, a `ValidationError` issue for a check,
+/// `AggregationError` for a fold). `Date` stays
 /// a constructor for every argument-taking form (and `instanceof Date` keeps
 /// working — the replacement shares the intrinsic prototype).
 ///
@@ -127,6 +128,13 @@ const DENY_NONDETERMINISM: &str = r#"(() => {
     });
   }
 })();"#;
+
+/// The source of a definition expression over one record — a path-template
+/// expression component or a record check: the record's top-level fields in
+/// scope by name, the whole record as `record`.
+pub fn record_expression(expr: &str) -> String {
+    format!("(record) => {{ with (record) {{ return ({expr}) }} }}")
+}
 
 /// An opaque handle to a snippet compiled into the engine, returned by
 /// [`Engine::compile`] and reused across operations.
@@ -176,7 +184,8 @@ enum Slot {
 
 impl Engine {
     /// Build a fresh **deterministic** engine — the realm definition
-    /// snippets (path-template expressions, raw-JS sort comparators) run in
+    /// snippets (path-template expressions, raw-JS sort comparators, record
+    /// checks) run in
     /// (spec: `rust-core.md` "Determinism rule for definition snippets").
     /// Their results decide committed bytes (where a record lives, the order
     /// of an array in canonical TOML), so they must be a function of their

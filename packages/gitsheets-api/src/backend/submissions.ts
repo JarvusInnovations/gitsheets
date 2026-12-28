@@ -16,6 +16,7 @@ import {
   RefError,
   TransactionError,
   ValidationError,
+  type GeneratedFields,
   type Repository,
   type Sheet,
   type Transaction,
@@ -125,7 +126,9 @@ function actorFrom(trailers: ReadonlyArray<{ key: string; value: string }>): Act
 }
 
 function issueKey(i: ValidationIssue, sheet: string): string {
-  return [i.record ?? '', i.sheet ?? sheet, i.path.join('/'), i.value ?? ''].join('\u0000');
+  // A check issue's path is always empty: its contract and name tell it apart.
+  const check = i.source === 'check' ? [i.contract ?? '', i.code ?? ''] : [];
+  return [i.record ?? '', i.sheet ?? sheet, i.path.join('/'), i.value ?? '', ...check].join('\u0000');
 }
 
 export interface SubmissionStore {
@@ -459,18 +462,43 @@ export function submissionStore(
       recordChanges(found).then((changes) => changes.map(({ sheet, path, status }) => ({ sheet, path, status }))),
     );
 
+  /**
+   * Every upsert's record with its generated ids filled, drawn per sheet over
+   * all of the write's records together so that no two clash
+   * (specs/behaviors/generated-ids.md).
+   */
+  const fillUpserts = async (sheets: Record<string, Sheet>, changes: Change[]): Promise<Map<Change, GeneratedFields>> => {
+    const bySheet = new Map<string, Array<Change & { op: 'upsert' }>>();
+    for (const c of changes) {
+      if (c.op !== 'upsert') continue;
+      const list = bySheet.get(c.sheet);
+      if (list === undefined) bySheet.set(c.sheet, [c]);
+      else list.push(c);
+    }
+    const out = new Map<Change, GeneratedFields>();
+    for (const [name, list] of bySheet) {
+      const filled = await sheetOf(sheets, name).generateFields(list.map((c) => ({ ...c.record })));
+      list.forEach((c, i) => out.set(c, filled[i]!));
+    }
+    return out;
+  };
+
   return {
     async inspect(commit, changes) {
       const sheets = await sheetsAt(commit);
       const facts: ChangeFacts[] = [];
+      const filled = await fillUpserts(sheets, changes);
       for (const c of changes) {
         const s = sheetOf(sheets, c.sheet);
         const config = await s.readConfig();
         const rollup = config.rollup !== undefined;
         if (c.op === 'upsert') {
-          const path = await s.pathForRecord({ ...c.record });
+          const { record, generated } = filled.get(c)!;
+          const path = await s.pathForRecord(record);
           assertRenderedPath(c.sheet, path);
-          facts.push({ sheet: c.sheet, path, exists: (await s.get(path)) !== undefined, rollup });
+          const fact: ChangeFacts = { sheet: c.sheet, path, exists: (await s.get(path)) !== undefined, rollup };
+          if (Object.keys(generated).length > 0) fact.generated = { ...generated };
+          facts.push(fact);
           continue;
         }
         const missing = (): NotFoundError => new NotFoundError('record_not_found', `${c.sheet}: no record at ${c.path}`);

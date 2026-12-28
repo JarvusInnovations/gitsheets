@@ -50,11 +50,11 @@ import { Transaction, transactionContext } from './transaction.js';
 
 type CompiledSortPlan = InstanceType<typeof addon.CompiledSortPlan>;
 import {
-  coreReportIssueToIssue,
-  validateRecord,
+  coreIssueToIssue,
   validateRecordWith,
+  type CoreValidationIssue,
   type JSONSchema,
-  type SchemaSource,
+  type RecordCheck,
   type StandardSchemaV1,
 } from './validation.js';
 import { getFormat, resolveFormatConfig, type Format, type FormatConfig } from './format/index.js';
@@ -64,6 +64,11 @@ const exec = promisify(execFile);
 
 export const RECORD_SHEET_KEY = Symbol.for('gitsheets-sheet');
 export const RECORD_PATH_KEY = Symbol.for('gitsheets-path');
+/**
+ * Marks a record `generateFields` filled: a create whose path must still be
+ * free when it is written (specs/behaviors/generated-ids.md "Clashes").
+ */
+const RECORD_GENERATED_KEY = Symbol.for('gitsheets-generated');
 
 // --- Config types ---
 
@@ -77,11 +82,20 @@ export interface SheetFieldConfig {
   /** Optional sort rule for array-valued fields (canonical normalization). */
   readonly sort?: SortRule;
   /**
-   * Optional reference: the field's values name records of `sheet`, by its
-   * key or by `field`. Checked at commit by the core. See
-   * specs/behaviors/references.md.
+   * Optional reference. One target: the field's values name records of
+   * `sheet` (of `source`, when given), by its key or by `field`. Several
+   * targets: the values are tables `{ sheet, key, source? }` naming one of
+   * `targets` (`'<sheet>'`, `'*'`, `'<source>:<sheet>'`, `'<source>:*'`).
+   * Checked at commit by the core. See specs/behaviors/references.md.
    */
-  readonly reference?: { readonly sheet: string; readonly field?: string };
+  readonly reference?:
+    | { readonly sheet: string; readonly field?: string; readonly source?: string }
+    | { readonly targets: readonly string[] };
+  /**
+   * The kind of id the core makes for this field when a record is created
+   * without one. See specs/behaviors/generated-ids.md.
+   */
+  readonly generate?: 'ulid' | 'microid';
 }
 
 export interface SheetConfig {
@@ -105,6 +119,13 @@ export interface SheetConfig {
    * @see specs/behaviors/attachments.md#attachment-policy
    */
   readonly attachments?: AttachmentPolicy;
+  /**
+   * `[[gitsheet.checks]]`: the sheet's own record checks, absent when it
+   * declares none. The checks its contracts carry are not listed here, but
+   * run with these on every write.
+   * @see specs/behaviors/checks.md
+   */
+  readonly checks?: readonly RecordCheck[];
 }
 
 /** A sheet's `[gitsheet.attachments]` (specs/behaviors/attachments.md "Attachment policy"). */
@@ -137,6 +158,18 @@ export interface MaterializeResult {
 }
 
 /** A rollup partition that is not fresh (`git sheet rollup --check`). */
+/** One reference read through by `sheet.follow` (specs/api/sheet.md). */
+export interface FollowedReference {
+  /** The reference's place in the record: `[field]` or `[field, index]`. */
+  readonly path: string[];
+  /** The reference spelled out. */
+  readonly target: { readonly source: string | null; readonly sheet: string; readonly key: string };
+  /** The target record, body included, or `null` when it does not resolve. */
+  readonly record: Record<string, unknown> | null;
+  /** Why the reference did not resolve. */
+  readonly problem?: string;
+}
+
 export interface RollupStatusEntry {
   readonly path: string;
   readonly status: 'stale' | 'missing' | 'orphaned';
@@ -144,9 +177,29 @@ export interface RollupStatusEntry {
 
 // --- Result types ---
 
-export interface UpsertResult {
+export interface UpsertResult<T = RecordLike> {
   readonly blob: BlobHandle;
   readonly path: string;
+  /**
+   * The full record as written: canonical normalization applied, generated
+   * ids included. Carries its path annotation, so upserting it again is an
+   * update.
+   */
+  readonly record: T;
+}
+
+/** One record as `Sheet.generateFields` returns it. */
+export interface GeneratedFields<T = RecordLike> {
+  /** A copy of the input with its missing generated fields filled. */
+  readonly record: T;
+  /** The values made, by field; empty when the record was left alone. */
+  readonly generated: Readonly<Record<string, string>>;
+}
+
+/** Options for `Sheet.checkRecords`. */
+export interface CheckRecordsOptions {
+  /** `false` leaves references out, so nothing outside the sheet is read. Default `true`. */
+  readonly references?: boolean;
 }
 
 /**
@@ -486,11 +539,21 @@ function parseConfigEntry(
       // The core validates the shape at open; carried here for introspection.
       const reference = (fcfg as RecordLike)['reference'];
       if (reference !== undefined && typeof reference === 'object' && reference !== null) {
-        const { sheet, field } = reference as RecordLike;
-        if (typeof sheet === 'string') {
-          Object.assign(entry, { reference: typeof field === 'string' ? { sheet, field } : { sheet } });
+        const { sheet, field, source, targets } = reference as RecordLike;
+        if (Array.isArray(targets) && targets.every((t) => typeof t === 'string')) {
+          Object.assign(entry, { reference: { targets: [...(targets as string[])] } });
+        } else if (typeof sheet === 'string') {
+          Object.assign(entry, {
+            reference: {
+              sheet,
+              ...(typeof field === 'string' ? { field } : {}),
+              ...(typeof source === 'string' ? { source } : {}),
+            },
+          });
         }
       }
+      const generate = (fcfg as RecordLike)['generate'];
+      if (generate === 'ulid' || generate === 'microid') Object.assign(entry, { generate });
       fieldsClean[fname] = entry;
     }
   }
@@ -561,9 +624,24 @@ function parseConfigEntry(
     };
     Object.assign(config, { attachments: policy });
   }
+  const checksRaw = (gitsheet as RecordLike)['checks'];
+  if (Array.isArray(checksRaw) && checksRaw.length > 0) {
+    Object.assign(config, { checks: checksRaw.map((c: RecordLike) => ({ ...c })) });
+  }
   CONFIG_CACHE.set(hash, config);
   CONFIG_SOURCE.set(config, tomlText);
   return config;
+}
+
+/** Whether any field of the sheet declares `generate`. */
+function generatesFields(config: SheetConfig): boolean {
+  return Object.values(config.fields).some((f) => f.generate !== undefined);
+}
+
+/** The path a record was loaded from, when a Sheet read annotated it. */
+function recordPathOf(record: object): string | undefined {
+  const path = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
+  return typeof path === 'string' ? path : undefined;
 }
 
 /** `<openRoot>/.gitsheets/<name>.toml` → `<name>`. */
@@ -1090,35 +1168,70 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /**
-   * The JSON-Schema and Standard Schema layers, host-side, ahead of the
-   * core's write pipeline (specs/behaviors/validation.md "Order"). The
-   * JSON-Schema step runs where the config was read: a tx-bound sheet through
-   * the core sheet opened on the transaction's tree, a standalone sheet
-   * against its read tree — so the schema's file `$ref`s resolve
-   * ("Schema files").
+   * Every validation layer, host-side, ahead of the core's write pipeline
+   * (specs/behaviors/validation.md "Order"): the persisted ones through
+   * {@link #persistedIssues}, then `validator`. `persisted` carries issues
+   * already computed for a batch.
    */
-  async #validateHostSide(record: RecordLike, config: SheetConfig): Promise<RecordLike> {
+  async #validateHostSide(
+    record: RecordLike,
+    validator: StandardSchemaV1<unknown, T> | undefined,
+    persisted?: readonly CoreValidationIssue[],
+  ): Promise<RecordLike> {
+    return (await validateRecordWith({
+      record,
+      persistedIssues: (r) => [...(persisted ?? this.#persistedIssues([r])[0]!)],
+      validator,
+    })) as RecordLike;
+  }
+
+  /**
+   * The persisted layers over `records`: this sheet's effective schema
+   * (contracts and schema files included), then its effective checks. They
+   * run in the core sheet opened where the config was read — the
+   * transaction's tree for a tx-bound sheet, the read tree otherwise.
+   */
+  #persistedIssues(records: readonly RecordLike[]): CoreValidationIssue[][] {
     if (this.#transaction !== undefined) {
       this.#ensureCoreSheetOpened();
       const coreTx = this.#transaction.coreTx;
-      return (await validateRecordWith({
-        record,
-        jsonSchemaIssues: (r) => callCore(() => coreTx.validateShape(this.#name, r)),
-        validator: this.#validator,
-      })) as RecordLike;
+      return records.map((r) => callCore(() => coreTx.validateRecord(this.#name, r)));
     }
-    const schemaSource: SchemaSource = {
-      gitDir: this.#gitDir,
-      treeRef: this.#configTreeRef(),
-      configPath: this.#configPath,
-    };
-    return (await validateRecord({
-      record,
-      schema: config.schema,
-      schemaSourcePath: this.#configPath,
-      schemaSource,
-      validator: this.#validator,
-    })) as RecordLike;
+    return callCore(() =>
+      addon.validateSheetRecords(
+        this.#gitDir,
+        this.#configTreeRef(),
+        this.#name,
+        this.#configPath,
+        openRootFromConfigPath(this.#configPath),
+        this.#prefix,
+        records as RecordLike[],
+      ),
+    );
+  }
+
+  /** The generated ids a create of each record would get, `{}` for one left alone. */
+  #generated(
+    records: readonly RecordLike[],
+    previousPaths: Array<string | undefined>,
+  ): Array<Record<string, string>> {
+    if (this.#transaction !== undefined) {
+      this.#ensureCoreSheetOpened();
+      const coreTx = this.#transaction.coreTx;
+      return callCore(() => coreTx.generateFields(this.#name, records as RecordLike[], previousPaths));
+    }
+    return callCore(() =>
+      addon.generateFields(
+        this.#gitDir,
+        this.#configTreeRef(),
+        this.#name,
+        this.#configPath,
+        openRootFromConfigPath(this.#configPath),
+        this.#prefix,
+        records as RecordLike[],
+        previousPaths,
+      ),
+    );
   }
 
   /** Open this sheet in the bound core transaction (idempotent). Tx-bound only. */
@@ -1872,6 +1985,40 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
   }
 
+  /**
+   * Run every validation layer this sheet has over `record`, without writing:
+   * the effective JSON Schema, the effective checks, then the consumer
+   * validator, whose transform is what comes back. The record is taken as
+   * given (no id is generated, no path rendered, no reference resolved).
+   * See specs/api/sheet.md#sheetvalidaterecordrecord.
+   */
+  async validateRecord(record: T): Promise<T> {
+    // Reading the config first surfaces a definition error as opening would.
+    await this.readConfig();
+    return (await this.#validateHostSide(stripSymbols(record as RecordLike), this.#validator)) as T;
+  }
+
+  /**
+   * Fill each record's missing generated ids as a create would, without
+   * writing. The paths are clear of this sheet's tree and of each other; a
+   * later `upsert` of a filled record whose path was taken meanwhile throws
+   * `TransactionError(id_generation_failed)`.
+   * See specs/api/sheet.md#sheetgeneratefieldsrecords.
+   */
+  async generateFields(records: readonly T[]): Promise<Array<GeneratedFields<T>>> {
+    const config = await this.readConfig();
+    if (records.length === 0 || !generatesFields(config)) {
+      return records.map((record) => ({ record: { ...record }, generated: {} }));
+    }
+    const generated = this.#generated(records.map((r) => stripSymbols(r as RecordLike)), records.map(recordPathOf));
+    return records.map((record, i) => {
+      const values = generated[i]!;
+      const filled = { ...record, ...values } as T;
+      if (Object.keys(values).length > 0) (filled as Record<symbol, unknown>)[RECORD_GENERATED_KEY] = true;
+      return { record: filled, generated: values };
+    });
+  }
+
   async clear(): Promise<void> {
     await this.#assertWritable();
     if (this.#transaction === undefined) {
@@ -1902,37 +2049,22 @@ export class Sheet<T extends RecordLike = RecordLike> {
     return new Sheet<T>(opts);
   }
 
-  async upsert(record: T, opts: UpsertOptions = {}): Promise<UpsertResult> {
+  async upsert(record: T, opts: UpsertOptions = {}): Promise<UpsertResult<T>> {
     await this.#assertWritable();
     if (this.#transaction !== undefined) {
-      return this.#upsertInTx(record, opts);
+      return this.#upsertInTx(record, opts, this.#validator);
     }
     this.#checkStrictMode();
 
-    // The tx-bound Sheet returned by tx.sheet(name) doesn't carry this
-    // standalone Sheet's `validator`. Apply the Standard Schema layer here
-    // so its transform is reflected in what gets written. JSON Schema also
-    // runs here; the inner #upsertInTx will re-run it (cheap, idempotent).
-    let validated: T = record;
-    if (this.#validator !== undefined) {
-      const config = await this.readConfig();
-      validated = (await this.#validateHostSide(stripSymbols(record as RecordLike), config)) as T;
-      // Carry the original path annotation forward for rename detection.
-      const existing = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
-      if (typeof existing === 'string') {
-        (validated as Record<symbol, unknown>)[RECORD_PATH_KEY] = existing;
-      }
-    }
+    // The tx-bound Sheet from tx.sheet(name) doesn't carry this standalone
+    // Sheet's `validator`, so hand it over: every layer then runs in the
+    // transaction, in order, on the config and tree being written.
+    const upsertIn = (tx: Transaction): Promise<UpsertResult<T>> =>
+      tx.sheet<T>(this.#name, this.#txDelegateOpts()).#upsertInTx(record, opts, this.#validator);
 
     const tx = transactionContext.getStore();
-    if (tx !== undefined) {
-      return tx.sheet<T>(this.#name, this.#txDelegateOpts()).upsert(validated, opts);
-    }
-    return this.#autoTransact(
-      async (innerTx) =>
-        innerTx.sheet<T>(this.#name, this.#txDelegateOpts()).upsert(validated, opts),
-      (r) => `${this.#name} upsert ${r.path}`,
-    );
+    if (tx !== undefined) return upsertIn(tx);
+    return this.#autoTransact(upsertIn, (r) => `${this.#name} upsert ${r.path}`);
   }
 
   /**
@@ -1940,7 +2072,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
    * validates, and upserts the result. Returns the same shape as upsert.
    * Throws NotFoundError if the query matches no record.
    */
-  async patch(query: QueryFilter<T>, partial: Partial<T>): Promise<UpsertResult> {
+  async patch(query: QueryFilter<T>, partial: Partial<T>): Promise<UpsertResult<T>> {
     await this.#assertWritable();
     const existing = await this.queryFirst(query);
     if (!existing) {
@@ -2358,17 +2490,20 @@ export class Sheet<T extends RecordLike = RecordLike> {
 
   /**
    * Every problem with the records this sheet holds at its read tree, without
-   * writing: each record against the effective JSON Schema, and every
-   * reference against the same tree. Never throws for a bad record; throws
+   * writing: each record against the effective JSON Schema and checks, and
+   * (unless `opts.references` is `false`) every reference against the same
+   * tree. Never throws for a bad record; throws
    * for a bad definition. See specs/api/sheet.md and
    * specs/behaviors/references.md.
    */
-  async checkRecords(): Promise<ValidationIssue[]> {
+  async checkRecords(opts: CheckRecordsOptions = {}): Promise<ValidationIssue[]> {
+    const references = opts.references ?? true;
+    const history = this.#transaction !== undefined || !references ? undefined : await this.#historyForRead();
     const issues =
       this.#transaction !== undefined
         ? (this.#ensureCoreSheetOpened(),
           callCore(() =>
-            this.#transaction!.coreTx.checkRecords(this.#name, openRootFromConfigPath(this.#configPath)),
+            this.#transaction!.coreTx.checkRecords(this.#name, openRootFromConfigPath(this.#configPath), references),
           ))
         : callCore(() =>
             addon.checkRecords(
@@ -2378,9 +2513,79 @@ export class Sheet<T extends RecordLike = RecordLike> {
               this.#configPath,
               openRootFromConfigPath(this.#configPath),
               this.#prefix,
+              history,
+              references,
             ),
           );
-    return issues.map(coreReportIssueToIssue);
+    return issues.map(coreIssueToIssue);
+  }
+
+  /**
+   * The commit whose history resolves sources for this sheet's read snapshot
+   * (specs/behaviors/sources.md "The reconciled commit"): the commit the
+   * sheet's ref (or the default branch) names, when its tree is the snapshot.
+   * `undefined` otherwise — a source then cannot be resolved, and a read
+   * that needs one says so.
+   */
+  async #historyForRead(): Promise<string | undefined> {
+    const ref = await this.#repo.historyRef(this.#pinnedRef);
+    if (ref === undefined) return undefined;
+    const tree = await this.#repo.resolveTreeForRef(ref).catch(() => undefined);
+    return tree === (this.#readRef ?? EMPTY_TREE_HASH) ? ref : undefined;
+  }
+
+  /**
+   * Read through every reference the record at `path` holds in `field`,
+   * local or into a named source, against the sheet's read snapshot (a
+   * transaction-bound sheet: the transaction's tree). See specs/api/sheet.md
+   * and specs/behaviors/references.md "Reading through a reference".
+   */
+  async follow(path: string, field: string): Promise<FollowedReference[]> {
+    const history = this.#transaction !== undefined ? undefined : await this.#historyForRead();
+    const raw =
+      this.#transaction !== undefined
+        ? (this.#ensureCoreSheetOpened(),
+          callCore(() =>
+            this.#transaction!.coreTx.followReference(this.#name, openRootFromConfigPath(this.#configPath), path, field),
+          ))
+        : callCore(() =>
+            addon.followReference(
+              this.#gitDir,
+              this.#readRef ?? EMPTY_TREE_HASH,
+              this.#name,
+              this.#configPath,
+              openRootFromConfigPath(this.#configPath),
+              this.#prefix,
+              path,
+              field,
+              history,
+            ),
+          );
+    return raw.map((f) => {
+      const out: FollowedReference = {
+        path: [...f.path],
+        target: { source: f.source ?? null, sheet: f.sheet, key: f.key },
+        record: (f.record ?? null) as Record<string, unknown> | null,
+        ...(f.problem != null ? { problem: f.problem } : {}),
+      };
+      return out;
+    });
+  }
+
+  /**
+   * Rewrite the references of every record this transaction-bound sheet
+   * holds that a change to its declaration, in this transaction, left in the
+   * previous declaration's canonical form (specs/behaviors/references.md
+   * "Changing a declaration"). Write the new config first. Returns the record
+   * paths rewritten. Throws TypeError outside a transaction.
+   */
+  async migrateReferences(): Promise<string[]> {
+    if (this.#transaction === undefined) {
+      throw new TypeError('Sheet.migrateReferences() writes: call it on a sheet opened inside repo.transact');
+    }
+    this.#transaction.reopenCoreSheet(this.#name, this.#configPath, this.#prefix);
+    const paths = callCore(() => this.#transaction!.coreTx.migrateReferences(this.#name, this.#configPath));
+    return paths;
   }
 
   /**
@@ -2499,10 +2704,10 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   async #autoTransact(
-    inner: (tx: Transaction) => Promise<UpsertResult>,
-    message: (r: UpsertResult) => string,
-  ): Promise<UpsertResult> {
-    let staged: UpsertResult | undefined;
+    inner: (tx: Transaction) => Promise<UpsertResult<T>>,
+    message: (r: UpsertResult<T>) => string,
+  ): Promise<UpsertResult<T>> {
+    let staged: UpsertResult<T> | undefined;
     const result = await this.#repo.transact(
       { message: `${this.#name} upsert` },
       async (innerTx) => {
@@ -2522,7 +2727,13 @@ export class Sheet<T extends RecordLike = RecordLike> {
     return staged;
   }
 
-  async #upsertInTx(record: T, opts: UpsertOptions = {}): Promise<UpsertResult> {
+  /** `upsert` on a tx-bound sheet, with the consumer validator of the sheet it was called on. */
+  async #upsertInTx(
+    record: T,
+    opts: UpsertOptions,
+    validator: StandardSchemaV1<unknown, T> | undefined,
+  ): Promise<UpsertResult<T>> {
+    await this.#assertWritable();
     const tx = this.#transaction!;
     this.#ensureCoreSheetOpened();
     const config = await this.readConfig();
@@ -2546,20 +2757,29 @@ export class Sheet<T extends RecordLike = RecordLike> {
       (opts.allowMissingBody ?? false) ||
       (bodyField !== undefined && (record as Record<string, unknown>)[bodyField] === null);
 
-    // Standard Schema validator (host-side; may transform). JSON Schema +
-    // normalization + path rendering happen in the core's prepareUpsert (which
-    // re-runs JSON Schema on the transformed value — cheap, idempotent).
     let input: RecordLike = stripSymbols(record as RecordLike);
-    if (this.#validator !== undefined) {
-      input = await this.#validateHostSide(input, config);
+    const prevArg = recordPathOf(record);
+    // A record whose ids were filled ahead of its write must still be a create.
+    let mustCreate = (record as Record<symbol, unknown>)[RECORD_GENERATED_KEY] === true;
+
+    // The consumer validator runs host-side and may transform. It sees the
+    // record complete and valid: ids generated, then the persisted layers
+    // passed. The core's prepareUpsert re-runs those on what it returns.
+    if (validator !== undefined) {
+      if (generatesFields(config)) {
+        const values = this.#generated([input], [prevArg])[0]!;
+        if (Object.keys(values).length > 0) {
+          input = { ...input, ...values };
+          mustCreate = true;
+        }
+      }
+      input = await this.#validateHostSide(input, validator);
     }
 
-    const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
-    const prevArg = typeof previous === 'string' ? previous : undefined;
-
-    // Phase 1 (non-mutating): JSON Schema + normalize + render, in the core.
+    // Phase 1 (non-mutating), in the core: generated ids + JSON Schema +
+    // checks + normalize + render.
     const candidate = callCore(() =>
-      tx.coreTx.prepareUpsert(this.#name, input, prevArg, allowMissing),
+      tx.coreTx.prepareUpsert(this.#name, input, prevArg, allowMissing, { mustCreate }),
     ) as unknown as { path: string; nextText: string; record: RecordLike };
 
     // Pre-write unique-index check — throws before staging any bytes.
@@ -2572,7 +2792,14 @@ export class Sheet<T extends RecordLike = RecordLike> {
       path: string;
     };
     this.#invalidateIndexes();
-    return { blob: makeBlobHandle(this.#gitDir, outcome.blobHash, '100644'), path: outcome.path };
+    const written = candidate.record as Record<string | symbol, unknown>;
+    written[RECORD_SHEET_KEY] = this.#name;
+    written[RECORD_PATH_KEY] = outcome.path;
+    return {
+      blob: makeBlobHandle(this.#gitDir, outcome.blobHash, '100644'),
+      path: outcome.path,
+      record: written as T,
+    };
   }
 
   /**
@@ -2601,8 +2828,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
 
   /**
    * Pre-flight idempotency check for `upsert` — the core runs the prepare
-   * pipeline (validation, normalization, serialization) and compares the
-   * resulting bytes to the current blob, without mutating. Non-tx callers get a
+   * pipeline (validation, normalization, serialization; no id is generated)
+   * and compares the resulting bytes to the current blob, without mutating. Non-tx callers get a
    * short-lived read-only core transaction; a batch should use `willChangeAll`.
    */
   async willChange(record: T, opts: UpsertOptions = {}): Promise<WillChangeResult> {
@@ -2628,11 +2855,22 @@ export class Sheet<T extends RecordLike = RecordLike> {
       out[i] = { status: 'rejected', reason };
     };
 
-    // Phase 1 (host, async): body-presence guard + Standard Schema validation.
+    // Phase 1 (host, async): body-presence guard + the validation layers when a
+    // consumer validator follows them. The persisted ones run as one batch; if
+    // that throws (one record the core cannot marshal), each runs alone below
+    // and only the offender is rejected.
+    let persisted: CoreValidationIssue[][] | undefined;
+    if (this.#validator !== undefined && records.length > 1) {
+      try {
+        persisted = this.#persistedIssues(records.map((r) => stripSymbols(r as RecordLike)));
+      } catch {
+        persisted = undefined;
+      }
+    }
     const prepared: Array<WillChangePrepared | undefined> = new Array(records.length);
     for (let i = 0; i < records.length; i++) {
       try {
-        prepared[i] = await this.#willChangeHost(records[i]!, opts);
+        prepared[i] = await this.#willChangeHost(records[i]!, opts, persisted?.[i]);
       } catch (error) {
         reject(i, error);
       }
@@ -2678,7 +2916,11 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /** `willChange`'s host-side steps before the core: body guard + consumer validation. */
-  async #willChangeHost(record: T, opts: UpsertOptions): Promise<WillChangePrepared> {
+  async #willChangeHost(
+    record: T,
+    opts: UpsertOptions,
+    persisted?: readonly CoreValidationIssue[],
+  ): Promise<WillChangePrepared> {
     const config = await this.readConfig();
     const bodyField = config.format.body;
     if (
@@ -2699,11 +2941,9 @@ export class Sheet<T extends RecordLike = RecordLike> {
       (bodyField !== undefined && (record as Record<string, unknown>)[bodyField] === null);
     let input: RecordLike = stripSymbols(record as RecordLike);
     if (this.#validator !== undefined) {
-      input = await this.#validateHostSide(input, config);
+      input = await this.#validateHostSide(input, this.#validator, persisted);
     }
-    const previous = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
-    const prevArg = typeof previous === 'string' ? previous : undefined;
-    return { input, prevArg, allowMissing };
+    return { input, prevArg: recordPathOf(record), allowMissing };
   }
 
   /** `willChange`'s core step against an open core transaction (sync, non-mutating). */
@@ -2712,7 +2952,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // host-side unique-index pre-check — the same pipeline `upsert` runs, per
     // specs/api/sheet.md#willChange; willChange yields the byte comparison.
     const candidate = callCore(() =>
-      coreTx.prepareUpsert(this.#name, p.input, p.prevArg, p.allowMissing),
+      coreTx.prepareUpsert(this.#name, p.input, p.prevArg, p.allowMissing, { noGenerate: true }),
     ) as unknown as WillChangeCore['candidate'];
     const wc = callCore(() =>
       coreTx.willChange(this.#name, p.input, p.prevArg, p.allowMissing),

@@ -353,21 +353,34 @@ fn blob_text(repo: &gix::Repository, id: ObjectId) -> Result<String> {
     record::read_blob_text(repo, id)
 }
 
+/// A merge's reference issues, and the sources it moves.
+type Checked = (Vec<ValidationIssue>, Vec<(String, ObjectId)>);
+
 /// The reference pass on the tree a merge would land, against `ours`' tree
-/// (`specs/behaviors/references.md` "On merge"). Committing: a dangling
-/// reference is the error. Dry run: its issues are returned instead.
+/// (`specs/behaviors/references.md` "On merge"), with the reconciles the
+/// merge keeps (`specs/behaviors/sources.md` "Merges"). Committing: a
+/// dangling reference is the error. Dry run: its issues are returned instead.
+#[allow(clippy::too_many_arguments)]
 fn reference_check(
     repo: &gix::Repository,
+    ours: ObjectId,
     ours_tree: ObjectId,
     tree: ObjectId,
+    theirs: ObjectId,
     open_root: &str,
     commit: bool,
-) -> Result<Vec<ValidationIssue>> {
+) -> Result<Checked> {
     let cache = TreeCache::new();
     let ctx = Context::new(repo, &cache);
-    match reference::run_pass(&ctx, Some(ours_tree), tree, open_root) {
-        Ok(()) => Ok(Vec::new()),
-        Err(Error::ReferenceUnresolved { issues, .. }) if !commit => Ok(issues),
+    // Which reconcile each source keeps (specs/behaviors/sources.md
+    // "Merges"); the ones it takes from theirs go on the merge commit.
+    let names = crate::source::source_names(&ctx, &mut holo_tree::MutableTree::new(tree), open_root)?;
+    let moves = crate::source::merge_pins(repo, ours, theirs, &names)?;
+    let mut old_pins = crate::source::Pins::at(Some(ours));
+    let mut new_pins = crate::source::Pins::on(Some(ours), &moves);
+    match reference::run_pass(&ctx, Some(ours_tree), tree, open_root, &[], &mut old_pins, &mut new_pins) {
+        Ok(_) => Ok((Vec::new(), moves)),
+        Err(Error::ReferenceUnresolved { issues, .. }) if !commit => Ok((issues, moves)),
         Err(e) => Err(e),
     }
 }
@@ -381,6 +394,7 @@ fn write_merge_commit(
     ours: ObjectId,
     theirs: ObjectId,
     ours_ref: Option<&str>,
+    moves: &[(String, ObjectId)],
 ) -> Result<ObjectId> {
     let author = resolve_author(repo, opts.author.clone());
     let committer = opts.committer.clone().unwrap_or_else(|| author.clone());
@@ -392,10 +406,14 @@ fn write_merge_commit(
         .unwrap_or_else(|| format!("Merge {} into {}\n", opts.theirs, opts.ours));
     // Without trailers the message is written as given (unchanged bytes);
     // with them it is formatted exactly as a transaction's.
-    let message = if opts.trailers.is_empty() {
+    let mut trailers = opts.trailers.clone();
+    for (name, id) in moves {
+        trailers.push((crate::source::RECONCILED_TRAILER.to_string(), format!("{name}={id}")));
+    }
+    let message = if trailers.is_empty() {
         message
     } else {
-        format_commit_message(&message, &opts.trailers)
+        format_commit_message(&message, &trailers)
     };
     let commit = holo_repo::commit_tree(
         repo,
@@ -416,6 +434,11 @@ fn write_merge_commit(
 /// caller holds the write lock.
 pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<MergeResult> {
     validate_trailers(&opts.trailers)?;
+    if opts.trailers.iter().any(|(k, _)| k == crate::source::RECONCILED_TRAILER) {
+        return Err(Error::ReconcileInvalid {
+            message: "a Reconciled trailer is written by reconcile and by the merge itself, never by hand".into(),
+        });
+    }
     let ours = resolve_commit(repo, &opts.ours)?;
     let theirs = resolve_commit(repo, &opts.theirs)?;
     let ours_ref = if is_likely_branch(&opts.ours) { Some(qualify_ref(&opts.ours)) } else { None };
@@ -440,13 +463,16 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         // `theirs`' tree. Either way the branch would hold `theirs`' tree:
         // the reference pass checks it against `ours` before anything moves.
         let theirs_tree = tree_of(repo, theirs)?;
-        result.issues = reference_check(
+        let (issues, moves) = reference_check(
             repo,
+            ours,
             tree_of(repo, ours)?,
             theirs_tree,
+            theirs,
             &opts.open_root,
             opts.commit,
         )?;
+        result.issues = issues;
         result.tree = Some(theirs_tree.to_string());
         if !opts.commit {
             result.outcome = MergeOutcome::DryRun;
@@ -464,7 +490,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
             return Ok(result);
         }
         let commit =
-            write_merge_commit(repo, opts, theirs_tree, ours, theirs, ours_ref.as_deref())?;
+            write_merge_commit(repo, opts, theirs_tree, ours, theirs, ours_ref.as_deref(), &moves)?;
         result.base = Some(ours.to_string());
         result.outcome = MergeOutcome::Merged;
         result.commit = Some(commit.to_string());
@@ -626,7 +652,8 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
     )?;
 
     // 5. The reference pass on the final tree, against ours'.
-    result.issues = reference_check(repo, ours_tree, tree_id, &opts.open_root, opts.commit)?;
+    let (issues, moves) = reference_check(repo, ours, ours_tree, tree_id, theirs, &opts.open_root, opts.commit)?;
+    result.issues = issues;
 
     // 6. Commit.
     result.tree = Some(tree_id.to_string());
@@ -634,7 +661,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         result.outcome = MergeOutcome::DryRun;
         return Ok(result);
     }
-    let commit = write_merge_commit(repo, opts, tree_id, ours, theirs, ours_ref.as_deref())?;
+    let commit = write_merge_commit(repo, opts, tree_id, ours, theirs, ours_ref.as_deref(), &moves)?;
     result.outcome = MergeOutcome::Merged;
     result.commit = Some(commit.to_string());
     Ok(result)

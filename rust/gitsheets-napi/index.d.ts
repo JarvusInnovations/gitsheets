@@ -23,7 +23,7 @@ export declare function parseRecords(documents: Array<string>): Array<JsValue>
  */
 export declare function serializeRecords(records: Array<JsValue>): Array<string>
 /**
- * One JSON-Schema validation failure, marshalled to the `ValidationIssue`
+ * One validation failure, marshalled to the `ValidationIssue`
  * shape the host surface uses (`source`/`schemaPath`/`code`, with snake fields
  * rendered camelCase by napi). Returned by [`validate_batch`].
  */
@@ -35,7 +35,8 @@ export interface JsValidationIssue {
   code?: string
   /**
    * The contract name, when the failing branch is a declared contract
-   * composed via `allOf` (specs/behaviors/contracts.md).
+   * composed via `allOf`, or the failing check is a contract's
+   * (specs/behaviors/contracts.md).
    */
   contract?: string
   /**
@@ -50,6 +51,11 @@ export interface JsValidationIssue {
    */
   sheet?: string
   target?: string
+  /**
+   * The target's source, for a reference into a named source
+   * (specs/behaviors/sources.md).
+   */
+  targetSource?: string
   value?: string
 }
 /**
@@ -73,8 +79,33 @@ export declare function renderPathsBatch(template: string, records: Array<JsValu
  * tree of a repository — so its file `$ref`s resolve
  * (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
  * a file `$ref` is `config_invalid`.
+ *
+ * `checks` is a list in the `[[gitsheet.checks]]` form, run on each record
+ * the schema passes (specs/behaviors/checks.md); a malformed one is
+ * `config_invalid`.
  */
-export declare function validateBatch(schema: JsValue, records: Array<JsValue>, source?: JsSchemaSource | undefined | null): Array<Array<JsValidationIssue>>
+export declare function validateBatch(schema: JsValue, records: Array<JsValue>, source?: JsSchemaSource | undefined | null, checks?: JsValue | undefined | null): Array<Array<JsValidationIssue>>
+/**
+ * Validate a batch of records against one contract document alone — its
+ * schema, then its checks — as consumer verification's rung 2 does
+ * (specs/behaviors/contracts.md). Issues per record; a document that does
+ * not compile is `ConfigError(config_invalid)`.
+ */
+export declare function validateContractBatch(document: JsValue, records: Array<JsValue>): Array<Array<JsValidationIssue>>
+/**
+ * Validate records against everything the sheet `name` declares at
+ * `treeRef` — effective schema (contracts and schema files included), then
+ * effective checks — opening it once. Issues per record; nothing is
+ * generated or written.
+ */
+export declare function validateSheetRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, records: Array<JsValue>): Array<Array<JsValidationIssue>>
+/**
+ * The generated ids a create of each record would get at `treeRef`, by
+ * field, `{}` for a record left alone — `sheet.generateFields`
+ * (specs/behaviors/generated-ids.md). `previousPaths` aligns with `records`.
+ * Writes nothing. `idClockMs` / `idEntropy` fix the source, for tests.
+ */
+export declare function generateFields(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, records: Array<JsValue>, previousPaths: Array<string | undefined | null>, idClockMs?: number | undefined | null, idEntropy?: Buffer | undefined | null): Array<JsValue>
 /**
  * Where a schema was read from: `configPath` (the sheet config's tree path)
  * in the tree `treeRef` (a tree, commit, or ref) of the repository at
@@ -131,6 +162,14 @@ export declare function contractPath(name: string): string
  * Throws `ContractError(contract_invalid)` naming the violated rule.
  */
 export declare function checkContractDocument(name: string, input: string | JsValue, format?: string | undefined | null): void
+/**
+ * What stands between a sheet's existing records and adopting a contract
+ * document (specs/behaviors/contracts.md "Adoption is gated on existing
+ * data"): every record at `treeRef` against the sheet's effective schema and
+ * checks with the document implemented too. `document` is JSON or TOML text
+ * per `format`. Issues carry `record`; empty when adoption may go ahead.
+ */
+export declare function contractAdoptionIssues(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, document: string, format: string): Array<JsValidationIssue>
 /**
  * Load a vendored contract document `name` from the committed tree at
  * `treeRef` (scoped under `openRoot`), returning it as JSON text on success.
@@ -429,6 +468,45 @@ export interface JsTransactionOptions {
   replace?: string
   /** Commit even when nothing changed. */
   allowEmpty?: boolean
+  /** Reconcile these sources, in order (specs/behaviors/sources.md). */
+  reconcile?: Array<JsReconcile>
+  /**
+   * With `reconcile`: land the commit when moving a source loses records that
+   * unwritten working records still reference; the issues come back in
+   * the result's `issues`.
+   */
+  allowUnresolved?: boolean
+  /**
+   * Test-only: fix the clock (Unix milliseconds) and the randomness (bytes
+   * read in order, repeating) generated ids are made from
+   * (specs/behaviors/generated-ids.md "Time and randomness").
+   */
+  idClockMs?: number
+  idEntropy?: Buffer
+}
+/** How `CoreTransaction.prepareUpsert` treats generated ids. */
+export interface JsPrepareOptions {
+  /** Take the record as given: fill nothing (the `willChange` pipeline). */
+  noGenerate?: boolean
+  /**
+   * The record is a create filled earlier: a path that holds a record is
+   * `TransactionError(id_generation_failed)`.
+   */
+  mustCreate?: boolean
+}
+/**
+ * One source a transaction reconciles: its name and, optionally, the
+ * commit-ish to reconcile to (default: its declared ref's commit now; for an
+ * undeclared source, the ref to declare it with).
+ */
+export interface JsReconcile {
+  source: string
+  commit?: string
+}
+/** A source a commit moved, and the commit it now stands at. */
+export interface JsReconciled {
+  source: string
+  commit: string
 }
 /**
  * The outcome of [`CoreTransaction::finalize`]. A no-op (no mutation, or the
@@ -440,6 +518,13 @@ export interface JsTransactionResult {
   refName?: string
   parentCommitHash?: string
   replacedCommitHash?: string
+  /**
+   * A reconcile with `allowUnresolved`: the reference issues the commit
+   * landed with; empty otherwise.
+   */
+  issues: Array<JsValidationIssue>
+  /** The sources the commit moved. */
+  reconciled: Array<JsReconciled>
 }
 /** The outcome of [`CoreTransaction::stage_upsert`]. */
 export interface JsStageOutcome {
@@ -512,10 +597,76 @@ export declare function rollupStatus(gitDir: string, treeRef: string, name: stri
  */
 export declare function sheetGeometry(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): JsValue | null
 /**
- * The whole-sheet check (schema + references) at `treeRef` — `git sheet
- * check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+ * The whole-sheet check (schema, checks and, unless `references` is false,
+ * references) at `treeRef` — `git sheet check <sheet>` /
+ * `sheet.checkRecords()`. Writes nothing.
  */
-export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string): Array<JsValidationIssue>
+export declare function checkRecords(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, history?: string | undefined | null, references?: boolean | undefined | null): Array<JsValidationIssue>
+/**
+ * One declared source: its declaration, and the commit it stands at (the
+ * nearest reconcile; null when never reconciled).
+ */
+export interface JsSource {
+  name: string
+  description?: string
+  ref: string
+  commit?: string
+}
+/** One problem `checkSources` found. */
+export interface JsSourceProblem {
+  source: string
+  code: string
+  message: string
+}
+/** What `checkSources` reports for one commit. */
+export interface JsSourceReport {
+  commit: string
+  sources: Array<JsSource>
+  problems: Array<JsSourceProblem>
+}
+/** One reference read through. */
+export interface JsFollowed {
+  path: Array<string>
+  source?: string
+  sheet: string
+  key: string
+  record?: JsValue
+  problem?: string
+}
+/** One reference that names a target key. */
+export interface JsReferenceHolder {
+  sheet: string
+  record: string
+  path: Array<string>
+}
+/** One target key and the references that name it. */
+export interface JsUsageEntry {
+  key: string
+  by: Array<JsReferenceHolder>
+}
+/**
+ * The sources declared at `treeRef` (`repo.sources`), each with the commit
+ * it stands at when `resolve` (which reads history: a shallow clone may not
+ * have it).
+ */
+export declare function listSources(gitDir: string, treeRef: string, openRoot: string, history?: string | undefined | null, resolve?: boolean | undefined | null): Array<JsSource>
+/** Check one commit's reconcile records (`repo.checkSources`). */
+export declare function checkSources(gitDir: string, rev: string, openRoot: string): JsSourceReport
+/**
+ * Read through the references a record holds in `field`, at `treeRef`
+ * (`sheet.follow`).
+ */
+export declare function followReference(gitDir: string, treeRef: string, name: string, configPath: string, openRoot: string, prefix: string, path: string, field: string, history?: string | undefined | null): Array<JsFollowed>
+/**
+ * Resolve one reference `{ source?, sheet, key }` at `treeRef` and read the
+ * record it names, or `null` (`repo.readReference`).
+ */
+export declare function readReference(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string, key: string, history?: string | undefined | null): JsValue | null
+/**
+ * Every key of a target sheet with the references that name it
+ * (`repo.referenceUsage`), sorted by key.
+ */
+export declare function referenceUsage(gitDir: string, treeRef: string, openRoot: string, source: string | undefined | null, sheet: string, history?: string | undefined | null): Array<JsUsageEntry>
 /** Options for [`sync_branch`]. */
 export interface JsSyncOptions {
   /** Local branch (bare name or qualified ref). */
@@ -777,26 +928,38 @@ export declare class CoreTransaction {
   openSheet(name: string, configPath: string, openRoot: string, prefix: string): void
   /**
    * Phase 1 of the two-phase protocol *(non-mutating)*. Returns the candidate
-   * (`path`, `nextText`, and the normalized `record`) for the host validator;
-   * the candidate is stashed for a subsequent `stageUpsert`. A JSON-Schema
-   * rejection throws `ValidationError` here, before any bytes are written.
+   * (`path`, `nextText`, the normalized `record`, and `generated`, the ids
+   * this call filled) for the host validator; the candidate is stashed for a
+   * subsequent `stageUpsert`. A JSON-Schema or record-check rejection throws `ValidationError` here, before any bytes are written.
    */
-  prepareUpsert(name: string, record: JsValue, previousPath?: string | undefined | null, allowMissingBody?: boolean | undefined | null): object
+  prepareUpsert(name: string, record: JsValue, previousPath?: string | undefined | null, allowMissingBody?: boolean | undefined | null, opts?: JsPrepareOptions | undefined | null): object
   /**
    * Phase 3 *(mutating)*: write the stashed candidate from the last
    * `prepareUpsert` for `name`. Marks the transaction mutated.
    */
   stageUpsert(name: string): JsStageOutcome
   /**
-   * The JSON-Schema layer alone against the opened sheet's effective schema
+   * The persisted layers against the opened sheet: its effective schema
    * (contracts + `[gitsheet.schema]`, schema files resolved from this
-   * transaction's tree): the issues, empty when valid. Non-mutating. The
-   * host runs it before a consumer Standard Schema validator.
+   * transaction's tree), then its effective checks. The issues, empty when
+   * valid. Non-mutating. The host runs it before a consumer Standard Schema
+   * validator.
    */
-  validateShape(name: string, record: JsValue): Array<JsValidationIssue>
+  validateRecord(name: string, record: JsValue): Array<JsValidationIssue>
+  /**
+   * The generated ids a create of each record would get, by field, `{}` for
+   * a record left alone (specs/behaviors/generated-ids.md). Paths are clear
+   * of this transaction's tree and of each other. Non-mutating.
+   */
+  generateFields(name: string, records: Array<JsValue>, previousPaths: Array<string | undefined | null>): Array<JsValue>
+  /**
+   * How many snippets the opened sheet's engine holds — path expressions,
+   * comparators, checks. Set at open; it must not grow with use.
+   */
+  snippetCount(name: string): number
   /**
    * Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
-   * then a byte comparison to the existing blob. Non-mutating.
+   * except that no id is generated, then a byte comparison to the existing blob. Non-mutating.
    */
   willChange(name: string, record: JsValue, previousPath?: string | undefined | null, allowMissingBody?: boolean | undefined | null): object
   /**
@@ -907,10 +1070,11 @@ export declare class CoreTransaction {
    */
   rollupStatus(name: string): Array<JsRollupEntry>
   /**
-   * The whole-sheet check (schema + references) over this transaction's
-   * tree, writing nothing (specs/behaviors/references.md).
+   * The whole-sheet check (schema, checks and, unless `references` is
+   * false, references) over this transaction's tree, writing nothing
+   * (specs/behaviors/references.md).
    */
-  checkRecords(name: string, openRoot: string): Array<JsValidationIssue>
+  checkRecords(name: string, openRoot: string, references?: boolean | undefined | null): Array<JsValidationIssue>
   /**
    * An opened sheet's effective geometry declaration, from this
    * transaction's tree (`specs/behaviors/geometry.md` "Effective
@@ -929,6 +1093,19 @@ export declare class CoreTransaction {
    * re-check + CAS ref movement. Consumes the transaction.
    */
   finalize(): JsTransactionResult
+  /**
+   * Read through the references an opened sheet's record holds in
+   * `field`, against this transaction's tree
+   * (specs/behaviors/references.md "Reading through a reference").
+   */
+  followReference(name: string, openRoot: string, path: string, field: string): Array<JsFollowed>
+  /**
+   * Rewrite an opened sheet's references that this transaction's config
+   * change left in the previous declaration's form
+   * (specs/behaviors/references.md "Changing a declaration"). Returns the
+   * record paths rewritten.
+   */
+  migrateReferences(name: string, configPath: string): Array<string>
   /** Discard without committing (handler threw). Releases the writer slot. */
   discard(): void
 }

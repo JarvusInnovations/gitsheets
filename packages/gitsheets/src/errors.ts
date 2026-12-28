@@ -5,14 +5,16 @@ export interface ValidationIssue {
   readonly path: string[];
   readonly message: string;
   /**
-   * Which layer raised it: a per-write validation layer, the commit-time
+   * Which layer raised it: a per-write validation layer (`check` is a record
+   * check, specs/behaviors/checks.md), the commit-time
    * reference pass, or a sheet's attachment policy
    * (specs/behaviors/attachments.md "Attachment policy").
    */
-  readonly source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  readonly source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   readonly schemaPath?: string;
+  /** The failing schema keyword; the check's name when `source` is `'check'`. */
   readonly code?: string;
-  /** The contract name, when the failing branch is a declared contract composed via `allOf`. */
+  /** The contract name, when the failing schema branch or check is a declared contract's. */
   readonly contract?: string;
   /**
    * The record's sheet-relative path, in a multi-record conformance report
@@ -25,6 +27,11 @@ export interface ValidationIssue {
   readonly sheet?: string;
   /** Reference issues: the target sheet. */
   readonly target?: string;
+  /**
+   * Reference issues: the target's source, for a reference into a named
+   * source (specs/behaviors/sources.md); absent for a local target.
+   */
+  readonly targetSource?: string;
   /** Reference issues: the unresolved value, as a string. */
   readonly value?: string;
 }
@@ -49,14 +56,18 @@ const STATUS_BY_CODE = {
   push_daemon_running: 409,
   transaction_closed: 409,
   sheet_derived: 409,
+  id_generation_failed: 409,
   lock_held: 409,
   trailer_invalid: 422,
+  reconcile_invalid: 422,
   tip_mismatch: 409,
   tip_published: 409,
   replace_daemon_running: 409,
   ref_not_found: 404,
   not_an_ancestor: 409,
   parent_not_found: 404,
+  source_history_incomplete: 409,
+  source_objects_missing: 409,
   path_render_failed: 422,
   path_invalid_chars: 422,
   record_not_found: 404,
@@ -124,8 +135,10 @@ export type TransactionErrorCode =
   | 'push_daemon_running'
   | 'transaction_closed'
   | 'sheet_derived'
+  | 'id_generation_failed'
   | 'lock_held'
   | 'trailer_invalid'
+  | 'reconcile_invalid'
   | 'tip_mismatch'
   | 'tip_published'
   | 'replace_daemon_running';
@@ -172,7 +185,12 @@ export class IndexError extends GitsheetsError {
   }
 }
 
-export type RefErrorCode = 'ref_not_found' | 'not_an_ancestor' | 'parent_not_found';
+export type RefErrorCode =
+  | 'ref_not_found'
+  | 'not_an_ancestor'
+  | 'parent_not_found'
+  | 'source_history_incomplete'
+  | 'source_objects_missing';
 
 export class RefError extends GitsheetsError {
   constructor(code: RefErrorCode, message: string, options?: GitsheetsErrorOptions) {

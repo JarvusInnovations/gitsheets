@@ -4,7 +4,7 @@
 
 `gitsheets-api` serves a gitsheets repository over HTTP. It is its own npm package (`packages/gitsheets-api/`), published unscoped as `gitsheets-api` in lockstep with `gitsheets` on the `v*` track ([behaviors/distribution.md](../behaviors/distribution.md)), and a consumer of the `gitsheets` library like `gitsheets-axi` ([api/axi.md](axi.md)). The library package itself ships no HTTP layer.
 
-The core of the package is a **Fastify plugin**, `gitsheetsApi`, that an application registers under a prefix of its choice. The package also ships adapters that mount it in a Node HTTP server, in Express or Connect, and in Vite's dev server, and a standalone server, `gitsheets-api serve`. Behind the plugin, one small **backend** interface reaches git. The package ships the **local** backend, which drives the library against a repository on disk.
+The core of the package is a **Fastify plugin**, `gitsheetsApi`, that an application registers under a prefix of its choice. Not a framework-neutral `(Request) => Promise<Response>` handler, because Fastify validates and serializes from JSON Schema, generates the OpenAPI document and gives `authorize` a hook, and the only runtimes it rules out (edge workers) are out of scope. The package also ships adapters that mount it in a Node HTTP server, in Express or Connect, and in Vite's dev server, and a standalone server, `gitsheets-api serve`. Behind the plugin, one small **backend** interface reaches git. The package ships the **local** backend, which drives the library against a repository on disk.
 
 What it serves:
 
@@ -24,6 +24,7 @@ Policy lives in the repository, per sheet, in the sheet's own config ([Sheet pol
 - Client types generated per sheet from its schema or contract. The client is generic over the record type: `records`, `recordsNdjson`, `recordsGeojson`, `record` and `submission` take it as a type parameter (`SubmissionDetail<R>` types each change's `before` and `after` as `R | null`).
 - CORS. The plugin registers no CORS handling; an application that serves the API to another origin adds it in its own scope.
 - Renaming a record, removing an attachment, and writing sheet configs. The API writes records and attachments only, never anything under `.gitsheets/`.
+- Reconciling a [source](../behaviors/sources.md), and reading a source's records. A reconcile writes a source file under `.gitsheets/` and is a sync tool's operation, not a record write; a source's records belong to no sheet listed at `GET /v0/sheets`, so serving them would need read policy the API does not have. What the API does do: every write and accept runs the core's reference pass, which resolves source-qualified references through each source's nearest reconcile exactly as the library does, and a reference issue into a source carries `targetSource` ([Validation issues](#validation-issues)).
 - Per-record read rules. `authorize` can refuse a sheet, a record or an attachment by what the URL names ([Authorize and Actor](#authorize-and-actor)), but it cannot hide some records of a list: a records route returns every record that matches its query, and nothing masks fields in a response. A sheet some readers must not see is refused whole.
 - Personal data. The API never writes an IP address, a user agent, or a request body into a commit ([Commit metadata](#commit-metadata)), and there is no per-field "public" flag: data that must not be public does not belong in the repository.
 
@@ -270,6 +271,7 @@ interface ChangeFacts {             // one per change, in order, at the commit i
   path: string;                    // the record path: as given (patch, delete) or rendered (upsert)
   exists: boolean;                 // a record is at that path
   rollup: boolean;                 // the sheet is a rollup sheet
+  generated?: Record<string, string>; // upsert: the generated ids this change was given, when any
 }
 
 interface ChangeSummary {           // one record a submission changes (GET /v0/submissions?include=changes)
@@ -293,7 +295,7 @@ interface CommitMeta {
 }
 ```
 
-**The effective schema.** `SheetInfo.schema` is the schema a write is checked against: the sheet's `[gitsheet.schema]` composed with its declared contracts as [behaviors/contracts.md § Composition and enforcement](../behaviors/contracts.md#composition-and-enforcement) states (`allOf`, every contract and then the sheet's own schema), as one self-contained JSON Schema document. Schema files the sheet's schema references ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)) and the vendored contract documents are bundled under its `definitions`, each contract with its `$id` and `$schema` dropped and its local `$ref`s rewritten to its place in the bundle. A sheet with contracts and no schema of its own reports the composed contracts; a sheet with neither reports `null`.
+**The effective schema.** `SheetInfo.schema` is the schema a write is checked against: the sheet's `[gitsheet.schema]` composed with its declared contracts as [behaviors/contracts.md § Composition and enforcement](../behaviors/contracts.md#composition-and-enforcement) states (`allOf`, every contract and then the sheet's own schema), as one self-contained JSON Schema document. Schema files the sheet's schema references ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)) and the vendored contract documents are bundled under its `definitions`, each contract with its `$id`, its `$schema` and its [`checks`](../behaviors/contracts.md#checks) dropped and its local `$ref`s rewritten to its place in the bundle. A sheet with contracts and no schema of its own reports the composed contracts; a sheet with neither reports `null`.
 
 **Geometry.** `SheetInfo.geometry` is the sheet's effective geometry as the library reports it (`sheet.geometry()`, [behaviors/geometry.md § Effective geometry](../behaviors/geometry.md#effective-geometry)): where its schema and contracts mark a record's geometry, with `x-ogc-role = 'primary-geometry'` on one field or `x-gitsheets-role = 'latitude'` / `'longitude'` on two. The API reads no geometry setting of its own.
 
@@ -301,7 +303,7 @@ interface CommitMeta {
 
 The write methods, as the plugin uses them:
 
-- **`inspect`** gives the plugin the facts its policy needs, read at `commit` (the target's tip) and writing nothing: for each change, its record path and whether a record is there, and whether its sheet is a rollup sheet. An upsert's path is the one its record renders to; a patch's is the path given, after the backend has checked that a record is there (`404` `record_not_found`) and that the patched record renders to the same path (`400` `request_invalid`); a delete's is the path given, with a record there. An unknown sheet is `sheet_not_found`, and the library's own errors (a record whose path cannot be rendered) keep their codes.
+- **`inspect`** gives the plugin the facts its policy needs, read at `commit` (the target's tip) and writing nothing: for each change, its record path and whether a record is there, and whether its sheet is a rollup sheet. An upsert's path is the one its record renders to; when it creates a record on a sheet with [generated ids](../behaviors/generated-ids.md) and lacks them, `inspect` draws them (`sheet.generateFields`, over all of the write's records of that sheet together, so no two clash) and returns them as `generated`, and the plugin puts them in the record of the change it then writes; a patch's is the path given, after the backend has checked that a record is there (`404` `record_not_found`) and that the patched record renders to the same path (`400` `request_invalid`); a delete's is the path given, with a record there. An unknown sheet is `sheet_not_found`, and the library's own errors (a record whose path cannot be rendered) keep their codes.
 - **`write`** makes one commit on `input.target` from `input.parent`, and **`submit`** one commit on the new branch of submission `id` from `input.parent`. Each writes exactly `input.changes`, `input.files` and `input.commit`. When the target is not at `input.parent` as the write opens or as it commits, `write` refuses with the library's `parent_moved` and writes nothing, so the facts and checks the plugin ran still describe the commit that lands. `submit` with an `id` whose branch already exists returns that submission with `created: false`, without writing. A no-op returns `commit: null` / `submission: null`. A `ValidationError` raised while one change is applied (its record's schema and contracts, its attachments) carries that change's index as `change` on each of its issues; the plugin adds `sheet` and `record` ([Validation issues](#validation-issues)). The plugin derives `id` ([`POST /v0/submissions`](#post-v0submissions)); the backend only names the branch with it.
 - **`submissions`** lists the open submissions, paged. With `changes: true` it adds `changes` (`ChangeSummary[]`) to each submission of the page it returns, and to no other, as [`GET /v0/submissions`](#get-v0submissionspageperpageinclude) defines them; without it no submission carries `changes`. It never runs the accept check. A submission whose changes it cannot read carries `changes: null` and `changesError`, the value `submission(id)` would throw for the same reason; the plugin turns that into a problem document, and the rest of the page stands. A submission returned without a `changes` member when `changes: true` was asked (a backend that ignores the option) is the backend's bug, and the plugin never answers it with a silent `200`: it gives that submission `changes: null` and `changesError` `500` `internal_error`, and logs it.
 - **`lookup`** finds a submission by id, open or accepted, without the review detail; **`submission`** adds it. `accept` and `reject` refuse an unknown id (`submission_not_found`) and an accepted submission (`submission_not_open`) themselves too, since the plugin's lookup and the backend's write are separate calls.
@@ -577,7 +579,7 @@ A write is one request. With files it is `multipart/form-data`: a first part nam
 
 | Change | Fields | Effect |
 | --- | --- | --- |
-| `upsert` | `sheet`, `record`, optional `attachments` | `sheet.upsert(record)`: written at the path its template renders ([behaviors/path-templates.md](../behaviors/path-templates.md)) |
+| `upsert` | `sheet`, `record`, optional `attachments` | `sheet.upsert(record)`: written at the path its template renders ([behaviors/path-templates.md](../behaviors/path-templates.md)). A field the sheet [generates](../behaviors/generated-ids.md) may be left out to create a record; the response gives its value |
 | `patch` | `sheet`, `path`, `patch`, optional `attachments` | An RFC 7396 merge patch on the record at `path` ([behaviors/patch-semantics.md](../behaviors/patch-semantics.md)). No record there is `404` `record_not_found`. A patch whose result renders to a different path is `400` `request_invalid`: renames are not part of `/v0` |
 | `delete` | `sheet`, `path` | `sheet.delete(path)`; its attachments go with it ([behaviors/attachments.md § Cascade](../behaviors/attachments.md#cascade-on-record-delete)). No record there is `404` `record_not_found` |
 
@@ -611,7 +613,7 @@ A request that fails a check makes **no commit and no branch**, and writes no ob
 7. **Resolve** each change at the target's tip (the backend's `inspect`): the path an upsert renders (`422` `path_invalid_chars`), the record a patch or delete names (`404` `record_not_found`; a patch that would move it, `400`), two changes on one record (`400`), a rollup sheet and the action against `allow` (`403` `sheet_not_writable`), then a direct write's signed-in actor (`403` `not_authorized`).
 8. **[`beforeWrite`](#beforewrite)**, with the changes resolved at step 7: `403` `not_authorized`, or its 4xx.
 9. **Attachments**: the API's own checks ([below](#attachments-through-the-api)): a policy table on the sheet, and each part's `Content-Type` against its name's extension (`415`). The library's checks of the files, and its metadata stripping, run at step 10.
-10. **Validate and write** in one `repo.transact` whose parent is the target's tip that steps 6 to 9 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): change by change, each record against the sheet's effective JSON Schema, contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then that change's files through `setAttachments` against the sheet's [attachment policy](../behaviors/attachments.md#what-is-checked) (type, size as sent, signature, structure, count: `415`, `413`, `422`), stripped of their metadata as they are stored ([Metadata](#attachments-through-the-api)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is the library's error (`422` `validation_failed` or `reference_unresolved`, or an attachment code) with its `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
+10. **Validate and write** in one `repo.transact` whose parent is the target's tip that steps 6 to 9 ran against (a target that has moved since is `parent_moved`, [Concurrency](#concurrency)): change by change, each record against the sheet's effective JSON Schema and [checks](../behaviors/checks.md), contracts included ([behaviors/validation.md](../behaviors/validation.md), [behaviors/contracts.md](../behaviors/contracts.md)), then that change's files through `setAttachments` against the sheet's [attachment policy](../behaviors/attachments.md#what-is-checked) (type, size as sent, signature, structure, count: `415`, `413`, `422`), stripped of their metadata as they are stored ([Metadata](#attachments-through-the-api)), then, at commit, the reference pass ([behaviors/references.md § Integrity at commit](../behaviors/references.md#integrity-at-commit)). A failure is the library's error (`422` `validation_failed` or `reference_unresolved`, or an attachment code) with its `issues`, each naming its change and record ([Validation issues](#validation-issues)), and the transaction commits nothing ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)). Blobs written while staging may stay in the object database, unreferenced, until git's garbage collection removes them.
 
 An accept runs step 1, its optional body (`400`, `415`), then in its queue slot: the submission is found open (`404`, `409`), `beforeWrite`, the merge's dry run (`409` `merge_conflict`), the accept check (`422`) and the merge commit ([accept](#post-v0submissionsidaccept)). A reject runs the same up to `beforeWrite`, then deletes the branch.
 
@@ -626,9 +628,11 @@ One commit on the target. `201` with:
   "changes": [{ "sheet": "resources", "path": "water/def456", "action": "create" }] }
 ```
 
+A change that was given [generated ids](../behaviors/generated-ids.md) also carries `generated`, each field and its value: `{ "sheet": "notes", "path": "3q1rkm8f", "action": "create", "generated": { "id": "3q1rkm8f" } }`.
+
 When nothing changed (every change was already true), there is no commit: `200` with `"commit": null` ([behaviors/transactions.md § Commit-on-success-only](../behaviors/transactions.md#commit-on-success-only)).
 
-`Idempotency-Key` is ignored on this route. A retried upsert or patch is a no-op; a retried delete is `404` `record_not_found`.
+`Idempotency-Key` is ignored on this route. A retried upsert or patch is a no-op, except an upsert that leaves out a [generated id](../behaviors/generated-ids.md), which creates another record: a client that may retry sends its own id. A retried delete is `404` `record_not_found`.
 
 #### Commit metadata
 
@@ -664,6 +668,8 @@ A submission is a commit on its own branch, proposing a write to the target.
 #### `POST /v0/submissions`
 
 The body is the same as `POST /v0/records`, and it passes the same shape, policy and validation checks against the target's tip ([Write semantics](#write-semantics)), except that the sheets must be in `submission` mode and any actor the `authorize` hook admits may submit.
+
+[Generated ids](../behaviors/generated-ids.md) are drawn when the submission is made, against the target's tip, and are part of its commit: accepting it keeps them. An id another record took on the target in the meantime is a merge conflict at accept (`409` `merge_conflict`).
 
 On success the write lands as one commit on a new branch, **`gitsheets/submissions/<target>/<id>`**, where `<target>` is the target's short name, created by the commit (`repo.transact({ parent: <target tip>, branch })`, [api/repository.md § repo.transact](repository.md#repotransactopts-handler)). The target does not move. `201` with `{ "submission": <the submission object> }` ([below](#the-submission-object)).
 
@@ -739,7 +745,7 @@ Merges an open submission into the target, as one slot of the write queue. An an
 
 0. **Records only.** A submission whose detail has any `outside` path is `409` `submission_outside_sheets`, naming the paths, and nothing moves. The API writes records and attachments only ([Not in scope](#not-in-scope)), and an accept through it is held to the same: a change to a sheet's config, its policy or anything else in the repository is merged by a person with git (or on GitHub), never by the review route.
 1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
-2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes (its `sheets`, from the tree) ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecords)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
+2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes (its `sheets`, from the tree) ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecordsopts)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value, and for a [check](../behaviors/checks.md) issue, whose path is always empty, by contract and check name). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
 3. **Commit.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', fastForward: false, message, trailers, author, committer })`: a **merge commit** with parents `[target tip, submission head]`, also when the target has not moved since the submission's base ([behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits)), with the [commit metadata](#commit-metadata) of an accept: the accepting actor as author, `Action: submission.accept`, the actor trailers and `Submission-Id`, the trailers in the ordered array form. Message default: `Accept submission <id>: <submission subject>`. A `message` given replaces the default whole, subject included, as a write's `message` does: the reviewer's words are the reviewer's. The submission stays identified without it, by the `Submission-Id` trailer and by the merge commit's second parent, the submission's head. The merge runs the reference pass again on what it lands, so a reference left dangling by a writer outside the API between the check and the merge is refused by the library (`422` `reference_unresolved`), and nothing moves.
 
 `200` with `{ "id", "status": "accepted", "commit": "<merge commit>", "target" }`. The submission's branch stays; its head is now reachable from the target, so it no longer lists as open.
@@ -866,13 +872,14 @@ An issue is the library's `ValidationIssue`, as JSON, plus `change`:
 interface ValidationIssue {
   path: string[];        // where in the record: JSON Pointer segments, every one a string
   message: string;       // human-readable; never parse it
-  source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   schemaPath?: string;   // json-schema: the failing keyword's location in the schema
-  code?: string;         // json-schema: the keyword ('required', 'type', …); 'reference'; or the attachment policy key
-  contract?: string;     // the declared contract whose branch failed
+  code?: string;         // json-schema: the keyword ('required', 'type', …); the check's name; 'reference'; or the attachment policy key
+  contract?: string;     // the declared contract whose branch or check failed
   sheet?: string;        // the sheet of the record the issue is about
   record?: string;       // that record's path
   target?: string;       // reference issues: the sheet referred to
+  targetSource?: string; // reference issues: the target's source, for a reference into a named source
   value?: string;        // reference issues: the unresolved value
   change?: number;       // a write's issues: the index in `changes` of the change it belongs to
 }
@@ -888,11 +895,12 @@ interface ValidationIssue {
 
 | Code | Status | From |
 | --- | ---: | --- |
-| `validation_failed` | 422 | a record fails its schema or contract on write, or the accept check finds a new schema issue |
+| `validation_failed` | 422 | a record fails its schema, a [check](../behaviors/checks.md) or a contract on write, or the accept check finds a new schema issue |
 | `reference_unresolved` | 422 | the commit-time reference pass, or the accept check finds a new reference issue |
 | `record_not_found` | 404 | a read, patch or delete at a path with no record; a missing attachment |
 | `ref_not_found` | 404 | `?ref=` or `/v0/refs/{ref}` does not resolve; a read at an unborn target |
 | `parent_moved` | 409 | an out-of-process writer moved the target twice during one write |
+| `id_generation_failed` | 409 | a create found no free [generated id](../behaviors/generated-ids.md#clashes) |
 | `index_unique_conflict` | 409 | a unique index would be violated |
 | `path_render_failed`, `path_invalid_chars` | 422 | a record's path cannot be rendered |
 | `config_invalid` | 500 | a sheet config, or one of its policy tables, is malformed |

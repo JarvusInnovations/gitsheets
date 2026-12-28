@@ -75,27 +75,40 @@ export interface SchemaSource {
   configPath: string;
 }
 
+/**
+ * A record check, in the `[[gitsheet.checks]]` form
+ * (specs/behaviors/checks.md): a JS expression over one record that must hold.
+ */
+export interface RecordCheck {
+  readonly name: string;
+  readonly expr: string;
+  readonly message?: string;
+}
+
 export async function validateRecord(opts: {
   record: Record<string, unknown>;
   schema: JSONSchema | null;
   schemaSourcePath?: string;
   /** Required to resolve file `$ref`s in `schema`; see {@link SchemaSource}. */
   schemaSource?: SchemaSource | undefined;
+  /** Checks to run once the schema passes. */
+  checks?: readonly RecordCheck[] | undefined;
   validator?: StandardSchemaV1 | undefined;
 }): Promise<Record<string, unknown>> {
-  const schema = opts.schema;
+  const { schema, checks } = opts;
   return validateRecordWith({
     record: opts.record,
-    // Compile-once + validate in the core; a schema that won't compile surfaces
-    // as a typed ConfigError(config_invalid) via callCore.
-    jsonSchemaIssues: schema
-      ? (record) => {
-          const [recordIssues = []] = callCore(() =>
-            addon.validateBatch(schema, [record], opts.schemaSource),
-          );
-          return recordIssues;
-        }
-      : undefined,
+    // Compile + validate in the core; a schema or check that won't compile
+    // surfaces as a typed ConfigError(config_invalid) via callCore.
+    persistedIssues:
+      schema || checks !== undefined
+        ? (record) => {
+            const [recordIssues = []] = callCore(() =>
+              addon.validateBatch(schema ?? {}, [record], opts.schemaSource, checks),
+            );
+            return recordIssues;
+          }
+        : undefined,
     validator: opts.validator,
   });
 }
@@ -108,31 +121,34 @@ export interface CoreValidationIssue {
   schemaPath?: string | null | undefined;
   code?: string | null | undefined;
   contract?: string | null | undefined;
+  record?: string | null | undefined;
+  sheet?: string | null | undefined;
+  target?: string | null | undefined;
+  targetSource?: string | null | undefined;
+  value?: string | null | undefined;
 }
 
 /**
- * @internal — the two-layer pipeline with the JSON-Schema step supplied by
- * the caller: a tx-bound Sheet runs it through the core sheet opened on the
- * transaction's tree (its effective schema, schema files included).
+ * @internal — the validation pipeline with the persisted layers (JSON Schema,
+ * then checks) supplied by the caller: a Sheet runs them through the core
+ * sheet, on its effective schema and checks.
  */
 export async function validateRecordWith(opts: {
   record: Record<string, unknown>;
-  jsonSchemaIssues?: ((record: Record<string, unknown>) => CoreValidationIssue[]) | undefined;
+  persistedIssues?: ((record: Record<string, unknown>) => CoreValidationIssue[]) | undefined;
   validator?: StandardSchemaV1 | undefined;
 }): Promise<Record<string, unknown>> {
   const issues: ValidationIssue[] = [];
   let value: Record<string, unknown> = opts.record;
 
-  if (opts.jsonSchemaIssues) {
-    for (const issue of opts.jsonSchemaIssues(value)) {
-      issues.push(coreIssueToIssue(issue));
-    }
+  if (opts.persistedIssues) {
+    issues.push(...opts.persistedIssues(value).map(coreIssueToIssue));
   }
 
   if (issues.length > 0) {
-    throw new ValidationError('validation_failed', 'record failed JSON Schema validation', {
-      issues,
-    });
+    // One layer at a time: the issues are all the schema's or all the checks'.
+    const what = issues[0]!.source === 'check' ? 'record failed its checks' : 'record failed JSON Schema validation';
+    throw new ValidationError('validation_failed', what, { issues });
   }
 
   if (opts.validator) {
@@ -153,51 +169,26 @@ export async function validateRecordWith(opts: {
   return value;
 }
 
-/** Map a core `JsValidationIssue` onto the package `ValidationIssue` shape. */
-function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
-  const out: ValidationIssue = {
-    path: issue.path,
-    message: issue.message,
-    source: issue.source === 'standard-schema' ? 'standard-schema' : 'json-schema',
-  };
-  if (issue.schemaPath != null) {
-    Object.assign(out, { schemaPath: issue.schemaPath });
-  }
-  if (issue.code != null) {
-    Object.assign(out, { code: issue.code });
-  }
-  if (issue.contract != null) {
-    Object.assign(out, { contract: issue.contract });
-  }
-  return out;
-}
+const ISSUE_SOURCES: ReadonlySet<string> = new Set<ValidationIssue['source']>([
+  'json-schema',
+  'check',
+  'standard-schema',
+  'reference',
+  'attachment',
+]);
 
 /**
- * Map a core issue from `checkRecords` (schema or reference) onto the package
- * `ValidationIssue`, keeping every field the core set (`record`, `contract`,
- * and a reference issue's `sheet` / `target` / `value`).
+ * Map a core `JsValidationIssue` onto the package `ValidationIssue`, keeping
+ * every field the core set (`record`, `contract`, and a reference issue's
+ * `sheet` / `target` / `value`).
  */
-export function coreReportIssueToIssue(issue: {
-  path: string[];
-  message: string;
-  source: string;
-  schemaPath?: string | null;
-  code?: string | null;
-  contract?: string | null;
-  record?: string | null;
-  sheet?: string | null;
-  target?: string | null;
-  value?: string | null;
-}): ValidationIssue {
+export function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
   const out: ValidationIssue = {
     path: issue.path,
     message: issue.message,
-    source:
-      issue.source === 'standard-schema' || issue.source === 'reference' || issue.source === 'attachment'
-        ? issue.source
-        : 'json-schema',
+    source: ISSUE_SOURCES.has(issue.source) ? (issue.source as ValidationIssue['source']) : 'json-schema',
   };
-  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'value'] as const) {
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'targetSource', 'value'] as const) {
     const v = issue[key];
     if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
   }

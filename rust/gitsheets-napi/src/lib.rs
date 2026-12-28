@@ -34,6 +34,7 @@ use std::collections::HashSet;
 use gitsheets_core::engine::Engine;
 use gitsheets_core::index::{MultiIndex, UniqueIndex};
 use gitsheets_core::path_template::Template;
+use gitsheets_core::checks::CompiledChecks;
 use gitsheets_core::sheet::SortPlan;
 use gitsheets_core::query::{self, Filter, FilterPred};
 use gitsheets_core::validation::CompiledSchema;
@@ -342,7 +343,7 @@ pub fn serialize_records(env: Env, records: Vec<JsValue>) -> Result<Vec<String>>
 
 // ── definition logic: path templates, validation, embedded engine ────────────
 
-/// One JSON-Schema validation failure, marshalled to the `ValidationIssue`
+/// One validation failure, marshalled to the `ValidationIssue`
 /// shape the host surface uses (`source`/`schemaPath`/`code`, with snake fields
 /// rendered camelCase by napi). Returned by [`validate_batch`].
 #[napi(object)]
@@ -353,7 +354,8 @@ pub struct JsValidationIssue {
     pub schema_path: Option<String>,
     pub code: Option<String>,
     /// The contract name, when the failing branch is a declared contract
-    /// composed via `allOf` (specs/behaviors/contracts.md).
+    /// composed via `allOf`, or the failing check is a contract's
+    /// (specs/behaviors/contracts.md).
     pub contract: Option<String>,
     /// The record's sheet-relative path, in a multi-record conformance
     /// report (`ContractError.issues` from consumer-side contract
@@ -363,6 +365,9 @@ pub struct JsValidationIssue {
     /// the referring sheet, the target sheet, and the unresolved value.
     pub sheet: Option<String>,
     pub target: Option<String>,
+    /// The target's source, for a reference into a named source
+    /// (specs/behaviors/sources.md).
+    pub target_source: Option<String>,
     pub value: Option<String>,
 }
 
@@ -379,6 +384,7 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         record: issue.record,
         sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
         target: issue.reference.as_ref().map(|r| r.target.clone()),
+        target_source: issue.reference.as_ref().and_then(|r| r.target_source.clone()),
         value: issue.reference.map(|r| r.value),
     }
 }
@@ -420,12 +426,17 @@ pub fn render_paths_batch(env: Env, template: String, records: Vec<JsValue>) -> 
 /// tree of a repository — so its file `$ref`s resolve
 /// (specs/behaviors/validation.md "Schema files"). Without it, a schema holding
 /// a file `$ref` is `config_invalid`.
+///
+/// `checks` is a list in the `[[gitsheet.checks]]` form, run on each record
+/// the schema passes (specs/behaviors/checks.md); a malformed one is
+/// `config_invalid`.
 #[napi]
 pub fn validate_batch(
     env: Env,
     schema: JsValue,
     records: Vec<JsValue>,
     source: Option<JsSchemaSource>,
+    checks: Option<JsValue>,
 ) -> Result<Vec<Vec<JsValidationIssue>>> {
     let compiled = match source {
         None => CompiledSchema::compile(&schema.0),
@@ -441,12 +452,120 @@ pub fn validate_batch(
         Ok(c) => c,
         Err(err) => return Err(raise_core_error(&env, &err)),
     };
+    let checks = checks
+        .map(|list| {
+            let mut engine = Engine::new()?;
+            Ok((CompiledChecks::from_list(&list.0, &mut engine)?, engine))
+        })
+        .transpose();
+    let mut checks = match checks {
+        Ok(c) => c,
+        Err(err) => return Err(raise_core_error(&env, &err)),
+    };
     let mut out = Vec::with_capacity(records.len());
     for record in records {
-        let issues = compiled.validate(&record.0).into_iter().map(issue_to_js).collect();
-        out.push(issues);
+        let mut issues = compiled.validate(&record.0);
+        if let (true, Some((checks, engine))) = (issues.is_empty(), checks.as_mut()) {
+            issues = checks.run(&record.0, engine);
+        }
+        out.push(issues.into_iter().map(issue_to_js).collect());
     }
     Ok(out)
+}
+
+/// Validate a batch of records against one contract document alone — its
+/// schema, then its checks — as consumer verification's rung 2 does
+/// (specs/behaviors/contracts.md). Issues per record; a document that does
+/// not compile is `ConfigError(config_invalid)`.
+#[napi]
+pub fn validate_contract_batch(
+    env: Env,
+    document: JsValue,
+    records: Vec<JsValue>,
+) -> Result<Vec<Vec<JsValidationIssue>>> {
+    let mut rules = gitsheets_core::contract::DocumentRules::compile(&document.0)
+        .map_err(|err| raise_core_error(&env, &err))?;
+    Ok(records
+        .iter()
+        .map(|r| rules.validate(&r.0).into_iter().map(issue_to_js).collect())
+        .collect())
+}
+
+/// Validate records against everything the sheet `name` declares at
+/// `treeRef` — effective schema (contracts and schema files included), then
+/// effective checks — opening it once. Issues per record; nothing is
+/// generated or written.
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn validate_sheet_records(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+    records: Vec<JsValue>,
+) -> Result<Vec<Vec<JsValidationIssue>>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    Ok(records
+        .iter()
+        .map(|r| sheet.validate_record(&r.0).into_iter().map(issue_to_js).collect())
+        .collect())
+}
+
+/// The generated ids a create of each record would get at `treeRef`, by
+/// field, `{}` for a record left alone — `sheet.generateFields`
+/// (specs/behaviors/generated-ids.md). `previousPaths` aligns with `records`.
+/// Writes nothing. `idClockMs` / `idEntropy` fix the source, for tests.
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn generate_fields(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+    records: Vec<JsValue>,
+    previous_paths: Vec<Option<String>>,
+    id_clock_ms: Option<i64>,
+    id_entropy: Option<Buffer>,
+) -> Result<Vec<JsValue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    sheet.set_id_source(id_source(id_clock_ms, id_entropy));
+    fill_fields(&env, &mut sheet, &ctx, &mut tree, records, &previous_paths)
+}
+
+fn id_source(clock_ms: Option<i64>, entropy: Option<Buffer>) -> gitsheets_core::IdSource {
+    gitsheets_core::IdSource::from_hooks(clock_ms.map(|ms| ms.max(0) as u64), entropy.map(|b| b.to_vec()))
+}
+
+/// `(field, value)` pairs as an object.
+fn generated_to_js(generated: Vec<(String, String)>) -> JsValue {
+    JsValue(Value::Table(generated.into_iter().map(|(f, v)| (f, Value::String(v))).collect()))
+}
+
+fn fill_fields(
+    env: &Env,
+    sheet: &mut gitsheets_core::Sheet,
+    ctx: &Context<'_>,
+    tree: &mut gitsheets_core::record::MutableTree,
+    records: Vec<JsValue>,
+    previous_paths: &[Option<String>],
+) -> Result<Vec<JsValue>> {
+    let records: Vec<Value> = records.into_iter().map(|r| r.0).collect();
+    match sheet.generate_fields(ctx, tree, &records, previous_paths) {
+        Ok(filled) => Ok(filled.into_iter().map(|f| generated_to_js(f.generated)).collect()),
+        Err(err) => Err(raise_core_error(env, &err)),
+    }
 }
 
 /// Where a schema was read from: `configPath` (the sheet config's tree path)
@@ -576,6 +695,43 @@ pub fn check_contract_document(
         },
     };
     gitsheets_core::contract::check_contract_document(&name, &json)
+        .map_err(|err| raise_core_error(&env, &err))
+}
+
+/// What stands between a sheet's existing records and adopting a contract
+/// document (specs/behaviors/contracts.md "Adoption is gated on existing
+/// data"): every record at `treeRef` against the sheet's effective schema and
+/// checks with the document implemented too. `document` is JSON or TOML text
+/// per `format`. Issues carry `record`; empty when adoption may go ahead.
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn contract_adoption_issues(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+    document: String,
+    format: String,
+) -> Result<Vec<JsValidationIssue>> {
+    let input = match format.as_str() {
+        "json" => gitsheets_core::ContractHashInput::Json(document),
+        "toml" => gitsheets_core::ContractHashInput::Toml(document),
+        other => {
+            return Err(napi::Error::new(
+                Status::InvalidArg,
+                format!("contractAdoptionIssues: unknown format {other:?} — expected 'json' or 'toml'"),
+            ))
+        }
+    };
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    gitsheets_core::contract::adoption_issues(&ctx, &mut tree, &open_root, &config_path, &mut sheet, input)
+        .map(|issues| issues.into_iter().map(issue_to_js).collect())
         .map_err(|err| raise_core_error(&env, &err))
 }
 
@@ -1845,6 +2001,9 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
             if let Some(r) = &issue.reference {
                 io.set_named_property("sheet", env.create_string(&r.sheet)?)?;
                 io.set_named_property("target", env.create_string(&r.target)?)?;
+                if let Some(src) = &r.target_source {
+                    io.set_named_property("targetSource", env.create_string(src)?)?;
+                }
                 io.set_named_property("value", env.create_string(&r.value)?)?;
             }
             arr.set_element(i as u32, io)?;
@@ -1898,7 +2057,7 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
 use std::collections::HashMap;
 
 use gitsheets_core::sheet::Sheet as CoreSheet;
-use gitsheets_core::sheet::UpsertCandidate;
+use gitsheets_core::sheet::{PrepareOptions, UpsertCandidate};
 use gitsheets_core::store;
 use gitsheets_core::rollup::{RollupStatus, Stale};
 use gitsheets_core::transaction::{Author as CoreAuthor, Transaction, TransactionOptions};
@@ -1940,6 +2099,43 @@ pub struct JsTransactionOptions {
     pub replace: Option<String>,
     /// Commit even when nothing changed.
     pub allow_empty: Option<bool>,
+    /// Reconcile these sources, in order (specs/behaviors/sources.md).
+    pub reconcile: Option<Vec<JsReconcile>>,
+    /// With `reconcile`: land the commit when moving a source loses records that
+    /// unwritten working records still reference; the issues come back in
+    /// the result's `issues`.
+    pub allow_unresolved: Option<bool>,
+    /// Test-only: fix the clock (Unix milliseconds) and the randomness (bytes
+    /// read in order, repeating) generated ids are made from
+    /// (specs/behaviors/generated-ids.md "Time and randomness").
+    pub id_clock_ms: Option<i64>,
+    pub id_entropy: Option<Buffer>,
+}
+
+/// How `CoreTransaction.prepareUpsert` treats generated ids.
+#[napi(object)]
+pub struct JsPrepareOptions {
+    /// Take the record as given: fill nothing (the `willChange` pipeline).
+    pub no_generate: Option<bool>,
+    /// The record is a create filled earlier: a path that holds a record is
+    /// `TransactionError(id_generation_failed)`.
+    pub must_create: Option<bool>,
+}
+
+/// One source a transaction reconciles: its name and, optionally, the
+/// commit-ish to reconcile to (default: its declared ref's commit now; for an
+/// undeclared source, the ref to declare it with).
+#[napi(object)]
+pub struct JsReconcile {
+    pub source: String,
+    pub commit: Option<String>,
+}
+
+/// A source a commit moved, and the commit it now stands at.
+#[napi(object)]
+pub struct JsReconciled {
+    pub source: String,
+    pub commit: String,
 }
 
 /// The outcome of [`CoreTransaction::finalize`]. A no-op (no mutation, or the
@@ -1951,6 +2147,11 @@ pub struct JsTransactionResult {
     pub ref_name: Option<String>,
     pub parent_commit_hash: Option<String>,
     pub replaced_commit_hash: Option<String>,
+    /// A reconcile with `allowUnresolved`: the reference issues the commit
+    /// landed with; empty otherwise.
+    pub issues: Vec<JsValidationIssue>,
+    /// The sources the commit moved.
+    pub reconciled: Vec<JsReconciled>,
 }
 
 /// The outcome of [`CoreTransaction::stage_upsert`].
@@ -2020,6 +2221,14 @@ impl CoreTransaction {
             also_parents: opts.also_parents,
             replace: opts.replace,
             allow_empty: opts.allow_empty.unwrap_or(false),
+            reconcile: opts
+                .reconcile
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| (r.source, r.commit))
+                .collect(),
+            allow_unresolved: opts.allow_unresolved.unwrap_or(false),
+            id_source: id_source(opts.id_clock_ms, opts.id_entropy),
         };
         match Transaction::begin(&git_dir, core_opts) {
             Ok(tx) => Ok(CoreTransaction {
@@ -2058,9 +2267,9 @@ impl CoreTransaction {
     }
 
     /// Phase 1 of the two-phase protocol *(non-mutating)*. Returns the candidate
-    /// (`path`, `nextText`, and the normalized `record`) for the host validator;
-    /// the candidate is stashed for a subsequent `stageUpsert`. A JSON-Schema
-    /// rejection throws `ValidationError` here, before any bytes are written.
+    /// (`path`, `nextText`, the normalized `record`, and `generated`, the ids
+    /// this call filled) for the host validator; the candidate is stashed for a
+    /// subsequent `stageUpsert`. A JSON-Schema or record-check rejection throws `ValidationError` here, before any bytes are written.
     #[napi]
     pub fn prepare_upsert(
         &mut self,
@@ -2069,6 +2278,7 @@ impl CoreTransaction {
         record: JsValue,
         previous_path: Option<String>,
         allow_missing_body: Option<bool>,
+        opts: Option<JsPrepareOptions>,
     ) -> Result<JsObject> {
         let Self {
             inner,
@@ -2082,13 +2292,13 @@ impl CoreTransaction {
         let sheet = sheets
             .get_mut(&name)
             .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
-        let candidate = match sheet.prepare_upsert(
-            &ctx,
-            tree,
-            &record.0,
+        let prepare = PrepareOptions {
             previous_path,
-            allow_missing_body.unwrap_or(false),
-        ) {
+            allow_missing_body: allow_missing_body.unwrap_or(false),
+            no_generate: opts.as_ref().and_then(|o| o.no_generate).unwrap_or(false),
+            must_create: opts.as_ref().and_then(|o| o.must_create).unwrap_or(false),
+        };
+        let candidate = match sheet.prepare_upsert_with(&ctx, tree, &record.0, prepare) {
             Ok(c) => c,
             Err(err) => return Err(raise_core_error(&env, &err)),
         };
@@ -2100,6 +2310,10 @@ impl CoreTransaction {
             unsafe { JsValue::to_napi_value(env.raw(), JsValue(candidate.normalized.clone()))? };
         let rec = unsafe { JsUnknown::from_napi_value(env.raw(), rec_raw)? };
         obj.set_named_property("record", rec)?;
+        let generated = generated_to_js(candidate.generated.clone());
+        let gen_raw = unsafe { JsValue::to_napi_value(env.raw(), generated)? };
+        let gen = unsafe { JsUnknown::from_napi_value(env.raw(), gen_raw)? };
+        obj.set_named_property("generated", gen)?;
 
         pending.insert(name, candidate);
         Ok(obj)
@@ -2140,21 +2354,54 @@ impl CoreTransaction {
         })
     }
 
-    /// The JSON-Schema layer alone against the opened sheet's effective schema
+    /// The persisted layers against the opened sheet: its effective schema
     /// (contracts + `[gitsheet.schema]`, schema files resolved from this
-    /// transaction's tree): the issues, empty when valid. Non-mutating. The
-    /// host runs it before a consumer Standard Schema validator.
+    /// transaction's tree), then its effective checks. The issues, empty when
+    /// valid. Non-mutating. The host runs it before a consumer Standard Schema
+    /// validator.
     #[napi]
-    pub fn validate_shape(&mut self, name: String, record: JsValue) -> Result<Vec<JsValidationIssue>> {
+    pub fn validate_record(&mut self, name: String, record: JsValue) -> Result<Vec<JsValidationIssue>> {
         let sheet = self
             .sheets
-            .get(&name)
+            .get_mut(&name)
             .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
-        Ok(sheet.validate_shape(&record.0).into_iter().map(issue_to_js).collect())
+        Ok(sheet.validate_record(&record.0).into_iter().map(issue_to_js).collect())
+    }
+
+    /// The generated ids a create of each record would get, by field, `{}` for
+    /// a record left alone (specs/behaviors/generated-ids.md). Paths are clear
+    /// of this transaction's tree and of each other. Non-mutating.
+    #[napi]
+    pub fn generate_fields(
+        &mut self,
+        env: Env,
+        name: String,
+        records: Vec<JsValue>,
+        previous_paths: Vec<Option<String>>,
+    ) -> Result<Vec<JsValue>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        fill_fields(&env, sheet, &ctx, tree, records, &previous_paths)
+    }
+
+    /// How many snippets the opened sheet's engine holds — path expressions,
+    /// comparators, checks. Set at open; it must not grow with use.
+    #[napi]
+    pub fn snippet_count(&self, name: String) -> Result<u32> {
+        self.sheets
+            .get(&name)
+            .map(|s| s.snippet_count() as u32)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))
     }
 
     /// Pre-flight idempotency check (`Sheet.willChange`) — same phase-1 pipeline,
-    /// then a byte comparison to the existing blob. Non-mutating.
+    /// except that no id is generated, then a byte comparison to the existing blob. Non-mutating.
     #[napi]
     pub fn will_change(
         &mut self,
@@ -2648,19 +2895,27 @@ impl CoreTransaction {
         survey_entries(&env, sheet, &ctx, tree, &name)
     }
 
-    /// The whole-sheet check (schema + references) over this transaction's
-    /// tree, writing nothing (specs/behaviors/references.md).
+    /// The whole-sheet check (schema, checks and, unless `references` is
+    /// false, references) over this transaction's tree, writing nothing
+    /// (specs/behaviors/references.md).
     #[napi]
-    pub fn check_records(&mut self, env: Env, name: String, open_root: String) -> Result<Vec<JsValidationIssue>> {
+    pub fn check_records(
+        &mut self,
+        env: Env,
+        name: String,
+        open_root: String,
+        references: Option<bool>,
+    ) -> Result<Vec<JsValidationIssue>> {
         let Self { inner, sheets, .. } = self;
         let tx = inner.as_mut().ok_or_else(|| {
             Error::new(Status::GenericFailure, "transaction is already finalized")
         })?;
+        let mut pins = tx.pins();
         let (ctx, tree) = tx.split();
         let sheet = sheets
             .get_mut(&name)
             .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
-        match gitsheets_core::reference::check_records(&ctx, tree, sheet, &open_root) {
+        match gitsheets_core::reference::check_records(&ctx, tree, sheet, &open_root, &mut pins, references.unwrap_or(true)) {
             Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
             Err(err) => Err(raise_core_error(&env, &err)),
         }
@@ -2705,9 +2960,58 @@ impl CoreTransaction {
                 ref_name: r.ref_name,
                 parent_commit_hash: r.parent_commit_hash,
                 replaced_commit_hash: r.replaced_commit_hash,
+                issues: r.issues.into_iter().map(issue_to_js).collect(),
+                reconciled: r
+                    .reconciled
+                    .into_iter()
+                    .map(|(source, commit)| JsReconciled { source, commit })
+                    .collect(),
             }),
             Err(err) => Err(raise_core_error(&env, &err)),
         }
+    }
+
+    /// Read through the references an opened sheet's record holds in
+    /// `field`, against this transaction's tree
+    /// (specs/behaviors/references.md "Reading through a reference").
+    #[napi]
+    pub fn follow_reference(
+        &mut self,
+        env: Env,
+        name: String,
+        open_root: String,
+        path: String,
+        field: String,
+    ) -> Result<Vec<JsFollowed>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let mut pins = tx.pins();
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        match gitsheets_core::reference::follow(&ctx, tree, sheet, &open_root, &path, &field, &mut pins) {
+            Ok(list) => Ok(list.into_iter().map(followed_to_js).collect()),
+            Err(err) => Err(raise_core_error(&env, &err)),
+        }
+    }
+
+    /// Rewrite an opened sheet's references that this transaction's config
+    /// change left in the previous declaration's form
+    /// (specs/behaviors/references.md "Changing a declaration"). Returns the
+    /// record paths rewritten.
+    #[napi]
+    pub fn migrate_references(&mut self, env: Env, name: String, config_path: String) -> Result<Vec<String>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        tx.migrate_references(sheet, &config_path).map_err(|err| raise_core_error(&env, &err))
     }
 
     /// Discard without committing (handler threw). Releases the writer slot.
@@ -2910,9 +3214,11 @@ pub fn sheet_geometry(
     Ok(sheet.geometry().map(|d| JsValue(d.to_value())))
 }
 
-/// The whole-sheet check (schema + references) at `treeRef` — `git sheet
-/// check <sheet>` / `sheet.checkRecords()`. Writes nothing.
+/// The whole-sheet check (schema, checks and, unless `references` is false,
+/// references) at `treeRef` — `git sheet check <sheet>` /
+/// `sheet.checkRecords()`. Writes nothing.
 #[napi]
+#[allow(clippy::too_many_arguments)]
 pub fn check_records(
     env: Env,
     git_dir: String,
@@ -2921,13 +3227,223 @@ pub fn check_records(
     config_path: String,
     open_root: String,
     prefix: String,
+    history: Option<String>,
+    references: Option<bool>,
 ) -> Result<Vec<JsValidationIssue>> {
     let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
     let ctx = Context::new(&repo, tree_cache());
     let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
-    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
-    match gitsheets_core::reference::check_records(&ctx, &mut tree, &sheet, &open_root) {
+    let mut sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
+    match gitsheets_core::reference::check_records(&ctx, &mut tree, &mut sheet, &open_root, &mut pins, references.unwrap_or(true)) {
         Ok(issues) => Ok(issues.into_iter().map(issue_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+// ── sources and reading through references (specs/behaviors/sources.md) ───────
+
+/// One declared source: its declaration, and the commit it stands at (the
+/// nearest reconcile; null when never reconciled).
+#[napi(object)]
+pub struct JsSource {
+    pub name: String,
+    pub description: Option<String>,
+    #[napi(js_name = "ref")]
+    pub ref_name: String,
+    pub commit: Option<String>,
+}
+
+/// One problem `checkSources` found.
+#[napi(object)]
+pub struct JsSourceProblem {
+    pub source: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// What `checkSources` reports for one commit.
+#[napi(object)]
+pub struct JsSourceReport {
+    pub commit: String,
+    pub sources: Vec<JsSource>,
+    pub problems: Vec<JsSourceProblem>,
+}
+
+/// One reference read through.
+#[napi(object)]
+pub struct JsFollowed {
+    pub path: Vec<String>,
+    pub source: Option<String>,
+    pub sheet: String,
+    pub key: String,
+    pub record: Option<JsValue>,
+    pub problem: Option<String>,
+}
+
+fn followed_to_js(f: gitsheets_core::reference::Followed) -> JsFollowed {
+    JsFollowed {
+        path: f.path,
+        source: f.source,
+        sheet: f.sheet,
+        key: f.key,
+        record: f.record.map(JsValue),
+        problem: f.problem,
+    }
+}
+
+/// One reference that names a target key.
+#[napi(object)]
+pub struct JsReferenceHolder {
+    pub sheet: String,
+    pub record: String,
+    pub path: Vec<String>,
+}
+
+/// One target key and the references that name it.
+#[napi(object)]
+pub struct JsUsageEntry {
+    pub key: String,
+    pub by: Vec<JsReferenceHolder>,
+}
+
+fn source_to_js(s: gitsheets_core::source::SourceState) -> JsSource {
+    JsSource {
+        name: s.decl.name,
+        description: s.decl.description,
+        ref_name: s.decl.ref_name,
+        commit: s.commit,
+    }
+}
+
+/// The sources declared at `treeRef` (`repo.sources`), each with the commit
+/// it stands at when `resolve` (which reads history: a shallow clone may not
+/// have it).
+#[napi]
+pub fn list_sources(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    open_root: String,
+    history: Option<String>,
+    resolve: Option<bool>,
+) -> Result<Vec<JsSource>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
+    let pins = resolve.unwrap_or(true).then_some(&mut pins);
+    match gitsheets_core::source::list_states(&ctx, &mut tree, &open_root, pins) {
+        Ok(list) => Ok(list.into_iter().map(source_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Check one commit's reconcile records (`repo.checkSources`).
+#[napi]
+pub fn check_sources(env: Env, git_dir: String, rev: String, open_root: String) -> Result<JsSourceReport> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    match gitsheets_core::source::check_commit(&repo, &rev, &open_root) {
+        Ok(r) => Ok(JsSourceReport {
+            commit: r.commit,
+            sources: r.sources.into_iter().map(source_to_js).collect(),
+            problems: r
+                .problems
+                .into_iter()
+                .map(|p| JsSourceProblem {
+                    source: p.source,
+                    code: p.code,
+                    message: p.message,
+                })
+                .collect(),
+        }),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Read through the references a record holds in `field`, at `treeRef`
+/// (`sheet.follow`).
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn follow_reference(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    name: String,
+    config_path: String,
+    open_root: String,
+    prefix: String,
+    path: String,
+    field: String,
+    history: Option<String>,
+) -> Result<Vec<JsFollowed>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let sheet = open_core_sheet(&env, &ctx, &mut tree, &name, &config_path, &open_root, &prefix)?;
+    let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
+    match gitsheets_core::reference::follow(&ctx, &mut tree, &sheet, &open_root, &path, &field, &mut pins) {
+        Ok(list) => Ok(list.into_iter().map(followed_to_js).collect()),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Resolve one reference `{ source?, sheet, key }` at `treeRef` and read the
+/// record it names, or `null` (`repo.readReference`).
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn read_reference(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    open_root: String,
+    source: Option<String>,
+    sheet: String,
+    key: String,
+    history: Option<String>,
+) -> Result<Option<JsValue>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
+    match gitsheets_core::reference::read_reference(&ctx, &mut tree, &open_root, source.as_deref(), &sheet, &key, &mut pins) {
+        Ok(r) => Ok(r.map(JsValue)),
+        Err(err) => Err(raise_core_error(&env, &err)),
+    }
+}
+
+/// Every key of a target sheet with the references that name it
+/// (`repo.referenceUsage`), sorted by key.
+#[napi]
+pub fn reference_usage(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    open_root: String,
+    source: Option<String>,
+    sheet: String,
+    history: Option<String>,
+) -> Result<Vec<JsUsageEntry>> {
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut pins = gitsheets_core::source::pins_for_read(&repo, &tree_ref, history.as_deref());
+    match gitsheets_core::reference::usage(&ctx, &mut tree, &open_root, source.as_deref(), &sheet, &mut pins) {
+        Ok(u) => Ok(u
+            .keys
+            .into_iter()
+            .map(|(key, holders)| JsUsageEntry {
+                key,
+                by: holders
+                    .into_iter()
+                    .map(|h| JsReferenceHolder {
+                        sheet: h.sheet,
+                        record: h.record,
+                        path: h.path,
+                    })
+                    .collect(),
+            })
+            .collect()),
         Err(err) => Err(raise_core_error(&env, &err)),
     }
 }
