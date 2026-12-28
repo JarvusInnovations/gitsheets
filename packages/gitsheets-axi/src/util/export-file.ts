@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { stringify as csvStringify } from 'csv-stringify/sync';
-import { encodeGeoJSON, geometryOf, type GeometryDeclaration } from 'gitsheets';
+import { encodeGeoJSON, geometryOf, stringifyJson, type GeometryDeclaration } from 'gitsheets';
 
 export type ExportFormat = 'json' | 'ndjson' | 'csv' | 'geojson';
 
@@ -88,7 +88,7 @@ function serialize(
 ): string {
   if (format === 'ndjson') {
     return (
-      records.map((r) => JSON.stringify(r)).join('\n') +
+      records.map((r) => stringifyJson(r)).join('\n') +
       (records.length > 0 ? '\n' : '')
     );
   }
@@ -100,12 +100,12 @@ function serialize(
       header: true,
       columns,
       cast: {
-        object: (v) => JSON.stringify(v),
+        object: (v) => stringifyJson(v),
         boolean: (v) => (v ? 'true' : 'false'),
       },
     });
   }
-  return JSON.stringify(records);
+  return stringifyJson(records);
 }
 
 function autoPath(sheetName: string, format: ExportFormat): string {

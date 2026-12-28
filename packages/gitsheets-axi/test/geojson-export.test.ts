@@ -82,6 +82,29 @@ describe('query --geojson-out', () => {
     expect(doc.features[2]!.geometry).toBeNull();
   });
 
+  // specs/api/conventions.md "JSON output" (#404).
+  it('every export and diff --patches write an integer beyond 2^53 exactly', async () => {
+    const big = '9007199254740993';
+    const fixture = await seed();
+    await writeFile(join(fixture.path, 'places/delta.toml'), `osmId = ${big}\nslug = "delta"\n\n[ids]\nn = ${big}\n`);
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'big');
+    for (const [flag, expected] of [
+      ['json', `"osmId":${big}`],
+      ['ndjson', `"osmId":${big}`],
+      ['geojson', `"osmId":${big}`],
+      ['csv', `{""n"":${big}}`],
+    ] as const) {
+      const out = join(fixture.path, 'out', `places.${flag}`);
+      const { stdout, exitCode } = await runCli(['query', 'places', `--${flag}-out=${out}`], fixture.path);
+      expect(exitCode, stdout).toBe(0);
+      expect(await readFile(out, 'utf-8'), flag).toContain(expected);
+    }
+    const { stdout, exitCode } = await runCli(['diff', 'places', 'HEAD~1', '--patches'], fixture.path);
+    expect(exitCode, stdout).toBe(0);
+    expect(stdout).toContain(`:${big}`);
+  });
+
   it('cannot be combined with another export flag', async () => {
     const fixture = await seed();
     const { stdout, exitCode } = await runCli(['query', 'places', '--json-out', '--geojson-out'], fixture.path);
