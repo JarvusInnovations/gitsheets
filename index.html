@@ -573,6 +573,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -661,6 +665,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -1312,6 +1372,8 @@
 <li><strong><a href="axi/"><code>gitsheets-axi</code></a></strong> — the agent-facing companion CLI (TOON output, idempotent mutations, session hooks).</li>
 <li><strong><a href="path-templates/">Path templates</a></strong> — syntax, recursive fields, query pruning, invalid-char handling.</li>
 <li><strong><a href="validation/">Validation</a></strong> — JSON Schema in <code>.gitsheets/&lt;sheet&gt;.toml</code>, optional Standard Schema layering.</li>
+<li><strong><a href="checks/">Record checks</a></strong> — rules over the fields of one record that a JSON Schema cannot express.</li>
+<li><strong><a href="generated-ids/">Generated ids</a></strong> — a <code>ulid</code> or a short <code>microid</code> filled when a record is created.</li>
 <li><strong>Sync and merge</strong> — <a href="recipes/production-push-daemon/#taking-in-other-writers-commits-reposync"><code>repo.sync()</code></a> takes in other writers&rsquo; commits under the write lock; <a href="cli/#gitsheets-merge-theirs"><code>repo.merge()</code> / <code>git sheet merge</code></a> merges two branches record-by-record with canonical output, and <code>git sheet merge --install-driver</code> makes plain <code>git merge</code> do the same.</li>
 <li><strong>Headless data</strong> — <a href="recipes/headless-data/">records off the checked-out branch</a>: <code>openRepo({ branch })</code> / <code>--branch</code> / <code>GITSHEETS_BRANCH</code> / <code>gitsheets.branch</code>, or <code>openRepo({ submodule })</code> with <code>git sheet submodule init</code> for a data submodule whose pointer each code commit pins.</li>
 <li><strong>Aggregation and rollups</strong> — <a href="api/#aggregation"><code>sheet.aggregate()</code> / <code>git sheet aggregate</code></a> for ad-hoc counts, sums and folds; <a href="recipes/rollups/">rollup sheets</a> for committed per-partition aggregates kept fresh by every gitsheets commit (<code>git sheet rollup --check</code>).</li>

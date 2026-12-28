@@ -464,6 +464,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -685,6 +689,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -1461,6 +1521,8 @@ plain <code>${{ field }}</code> component doesn&rsquo;t prune (unpadded values d
 like their directory names) but still filters record-level; <code>$in</code> / <code>$or</code>
 are not supported.</p>
 <h2 id="template-fields-must-be-schema-required">Template fields must be schema-required<a class="headerlink" href="#template-fields-must-be-schema-required" title="Permanent link"> ¶</a></h2>
+<p>A field that <a href="../generated-ids/">generates its value</a> belongs in <code>required</code> too: it
+is filled before the schema runs.</p>
 <p>A record the template can&rsquo;t render against can&rsquo;t be stored: every <code>upsert</code>
 of it throws <code>path_render_failed</code> and aborts the transaction. So when a sheet
 declares a persisted schema (<code>[gitsheet.schema]</code>, declared contracts, or

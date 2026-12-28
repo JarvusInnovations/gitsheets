@@ -696,6 +696,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -784,6 +788,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -1561,6 +1621,8 @@
 <li>A <strong>root path</strong> — directory under which the sheet&rsquo;s records live (default: <code>.</code>)</li>
 <li>A <strong>path template</strong> — how a record maps to a file path</li>
 <li>An optional <strong>JSON Schema</strong> — the persisted shape contract</li>
+<li>Optional <strong><a href="../checks/">record checks</a></strong> — expressions over one record that must hold</li>
+<li>Optional <strong><a href="../generated-ids/">generated ids</a></strong> — fields filled when a record is created</li>
 <li>Optional <strong>canonical normalization rules</strong> for array-field sorting</li>
 </ul>
 <p>A repository may declare many sheets. They share the repo but are otherwise independent.</p>
@@ -1584,7 +1646,7 @@
 <p>A sheet opened with <code>{ ref }</code> (<code>repo.openSheet('users', { ref: 'staging' })</code>, or a whole <code>openStore(repo, { ref })</code>) is <strong>pinned</strong>: it reads the tree that ref resolved to at open, is left alone by auto-refresh and <code>repo.refresh()</code>, re-resolves its ref only on its own <code>refresh()</code>, and rejects writes. Operator tooling reads another branch&rsquo;s records this way without moving <code>HEAD</code>.</p>
 <h2 id="record">Record<a class="headerlink" href="#record" title="Permanent link"> ¶</a></h2>
 <p>A single TOML document stored under the sheet&rsquo;s root, at the path rendered from the sheet&rsquo;s path template against the record&rsquo;s fields.</p>
-<p>Records are validated on every write — first against the persisted JSON Schema, then against any consumer-supplied Standard Schema validator.</p>
+<p>Records are validated on every write — first against the persisted JSON Schema and <a href="../checks/">record checks</a>, then against any consumer-supplied Standard Schema validator.</p>
 <p>Records carry implicit annotations gitsheets attaches at read time (sheet name, source path) — accessed via well-known Symbols (<code>RECORD_SHEET_KEY</code>, <code>RECORD_PATH_KEY</code>) so they don&rsquo;t collide with the record&rsquo;s own fields.</p>
 <h2 id="path-template">Path Template<a class="headerlink" href="#path-template" title="Permanent link"> ¶</a></h2>
 <p>A small DSL for &ldquo;where does this record live in the tree, and how do queries prune the search.&rdquo;</p>

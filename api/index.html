@@ -464,6 +464,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -555,6 +559,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -991,10 +1051,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#validaterecord-record-schema-validator-schemasource" class="md-nav__link">
+  <a href="#validaterecord-record-schema-checks-validator-schemasource" class="md-nav__link">
     <span class="md-ellipsis">
       
-        validateRecord({ record, schema, validator?, schemaSource? })
+        validateRecord({ record, schema, checks?, validator?, schemaSource? })
       
     </span>
   </a>
@@ -1704,10 +1764,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#validaterecord-record-schema-validator-schemasource" class="md-nav__link">
+  <a href="#validaterecord-record-schema-checks-validator-schemasource" class="md-nav__link">
     <span class="md-ellipsis">
       
-        validateRecord({ record, schema, validator?, schemaSource? })
+        validateRecord({ record, schema, checks?, validator?, schemaSource? })
       
     </span>
   </a>
@@ -1828,7 +1888,7 @@
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="p">{</span>
 <span class="w">  </span><span class="nx">OpenRepoOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">OpenSheetOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">OpenSheetsOptions</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">TransactionOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">TransactionResult</span><span class="p">,</span><span class="w"> </span><span class="nx">TransactionHandler</span><span class="p">,</span><span class="w"> </span><span class="nx">Author</span><span class="p">,</span>
-<span class="w">  </span><span class="nx">SheetConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">SheetFieldConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">SortRule</span><span class="p">,</span><span class="w"> </span><span class="nx">UpsertResult</span><span class="p">,</span><span class="w"> </span><span class="nx">UpsertOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">WillChangeResult</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">SheetConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">SheetFieldConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">SortRule</span><span class="p">,</span><span class="w"> </span><span class="nx">RecordCheck</span><span class="p">,</span><span class="w"> </span><span class="nx">UpsertResult</span><span class="p">,</span><span class="w"> </span><span class="nx">GeneratedFields</span><span class="p">,</span><span class="w"> </span><span class="nx">CheckRecordsOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">UpsertOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">WillChangeResult</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">SheetConstructorOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">IndexKeyFn</span><span class="p">,</span><span class="w"> </span><span class="nx">DefineIndexOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">QueryFilter</span><span class="p">,</span><span class="w"> </span><span class="nx">RangeFilter</span><span class="p">,</span><span class="w"> </span><span class="nx">QueryOptions</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">DiffStatus</span><span class="p">,</span><span class="w"> </span><span class="nx">DiffOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">DiffChange</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">AggregateSpec</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregatesSpec</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregateModifiers</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregateOptions</span><span class="p">,</span>
@@ -2010,8 +2070,16 @@
 <td><code>Promise&lt;string&gt;</code> — rendered path, no write</td>
 </tr>
 <tr>
-<td><code>sheet.checkRecords()</code></td>
-<td><code>Promise&lt;ValidationIssue[]&gt;</code> — every schema failure and dangling <a href="../references/">reference</a> among the sheet&rsquo;s records at its read tree; writes nothing</td>
+<td><code>sheet.validateRecord(record)</code></td>
+<td><code>Promise&lt;T&gt;</code> — run every validation layer the sheet has (schema, contracts, <a href="../checks/">checks</a>, its validator) without writing; throws <code>ValidationError</code></td>
+</tr>
+<tr>
+<td><code>sheet.generateFields(records)</code></td>
+<td><code>Promise&lt;Array&lt;{ record, generated }&gt;&gt;</code> — each record with its missing <a href="../generated-ids/">generated ids</a> filled as a create would; writes nothing</td>
+</tr>
+<tr>
+<td><code>sheet.checkRecords({ references? })</code></td>
+<td><code>Promise&lt;ValidationIssue[]&gt;</code> — every schema failure, failed <a href="../checks/">check</a> and dangling <a href="../references/">reference</a> among the sheet&rsquo;s records at its read tree; writes nothing. <code>references: false</code> leaves references out</td>
 </tr>
 <tr>
 <td><code>sheet.follow(path, field)</code></td>
@@ -2046,7 +2114,7 @@
 <tbody>
 <tr>
 <td><code>sheet.upsert(record, opts?)</code></td>
-<td>Insert or replace; returns <code>{ blob, path }</code>. A record loaded from the sheet whose rendered path changes is <strong>renamed</strong>: the old file is deleted and its attachment directory moves with it. <code>opts.allowMissingBody</code> for content-typed sheets (an explicit <code>null</code> body needs no opt-in; absent/<code>undefined</code> throws)</td>
+<td>Insert or replace; returns <code>{ blob, path, record }</code>, <code>record</code> being the full record as written, <a href="../generated-ids/">generated ids</a> included. A record loaded from the sheet whose rendered path changes is <strong>renamed</strong>: the old file is deleted and its attachment directory moves with it. <code>opts.allowMissingBody</code> for content-typed sheets (an explicit <code>null</code> body needs no opt-in; absent/<code>undefined</code> throws)</td>
 </tr>
 <tr>
 <td><code>sheet.delete(recordOrPath)</code></td>
@@ -2075,7 +2143,7 @@
 </tbody>
 </table>
 <p>All write methods route through a transaction — permissive mode auto-opens one; strict mode requires <code>repo.transact</code>.</p>
-<p><code>willChange</code> runs upsert&rsquo;s full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — &ldquo;only commit if something actually changed.&rdquo; Throws the same errors upsert would on the same input (<code>ValidationError</code>, <code>IndexError</code>, <code>PathTemplateError</code>). Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use <code>willChangeAll</code>: it returns <code>{ status: 'fulfilled', value }</code> or <code>{ status: 'rejected', reason }</code> per record, in input order, each the outcome <code>willChange</code> would give that record alone.</p>
+<p><code>willChange</code> runs upsert&rsquo;s full validation + normalization + serialization pipeline and compares the resulting bytes to the existing blob at the rendered path. Useful for consumers that want commit-skipping idempotency semantics — &ldquo;only commit if something actually changed.&rdquo; Throws the same errors upsert would on the same input (<code>ValidationError</code>, <code>IndexError</code>, <code>PathTemplateError</code>). It does not generate ids. Each call outside a transaction resolves the default branch and opens a short-lived core transaction, so for a batch use <code>willChangeAll</code>: it returns <code>{ status: 'fulfilled', value }</code> or <code>{ status: 'rejected', reason }</code> per record, in input order, each the outcome <code>willChange</code> would give that record alone.</p>
 <h3 id="attachments">Attachments<a class="headerlink" href="#attachments" title="Permanent link"> ¶</a></h3>
 <table>
 <thead>
@@ -2389,7 +2457,7 @@
 </tr>
 <tr>
 <td><code>TransactionError</code></td>
-<td><code>transaction_in_progress</code>, <code>transaction_required</code>, <code>parent_moved</code>, <code>commit_failed</code>, <code>push_daemon_running</code>, <code>transaction_closed</code>, <code>lock_held</code>, <code>reconcile_invalid</code> (a bad <code>reconcile</code> option, or a <code>Reconciled</code> trailer passed by hand)</td>
+<td><code>transaction_in_progress</code>, <code>transaction_required</code>, <code>parent_moved</code>, <code>commit_failed</code>, <code>push_daemon_running</code>, <code>transaction_closed</code>, <code>lock_held</code>, <code>id_generation_failed</code> (no free <a href="../generated-ids/">generated id</a>), <code>reconcile_invalid</code> (a bad <code>reconcile</code> option, or a <code>Reconciled</code> trailer passed by hand)</td>
 </tr>
 <tr>
 <td><code>IndexError</code></td>
@@ -2426,7 +2494,7 @@
 <h2 id="utility">Utility<a class="headerlink" href="#utility" title="Permanent link"> ¶</a></h2>
 <h3 id="mergepatchtarget-patch"><code>mergePatch(target, patch)</code><a class="headerlink" href="#mergepatchtarget-patch" title="Permanent link"> ¶</a></h3>
 <p>RFC 7396 JSON Merge Patch as a pure function. Useful when you want the patch semantic without going through <code>Sheet.patch</code>. See <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/patch-semantics.md"><code>specs/behaviors/patch-semantics.md</code></a>.</p>
-<h3 id="validaterecord-record-schema-validator-schemasource"><code>validateRecord({ record, schema, validator?, schemaSource? })</code><a class="headerlink" href="#validaterecord-record-schema-validator-schemasource" title="Permanent link"> ¶</a></h3>
+<h3 id="validaterecord-record-schema-checks-validator-schemasource"><code>validateRecord({ record, schema, checks?, validator?, schemaSource? })</code><a class="headerlink" href="#validaterecord-record-schema-checks-validator-schemasource" title="Permanent link"> ¶</a></h3>
 <p>Run the same validation pipeline <code>Sheet.upsert</code> uses without going through a Sheet. Useful for pre-flight (UI form submission, CSV ingest, audit passes against legacy records). Returns the possibly-transformed record on success, throws <code>ValidationError</code> on failure. When <code>schema</code> has a <code>$ref</code> to a <a href="../validation/#schema-files">schema file</a>, pass <code>schemaSource: { gitDir, treeRef, configPath }</code> (the repository, the tree or commit the config was read from, and the config&rsquo;s path in it) so the ref resolves; without it such a schema throws <code>ConfigError(config_invalid)</code>. See <a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/validation.md"><code>specs/behaviors/validation.md</code></a>.</p>
 <h3 id="canonicalcontracthashinput-options"><code>canonicalContractHash(input, options?)</code><a class="headerlink" href="#canonicalcontracthashinput-options" title="Permanent link"> ¶</a></h3>
 <p>The <a href="../contracts/">contract</a> identity primitive: canonicalize a contract document — parsed data, or JSON/TOML text with <code>{ format }</code> — through the canonical TOML encoder and return the SHA-256 hex of the resulting bytes. Two parties holding the same logical document compute the same hash regardless of serialization.</p>

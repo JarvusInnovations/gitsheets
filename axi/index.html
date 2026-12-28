@@ -464,6 +464,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -555,6 +559,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -1551,7 +1611,7 @@ gitsheets-axi migrate-references &lt;sheet&gt; &lt;config&gt;  # change a declar
 gitsheets-axi follow &lt;sheet&gt; &lt;path&gt; &lt;f&gt;  # read through a reference to its record
 gitsheets-axi usage &lt;[source:]sheet&gt;     # which target records are referenced, and how often
 gitsheets-axi check &lt;sheet&gt; &lt;file&gt;       # verify + optionally --fix
-gitsheets-axi check &lt;sheet&gt;              # every committed record: schema + references
+gitsheets-axi check &lt;sheet&gt;              # every committed record: schema, checks + references
 gitsheets-axi diff &lt;sheet&gt; [&lt;src-ref&gt;]   # TOON change summary
 gitsheets-axi normalize &lt;sheet&gt;          # bulk re-canonicalize
 gitsheets-axi init &lt;sheet&gt;               # commit a starter config
@@ -1682,7 +1742,8 @@ help[1]: Run `gitsheets-axi sheets view users` to see the schema
 <p>Stable codes the agent can switch on (agents switch on <code>code</code>, never on the message):</p>
 <ul>
 <li><code>VALIDATION_ERROR</code> — a usage error: unknown command or flag, missing argument, malformed <code>--filter</code> / <code>--agg</code> or global flag, a command applied to the wrong kind of sheet. The only code that exits <code>2</code>.</li>
-<li><code>VALIDATION_FAILED</code> — a record failed the sheet&rsquo;s JSON Schema or a contract (a data error, not a usage error).</li>
+<li><code>VALIDATION_FAILED</code> — a record failed the sheet&rsquo;s JSON Schema, a <a href="../checks/">check</a> or a contract (a data error, not a usage error).</li>
+<li><code>ID_GENERATION_FAILED</code> — no free <a href="../generated-ids/">generated id</a> was found, or a record took its path first; nothing was committed, so run the command again.</li>
 <li><code>NOT_FOUND</code>, <code>CONFIG_MISSING</code> (the data submodule is not set up), <code>CONFIG_INVALID</code>, <code>CONFIG_EXISTS</code>, <code>INVALID_JSON</code>, <code>NO_RECORDS</code>, <code>NOT_A_REPOSITORY</code>, <code>NOT_CANONICAL</code>, <code>INDEX_CONFLICT</code>, <code>PATH_TEMPLATE_ERROR</code>, <code>REF_ERROR</code>, <code>SHEET_DERIVED</code>, <code>TRANSACTION_ERROR</code>, <code>ROLLUP_STALE</code>, <code>AGGREGATION_FAILED</code>, <code>CONTRACT_MISSING</code> / <code>CONTRACT_INVALID</code> / <code>CONTRACT_UNSATISFIED</code>, <code>WRITE_ERROR</code>, <code>NON_FAST_FORWARD</code>, <code>PUSH_FAILED</code>, <code>HOOK_INSTALL_FAILED</code>, <code>TRAILER_INVALID</code>, <code>PARENT_NOT_FOUND</code>, <code>TIP_MISMATCH</code>, <code>TIP_PUBLISHED</code>, <code>ATTACHMENT_TYPE_REFUSED</code> / <code>ATTACHMENT_TOO_LARGE</code> / <code>ATTACHMENT_MALFORMED</code> / <code>ATTACHMENT_COUNT_EXCEEDED</code> (a sheet&rsquo;s <code>[gitsheet.attachments]</code> policy refused <code>attachment set</code>; nothing is committed. <code>ATTACHMENT_MALFORMED</code>: the policy strips metadata and the file is too broken to strip), <code>UNKNOWN_ERROR</code>.</li>
 </ul>
 <p>Exit codes are stable: <code>0</code> for success (incl. no-ops), <code>2</code> for <code>VALIDATION_ERROR</code>, <code>1</code> for every other code. See <a href="../specs/api/axi.md#errors"><code>specs/api/axi.md</code></a> for what raises each code.</p>

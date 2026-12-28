@@ -13,7 +13,7 @@
       
       
       
-        <link rel="prev" href="../validation/">
+        <link rel="prev" href="../generated-ids/">
       
       
         <link rel="next" href="../references/">
@@ -464,6 +464,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -555,6 +559,62 @@
     
   
     Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
   
 
     
@@ -1376,6 +1436,8 @@ write must satisfy both, and a violation says which contract it broke:</p>
   code:   validation_failed
   issue:  nutrition: "calories" is a required property (json-schema) [gitsheets.io/meals/v1]
 </code></pre></div>
+<p>A contract may also carry <a href="../checks/#in-a-contract">record checks</a>, in a top-level
+<code>checks</code> array, for rules between fields that JSON Schema cannot express.</p>
 <p>The sheet keeps evolving freely beyond the contract — extra fields, stricter
 local rules — with zero coordination. Contracts are required to stay <strong>open</strong>
 (no <code>additionalProperties: false</code>) precisely so extension always works.</p>
