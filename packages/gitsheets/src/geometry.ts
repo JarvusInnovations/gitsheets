@@ -12,6 +12,7 @@
 // that is absent or implausible is encoded as `null`.
 
 import { ConfigError } from './errors.js';
+import { stringifyJson } from './json.js';
 
 /** OGC API Features Part 5's role keyword. */
 export const OGC_ROLE_KEYWORD = 'x-ogc-role';
@@ -265,7 +266,8 @@ export function toGeoJSONFeature(
  * The one GeoJSON encoder: an RFC 7946 `FeatureCollection` over `records`, as
  * text chunks (the header, one per feature, the footer). Joined, the chunks
  * are one JSON document with one feature per line; written as they come they
- * stream it. Never throws for a record's data.
+ * stream it. Never throws for a record's data: an integer beyond 2^53 − 1 is
+ * written exactly, as in every JSON output (`stringifyJson`).
  */
 export async function* encodeGeoJSON(
   records: Iterable<Record<string, unknown>> | AsyncIterable<Record<string, unknown>>,
@@ -281,7 +283,7 @@ export async function* encodeGeoJSON(
       if (feature.geometry === null && holdsGeometry(record, declaration)) {
         opts.onInvalidGeometry?.(record);
       }
-      yield `${count === 0 ? '\n' : ',\n'}${JSON.stringify(feature)}`;
+      yield `${count === 0 ? '\n' : ',\n'}${stringifyJson(feature)}`;
       count++;
       if (opts.limit !== undefined && count >= opts.limit) break;
     }

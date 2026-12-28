@@ -25,6 +25,7 @@ import { readTreeBlobText, mergeRecordTexts,
 import { assertNotRemoteOnly, openRepo } from '../repository.js';
 import type { AggregateSpec, Sheet, UpsertResult } from '../sheet.js';
 import type { RecordLike } from '../path-template/index.js';
+import { stringifyJson } from '../json.js';
 import { parseToml, stringifyRecord } from '../toml.js';
 import {
   csvHeader,
@@ -663,11 +664,11 @@ async function runRead(argv: ReadArgs): Promise<void> {
     throw new NotFoundError('record_not_found', `${argv.sheet}: no record at ${target}`);
   }
   if (format === 'json') {
-    // Pretty-print for human reads — JSON.stringify(_, null, 2) matches v1.0 behavior
+    // Pretty-print for human reads — two spaces, as v1.0 did
     const cleaned = { ...found };
     delete (cleaned as Record<symbol, unknown>)[Symbol.for('gitsheets-path')];
     delete (cleaned as Record<symbol, unknown>)[Symbol.for('gitsheets-sheet')];
-    process.stdout.write(`${JSON.stringify(cleaned, null, 2)}\n`);
+    process.stdout.write(`${stringifyJson(cleaned, 2)}\n`);
     return;
   }
   process.stdout.write(stringifyRecord_text(found, format));
@@ -1443,7 +1444,7 @@ async function runFollow(argv: FollowArgs): Promise<void> {
       process.stdout.write(`# ${label}${f.record === null ? ` (unresolved: ${f.problem ?? ''})` : ''}\n`);
       if (f.record !== null) process.stdout.write(stringifyRecord_text(f.record, 'toml'));
     } else {
-      process.stdout.write(`${JSON.stringify(f)}\n`);
+      process.stdout.write(`${stringifyJson(f)}\n`);
     }
   }
   if (unresolved > 0) {

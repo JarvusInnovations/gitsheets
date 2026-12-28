@@ -142,6 +142,8 @@ export type {
   OpenSheetContractOptions,
 } from './contracts.js';
 
+export { stringifyJson } from './json.js';
+
 export { validateRecord } from './validation.js';
 export type {
   JSONSchema,
