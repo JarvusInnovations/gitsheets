@@ -119,8 +119,10 @@ kind for faithful re-serialization.
   small ids stay ergonomic numbers while large values never lose precision.
   Inbound it accepts both `number` and `bigint`. (A future Python binding maps to
   Python's arbitrary-precision `int` directly.)
-- **Floats — `f64`.** Kept distinct from integers; `1` and `1.0` are different
-  core values and serialize differently.
+- **Floats — `f64`.** Kept distinct from integers in the core value, so a file
+  reads as what it holds. A record is *written* with a whole float as the
+  integer, since a JS `number` cannot carry the difference
+  ([behaviors/normalization.md § Numbers](behaviors/normalization.md#numbers)).
 - **Datetimes — all four TOML kinds preserved distinctly.** Offset-datetime,
   local-datetime, local-date, and local-time serialize to *different bytes*, so
   the core keeps them as distinct value kinds. The Node binding surfaces them as

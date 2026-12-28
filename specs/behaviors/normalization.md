@@ -36,6 +36,19 @@ slug = 'jane'
 
 This applies recursively to nested objects (TOML tables).
 
+### Numbers
+
+A **whole float is written as the integer**: a float with no fractional part, within ±(2^53 − 1), has one canonical form, `lat = 0` and never `lat = 0.0`. It applies to every number in a record, at any depth, `-0.0` included (written `0`). Any other float keeps its float form: `2.5`, a magnitude of 2^53 or more (`100000000000000000000.0`), `inf`, `nan`.
+
+The core applies it, to the record as it arrives (so validation, checks and references see the number that will be stored) and again when it serializes. Every binding therefore writes the same bytes: Python's `0.0` and `0`, and JavaScript's one `0`, are one record. Integer and float are still different TOML, and the core still reads each as what it is; `0.0` in a file is valid, and `check` reports it as not canonical.
+
+- **Not the float form (`0.0`), because** JavaScript has one number type: a Node writer cannot tell `0.0` from `0`, so it could never produce that form reliably, and every read and rewrite from Node would undo it.
+- **Not by the schema's `type`, because** a field need not have a schema, `number` allows both, and the bytes of a record would then change when its schema did.
+
+What a reader sees: Python reads such a field back as an `int` (`0 == 0.0` is true; `isinstance(x, float)` is not). Equality filters compare numbers by value, so `{"lat": 0.0}` finds a stored `0`, and the reverse.
+
+A [contract document](contracts.md#canonical-form) is not a record and keeps its numbers as authored, because its bytes are its identity.
+
 ### Array element order
 
 By default, **arrays preserve insertion order**. This is the right default — many arrays are intrinsically ordered (a list of steps, a timeline).
@@ -209,6 +222,10 @@ The decision is backed by a full-corpus parity run in [PR #205](https://github.c
 
 Because all three preserve the value, the canonical invariant — *logically-equal records produce byte-identical TOML* — still holds; only the specific byte image changed, once.
 
+### A later change: whole floats
+
+Until [#389](https://github.com/JarvusInnovations/gitsheets/issues/389) the serializer kept `1.0` as `1.0`, while every write from Node produced `1`. The [Numbers](#numbers) rule makes the second form the only one. Records that hold a whole float on disk (written from Python, by a rollup's `avg` or float `sum`, or by hand) are no longer canonical: `check` reports them, `git sheet rollup --check` reports such a rollup record as stale, and the next write of the record changes the line once. The value is the same number. A repository written only from Node has none, apart from rollup records.
+
 ### Re-normalizing an existing repo (consumer recipe)
 
 Adopting the new canonical form across an existing repo is a single re-serialize-everything commit. The routine reads every record, parses it, re-serializes it through the canonical serializer, and writes the result back. It is **idempotent** — a second run produces zero diff, which is the adoption check.
@@ -252,7 +269,7 @@ This is load-bearing for:
 
 ## Limits
 
-- **Float precision** — the canonical serializer preserves IEEE-754 doubles (`1.0` stays `1.0`, distinct from the integer `1`). For decimal arithmetic, consumers should use string representation or a decimal library; the canonical form is still byte-stable for any given input.
+- **Float precision** — the canonical serializer preserves IEEE-754 doubles; a whole one is written as an integer of the same value ([Numbers](#numbers)). For decimal arithmetic, consumers should use string representation or a decimal library; the canonical form is still byte-stable for any given input.
 - **Custom classes** — only TOML-representable types round-trip. Anything else (functions, symbols, class instances beyond Date) should be omitted from records or stringified by the consumer's Standard Schema layer.
 
 ## Coordinates with
