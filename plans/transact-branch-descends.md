@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/transactions.md
@@ -8,6 +8,7 @@ specs:
   - specs/api/repository.md
   - specs/api/python-binding.md
 issues: [413]
+pr: 432
 ---
 
 # Plan: a transaction never takes commits off a branch
@@ -38,13 +39,27 @@ git cover the deliberate cases).
 
 ## Validation
 
-- [ ] Core tests: stale parent, diverged and unrelated branches, a branch behind
+- [x] Core tests: stale parent, diverged and unrelated branches, a branch behind
       the parent, a tip kept through an additional parent, and a branch moved or
       created while the transaction is open (orphan included).
-- [ ] Node and Python tests for the same rule through each binding.
-- [ ] Full local suites and CI green.
+- [x] Node and Python tests for the same rule through each binding.
+- [x] Full local suites and CI green.
 
 ## Risks / unknowns
 
 - A caller that relied on `transact` to reset a branch now gets an error. That was
   never specified, and git does it explicitly.
+
+## Notes
+
+- Three ways to lose a commit, not one: a stale or diverged parent, a branch created
+  while the transaction was open, and (with the default parent) a plain
+  `transact({ branch })` onto an existing branch.
+- `parent_moved` was kept rather than adding a code: the caller's recovery is the
+  same, and a race seen at open or at commit is one condition.
+- A branch behind the parent is allowed because nothing is lost. A caller that needs
+  its parent to be exactly the tip compares the two, as `gitsheets-api` does.
+
+## Follow-ups
+
+None.
