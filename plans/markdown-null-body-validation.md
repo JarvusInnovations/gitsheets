@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/content-types.md
@@ -7,6 +7,7 @@ specs:
   - specs/behaviors/contracts.md
   - specs/api/sheet.md
 issues: [427]
+pr: 433
 ---
 
 # Plan: a body-less markdown write validates as it reads back
@@ -37,14 +38,29 @@ open: what a missing body reads back as is decided in one place in the core.
 
 ## Validation
 
-- [ ] Core test: a rule the empty string breaks refuses the write, one it
+- [x] Core test: a rule the empty string breaks refuses the write, one it
       satisfies accepts it, and the stored record equals the candidate.
-- [ ] Node test: `upsert`, `willChange`, `patch` and `checkRecords` agree.
-- [ ] Python test: the same rule, and the bytes Node writes.
-- [ ] Full local suites and CI green.
+- [x] Node test: `upsert`, `willChange`, `patch` and `checkRecords` agree.
+- [x] Python test: the same rule, and the bytes Node writes.
+- [x] Full local suites and CI green.
 
 ## Risks / unknowns
 
 - A sheet whose body rule refuses `''` accepted null bodies until now; those
   writes are refused from here on. Records already stored that way already fail
   `check`.
+
+## Notes
+
+- The gap ran both ways: a null body was accepted where `''` is not, and refused under
+  `required` where `''` is fine.
+- Python refused a `None` body outright, which the content-types spec did not allow for;
+  it now follows the same rule as Node.
+- Validation still sees the body before the formatter runs. A body the formatter
+  empties (only spaces, say) passes `minLength = 1` and reads back as `''`.
+
+## Follow-ups
+
+- Issue [#318](https://github.com/JarvusInnovations/gitsheets/issues/318) — reading an
+  empty body back as `null`, still parked. It would change the one core function that
+  fills a missing body.
