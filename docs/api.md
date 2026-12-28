@@ -21,7 +21,7 @@ import {
 
   // utilities
   mergePatch, validateRecord, canonicalContractHash,
-  parseToml, parseConfigToml, stringifyRecord,
+  parseToml, parseConfigToml, stringifyRecord, stringifyJson,
   getFormat, hasFormat, registerFormat, resolveFormatConfig,
 
   // record annotation symbols
@@ -411,6 +411,7 @@ The [contract](contracts.md) identity primitive: canonicalize a contract documen
 | `parseToml(text)` | Parse TOML to a plain object; preserves `@iarna/toml` date types |
 | `parseConfigToml(text, sourcePath)` | Same parse with config-aware error messages — for `.gitsheets/<sheet>.toml` |
 | `stringifyRecord(record)` | Serialize an object to canonical TOML (deep-sorted keys) |
+| `stringifyJson(value, space?)` | `JSON.stringify` that writes a `bigint` exactly, as a JSON number. A record's integer beyond ±(2^53 − 1) reads as a `bigint`, which plain `JSON.stringify` refuses |
 
 Used by the AXI tool's config-scaffolding commands; available to consumers that need raw config-text round-tripping.
 

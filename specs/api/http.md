@@ -453,7 +453,7 @@ A standalone Fastify server for local development: `Fastify()`, `register(gitshe
 
 - JSON bodies are UTF-8 `application/json`. A write with files is `multipart/form-data` ([Write semantics](#write-semantics)).
 - Every response that read or wrote a commit carries `Gitsheets-Commit: <full commit id>`, an error response included once its ref has resolved (a `404` `record_not_found` names the commit it looked in).
-- Record values are JSON as the Node binding surfaces them: TOML datetimes are `Date`s ([api/conventions.md § I/O](conventions.md#io)) and serialize as ISO 8601 strings in UTC; integers and floats are JSON numbers.
+- Record values are JSON as the Node binding surfaces them: TOML datetimes are `Date`s ([api/conventions.md § I/O](conventions.md#io)) and serialize as ISO 8601 strings in UTC; integers and floats are JSON numbers, an integer beyond ±(2^53 − 1) written exactly ([api/conventions.md § JSON output](conventions.md#json-output)).
 - A write body larger than `maxBodyBytes` is `413` `request_too_large`, refused before it is parsed. It is the write routes' Fastify `bodyLimit` and the multipart parser's total limit.
 - An unknown path under the prefix is `404` `route_not_found`; a known path with another method is `405` `method_not_allowed` with an `Allow` header. Fastify alone answers a wrong method with `404`, so the plugin's not-found handler checks the other methods first.
 

@@ -1,4 +1,5 @@
 import { AxiError } from 'axi-sdk-js';
+import { stringifyJson } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -114,7 +115,7 @@ export async function diffCommand(
         // Serialize the RFC 6902 patch as JSON so it fits in a TOON cell.
         // Empty arrays render as "[]"; small patches render compactly.
         const patch = (change as { patch?: readonly unknown[] }).patch;
-        row['patch'] = JSON.stringify(patch ?? []);
+        row['patch'] = stringifyJson(patch ?? []);
       }
       items.push(row);
     }

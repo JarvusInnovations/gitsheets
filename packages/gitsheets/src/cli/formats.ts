@@ -7,6 +7,7 @@
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 
+import { stringifyJson } from '../json.js';
 import { stringifyRecord, parseToml } from '../toml.js';
 import { RECORD_PATH_KEY, RECORD_SHEET_KEY } from '../sheet.js';
 import type { RecordLike } from '../path-template/index.js';
@@ -120,12 +121,13 @@ export function stringifyRecord_text(
   fields?: readonly string[],
 ): string {
   const projected = projectRecord(record, fields);
-  if (format === 'json') return `${JSON.stringify(projected)}\n`;
+  if (format === 'json') return `${stringifyJson(projected)}\n`;
   if (format === 'toml') return stringifyRecord(stripGitsheetsSymbols(projected));
   if (format === 'csv' || format === 'tsv') {
     return csvStringify([projected], {
       header: false,
       delimiter: format === 'tsv' ? '\t' : ',',
+      cast: { object: (v) => stringifyJson(v) },
     });
   }
   throw new Error(`unsupported output format: ${String(format as unknown)}`);

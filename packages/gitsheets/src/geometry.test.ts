@@ -254,6 +254,15 @@ describe('toGeoJSONFeature', () => {
 });
 
 describe('encodeGeoJSON', () => {
+  // specs/behaviors/geometry.md "GeoJSON": output never fails on stored data (#404).
+  it('writes an integer beyond 2^53 exactly, in properties and coordinates', async () => {
+    const big = 9_007_199_254_740_993n;
+    const text = await collect(encodeGeoJSON([{ lat: 1, lng: 2, ids: [big, { n: -big }] }], PAIR));
+    expect(text).toContain(`"properties":{"lat":1,"lng":2,"ids":[${big},{"n":-${big}}]}`);
+    const field = await collect(encodeGeoJSON([{ route: { type: 'Point', coordinates: [big, 1] } }], ROUTE));
+    expect(field).toContain(`"coordinates":[${big},1]`);
+  });
+
   const records = (): Array<Record<string, unknown>> => [
     withPath({ slug: 'a', lat: 39.95, lng: -75.16 }, 'a'),
     withPath({ slug: 'b' }, 'b'),
