@@ -361,7 +361,7 @@ Writes inside the handler are atomic; throws from the handler discard the staged
 
 `writeFile` / `deleteFile` are for non-record files that belong in the same commit — a `.gitsheets/<sheet>.toml`, a vendored contract, a fixture, a README. Nothing is validated or normalized; use `tx.sheet(name)` for records.
 
-**Orphan commits and new branches (v2.8+).** `repo.transact({ parent: null, branch: 'snapshot' }, …)` starts from the empty tree and commits with no parents (always, even if the handler stages nothing); the branch is created and must not already exist (`TransactionError(commit_failed)` at open). Without `branch` the result is a detached root (`ref: null`). Separately, `branch` may name a branch that does not exist yet: `transact({ parent: 'main', branch: 'review/x' }, …)` forks it from `main` in one call.
+**Orphan commits and new branches (v2.8+).** `repo.transact({ parent: null, branch: 'snapshot' }, …)` starts from the empty tree and commits with no parents (always, even if the handler stages nothing); the branch is created and must not already exist (`TransactionError(commit_failed)` at open). Without `branch` the result is a detached root (`ref: null`). Separately, `branch` may name a branch that does not exist yet: `transact({ parent: 'main', branch: 'review/x' }, …)` forks it from `main` in one call. An existing `branch` moves only to a commit that descends from its tip, so `transact({ parent: checkedTip, branch: 'main' }, …)` is a compare-and-swap: if `main` moved on, `TransactionError(parent_moved)` at open. Re-read the tip before retrying.
 
 ## openStore + Store
 
