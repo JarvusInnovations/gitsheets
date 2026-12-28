@@ -11,13 +11,26 @@
 
 use indexmap::IndexMap;
 
+/// The largest integer every binding can hold as its plain number: 2^53 − 1.
+pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// The integer a whole float is canonically written as: any float with no
+/// fractional part within ±(2^53 − 1), `-0.0` included (as `0`). `None` for
+/// every other float. A JS `number` crosses into the core by this rule, so it
+/// is the one form every binding can produce
+/// (`specs/behaviors/normalization.md` "Numbers").
+pub fn whole_float(f: f64) -> Option<i64> {
+    (f.is_finite() && f.fract() == 0.0 && f.abs() <= MAX_SAFE_INTEGER as f64).then_some(f as i64)
+}
+
 /// A TOML-faithful value.
 ///
 /// The variants mirror TOML's type set exactly. Two distinctions are
 /// load-bearing for on-disk bytes and must never collapse in the core:
 ///
 /// - [`Value::Integer`] (`i64`) vs [`Value::Float`] (`f64`): `1` and `1.0`
-///   serialize to different bytes, so they are different values.
+///   are different TOML. A *record* is always written with the integer
+///   ([`whole_float`]); a contract document keeps what its author wrote.
 /// - The four [`Datetime`] kinds (see [`DatetimeKind`]): offset-datetime,
 ///   local-datetime, local-date, and local-time each serialize differently.
 ///

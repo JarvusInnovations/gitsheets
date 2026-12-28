@@ -226,7 +226,7 @@ fn read_contract(
     // The lock is the artifact: re-encoding through the canonical encoder must
     // reproduce the vendored bytes exactly (specs/behaviors/contracts.md
     // "Canonical form").
-    let reencoded = canonical::serialize(&parsed).map_err(|e| Error::ContractInvalid {
+    let reencoded = canonical::serialize_exact(&parsed).map_err(|e| Error::ContractInvalid {
         message: format!("contract {name:?}: {}", e.message()),
         contract: name.to_string(),
     })?;
@@ -577,7 +577,7 @@ pub enum ContractHashInput {
 /// data-equality").
 pub fn canonical_contract_hash(input: ContractHashInput) -> Result<String> {
     let value = resolve_contract_document(input)?;
-    let bytes = canonical::serialize(&value)?;
+    let bytes = canonical::serialize_exact(&value)?;
     Ok(sha256_hex(bytes.as_bytes()))
 }
 
@@ -1205,9 +1205,25 @@ mod tests {
     fn write_contract_toml(ctx: &Context<'_>, tree: &mut MutableTree, name: &str, toml: &str) {
         let value = canonical::parse(toml).expect("contract toml parses");
         // Vendor at the exact canonical bytes so the canonical-form check passes.
-        let canonical_bytes = canonical::serialize(&value).expect("serialize");
+        let canonical_bytes = canonical::serialize_exact(&value).expect("serialize");
         let path = format!(".gitsheets/contracts/{name}.toml");
         tree.write_child(ctx, &path, &canonical_bytes).unwrap();
+    }
+
+    /// A contract's bytes are its identity: the record rule for whole floats
+    /// (`specs/behaviors/normalization.md` "Numbers") never touches them.
+    #[test]
+    fn a_whole_float_in_a_contract_keeps_its_bytes_and_identity() {
+        let toml = "\"$id\" = \"https://example.com/f/v1\"\ntype = \"object\"\n\n[properties.x]\nminimum = 0.0\n";
+        let (_d, repo) = temp_repo();
+        let ctx = tctx(&repo);
+        let mut tree = MutableTree::empty();
+        tree.write_child(&ctx, ".gitsheets/contracts/example.com/f/v1.toml", toml).unwrap();
+        load_contract(&ctx, &mut tree, ".", "example.com/f/v1").unwrap();
+        assert_eq!(
+            canonical_contract_hash(ContractHashInput::Toml(toml.into())).unwrap(),
+            sha256_hex(toml.as_bytes())
+        );
     }
 
     #[test]
@@ -1360,7 +1376,7 @@ mod verify_tests {
     /// against.
     fn vendor_contract(ctx: &Context<'_>, tree: &mut MutableTree, name: &str, doc: &Json) {
         let value = json_to_value(doc).unwrap();
-        let bytes = canonical::serialize(&value).unwrap();
+        let bytes = canonical::serialize_exact(&value).unwrap();
         let path = contract_path(name);
         tree.write_child(ctx, &path, &bytes).unwrap();
     }

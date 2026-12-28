@@ -59,7 +59,7 @@ use toml::value::{Date as TomlDate, Datetime as TomlDatetime, Offset, Time as To
 
 /// JS can't exceed this exactly; integers within ±(2^53−1) stay ergonomic
 /// `number`s, larger ones become `BigInt`.
-const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+const MAX_SAFE_INTEGER: i64 = gitsheets_core::value::MAX_SAFE_INTEGER;
 
 // ── the value newtype + its marshalling ──────────────────────────────────────
 
@@ -98,11 +98,7 @@ impl FromNapiValue for JsValue {
                 let n = f64::from_napi_value(env, napi_val)?;
                 // JS has a single `number`; treat an exact integral within the
                 // safe range as a core integer, everything else as a float.
-                if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER as f64 {
-                    Value::Integer(n as i64)
-                } else {
-                    Value::Float(n)
-                }
+                gitsheets_core::value::whole_float(n).map_or(Value::Float(n), Value::Integer)
             }
             ValueType::BigInt => {
                 let big = BigInt::from_napi_value(env, napi_val)?;

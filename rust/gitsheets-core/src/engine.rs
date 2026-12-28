@@ -719,12 +719,7 @@ fn datetime_to_unix_millis(dt: &Datetime) -> i64 {
 /// JS `number` → core value under the binding boundary rule: an exact
 /// integer within the safe range is an integer, everything else a float.
 fn number_to_value(n: f64) -> Value {
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-    if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER {
-        Value::Integer(n as i64)
-    } else {
-        Value::Float(n)
-    }
+    crate::value::whole_float(n).map_or(Value::Float(n), Value::Integer)
 }
 
 /// The offset datetime at UTC (`Z`, millisecond precision) for JS-`Date`

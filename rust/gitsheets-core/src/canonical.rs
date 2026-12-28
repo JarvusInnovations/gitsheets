@@ -13,6 +13,10 @@
 //!   falls out for free from the `toml` crate's default [`toml::Table`] being a
 //!   `BTreeMap`, and is also exposed explicitly as [`normalize`] for callers
 //!   that need a sorted [`Value`] without serializing.
+//! - **Whole floats are integers.** A float with no fractional part within
+//!   ±(2^53 − 1) is written as the integer ([`whole_float`]), because JS cannot
+//!   tell `1.0` from `1`. Contract documents are the exception
+//!   ([`serialize_exact`]).
 //! - **`toml`-crate default formatting.** Multiline strings stay triple-quoted
 //!   and readable, strings containing `"` use literal single-quotes — matching
 //!   the previous `@iarna/toml` canonical form. (Decided in
@@ -24,11 +28,11 @@
 //!   normalization spec; declared array-sort rules are a sheet-config concern
 //!   owned by the record engine, not this byte layer.
 //!
-//! Serialization is the inverse of parsing for any value that originated from
-//! TOML, and is **idempotent**: `serialize(parse(serialize(v))) == serialize(v)`.
+//! Serialization is the inverse of parsing for any normalized value, and is
+//! **idempotent**: `serialize(parse(serialize(v))) == serialize(v)`.
 
 use crate::error::{Error, Result};
-use crate::value::{Datetime, Value};
+use crate::value::{whole_float, Datetime, Value};
 use indexmap::IndexMap;
 use toml::Value as TomlValue;
 
@@ -50,21 +54,41 @@ pub fn parse(input: &str) -> Result<Value> {
     Ok(from_toml(toml_value))
 }
 
-/// Serialize a core [`Value`] to its canonical TOML bytes: deep key sort +
-/// `toml`-crate default formatting (see the module docs).
+/// Serialize a record to its canonical TOML bytes: whole floats as integers,
+/// deep key sort, `toml`-crate default formatting (see the module docs).
 ///
 /// The top-level value must be a [`Value::Table`] (TOML documents are tables);
 /// anything else — or a value TOML can't represent, e.g. a non-finite float —
 /// maps to [`Error::ConfigInvalid`].
 pub fn serialize(value: &Value) -> Result<String> {
+    serialize_exact(&fold_whole_floats(value))
+}
+
+/// [`serialize`] without the whole-float rule, for contract documents: their
+/// bytes are their identity, so an authored `0.0` stays `0.0`
+/// (`specs/behaviors/contracts.md` "Canonical form").
+pub fn serialize_exact(value: &Value) -> Result<String> {
     let toml_value = to_toml(value);
     toml::to_string(&toml_value).map_err(|e| Error::ConfigInvalid {
         message: format!("TOML serialize failed: {e}"),
     })
 }
 
-/// Canonical normalization of a [`Value`] *without* serializing: table keys
-/// sorted alphabetically, deep. Arrays keep their order (declared array-sort
+/// `value` with every whole float as its integer ([`whole_float`]), at any
+/// depth. Nothing else changes; key order is kept.
+pub fn fold_whole_floats(value: &Value) -> Value {
+    match value {
+        Value::Float(f) => whole_float(*f).map_or(Value::Float(*f), Value::Integer),
+        Value::Array(items) => Value::Array(items.iter().map(fold_whole_floats).collect()),
+        Value::Table(table) => {
+            Value::Table(table.iter().map(|(k, v)| (k.clone(), fold_whole_floats(v))).collect())
+        }
+        scalar => scalar.clone(),
+    }
+}
+
+/// Canonical normalization of a [`Value`] *without* serializing: whole floats
+/// as integers, table keys sorted alphabetically, deep. Arrays keep their order (declared array-sort
 /// rules are a sheet-config concern owned by the record engine).
 ///
 /// Idempotent and byte-stable: `normalize(normalize(v)) == normalize(v)`, and
@@ -83,7 +107,7 @@ pub fn normalize(value: &Value) -> Value {
             Value::Table(sorted)
         }
         Value::Array(items) => Value::Array(items.iter().map(normalize).collect()),
-        scalar => scalar.clone(),
+        scalar => fold_whole_floats(scalar),
     }
 }
 
@@ -175,6 +199,23 @@ mod tests {
         let value = parse("[outer]\nz = 1\na = 2\n").expect("parse");
         let out = serialize(&value).expect("serialize");
         assert_eq!(out, "[outer]\na = 2\nz = 1\n");
+    }
+
+    /// specs/behaviors/normalization.md "Numbers" (#389).
+    #[test]
+    fn a_whole_float_is_written_as_the_integer() {
+        let text = "a = [1.0, 2.5]\nbig = 9007199254740991.0\nlat = 0.0\nlon = -75.0\nneg = -0.0\n\n[t]\nx = 3.0\n";
+        let want = "a = [1, 2.5]\nbig = 9007199254740991\nlat = 0\nlon = -75\nneg = 0\n\n[t]\nx = 3\n";
+        let value = parse(text).unwrap();
+        assert_eq!(serialize(&value).unwrap(), want);
+        // The same value in memory, and a fixpoint.
+        assert_eq!(normalize(&value), normalize(&parse(want).unwrap()));
+        assert_eq!(serialize(&parse(want).unwrap()).unwrap(), want);
+        // Outside ±(2^53 − 1), and not finite: still floats.
+        let kept = "a = 9007199254740992.0\nb = 1e300\nc = inf\nd = nan\n";
+        let out = serialize(&parse(kept).unwrap()).unwrap();
+        let Value::Table(t) = parse(&out).unwrap() else { panic!() };
+        assert!(t.values().all(|v| v.type_name() == "float"), "{out}");
     }
 
     #[test]

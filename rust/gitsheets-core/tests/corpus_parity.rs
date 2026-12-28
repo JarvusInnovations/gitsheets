@@ -40,7 +40,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gitsheets_core::{parse, serialize, Value};
+use gitsheets_core::{normalize, parse, serialize, Value};
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -53,7 +53,9 @@ fn assert_lossless_and_idempotent(input: &str, label: &str) -> String {
     let serialized = serialize(&value).unwrap_or_else(|e| panic!("{label}: serialize failed: {e}"));
     let reparsed = parse(&serialized).unwrap_or_else(|e| panic!("{label}: reparse failed: {e}"));
     assert_eq!(
-        reparsed, value,
+        reparsed,
+        // Whole floats are written as integers (normalization.md "Numbers").
+        normalize(&value),
         "{label}: serialization lost or changed data"
     );
     let serialized2 = serialize(&reparsed).expect("re-serialize");
@@ -105,7 +107,7 @@ fn committed_fixtures_match_their_canonical_golden() {
         // The on-disk @iarna bytes and the fresh bytes must carry the same
         // value (value-preserving reformatting only).
         assert_eq!(
-            parse(&input).unwrap(),
+            normalize(&parse(&input).unwrap()),
             parse(&expected).unwrap(),
             "{stem}: input and golden disagree on value"
         );
