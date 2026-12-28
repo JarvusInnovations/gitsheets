@@ -76,10 +76,12 @@ PY_FIXTURES = {
         "contact": {"email": "jane@x.org", "phone": None},
         "roles": [{"title": "chair", "until": None}],
     },
+    # Whole-valued floats, which JS cannot tell from integers (#389).
+    "whole_floats": {"slug": "jane", "lat": 0.0, "lon": -75.0, "zero": -0.0, "big": 1e20, "list": [1.0, 2.5]},
 }
 
 
-@pytest.mark.parametrize("fixture", ["basic", "typed", "nullish"])
+@pytest.mark.parametrize("fixture", ["basic", "typed", "nullish", "whole_floats"])
 def test_tree_and_blob_bytes_identical_across_bindings(fixture):
     """record_write from Python and Node yields identical tree + blob hashes."""
     py_dir = tempfile.mkdtemp(prefix="gs-py-")
@@ -100,6 +102,36 @@ def test_tree_and_blob_bytes_identical_across_bindings(fixture):
     finally:
         shutil.rmtree(py_dir, ignore_errors=True)
         shutil.rmtree(node_dir, ignore_errors=True)
+
+
+def test_a_whole_float_survives_a_rewrite_from_either_binding(tmp_path):
+    """The flip in #389: Python wrote ``lat = 0.0``, Node rewrote ``lat = 0``."""
+    d = str(tmp_path / "r")
+    _git(["init", "-q", "-b", "main", d])
+    git_dir = os.path.join(d, ".git")
+    config = (
+        "[gitsheet]\npath = '${{ id }}'\nroot = 'places'\n[gitsheet.schema]\ntype = 'object'\nrequired = ['id']\n"
+        "[gitsheet.schema.properties.lat]\ntype = 'number'\n[gitsheet.schema.properties.floor]\ntype = 'integer'\n"
+    )
+
+    def write(record):
+        with gitsheets.transact(git_dir, "w", 1_700_000_000, author=("S", "s@x.org")) as tx:
+            tx.write_file(".gitsheets/places.toml", config)
+            tx.open_sheet("places", ".gitsheets/places.toml")
+            out = tx.upsert("places", record)["record"]
+        return tx.result["commit_hash"], out
+
+    commit, out = write({"id": "a", "lat": 0.0, "floor": 3.0})
+    assert commit is not None
+    assert out == {"id": "a", "lat": 0, "floor": 3}
+    shown = subprocess.run(["git", "show", "main:places/a.toml"], cwd=d, check=True, capture_output=True).stdout
+    assert shown == b'floor = 3\nid = "a"\nlat = 0\n'
+    # What Node would write for the same record, so neither side flips it.
+    assert write({"id": "a", "lat": 0, "floor": 3})[0] is None
+    assert write({"id": "a", "lat": 0.0, "floor": 3.0})[0] is None
+    # A float filter still finds it.
+    found = gitsheets.record_query(git_dir, "main", "places", "${{ id }}", {"lat": 0.0})
+    assert [e["path"] for e in found] == ["a"]
 
 
 def test_commit_bytes_identical_across_bindings():
