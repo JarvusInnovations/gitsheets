@@ -7,8 +7,8 @@
 // `toGeoJSONFeature` (id: the path). The collection is framed exactly as the
 // library's `encodeGeoJSON` frames it (one feature per line), ends with a
 // newline as `git sheet query --format=geojson` does, and is written
-// with the API's `toJson`, so an integer beyond 2^53 (a BigInt from the
-// binding) is written exactly instead of failing the response.
+// with the same JSON writer, so an integer beyond 2^53 (a BigInt from the
+// binding) is written exactly.
 
 import type { Readable } from 'node:stream';
 
