@@ -331,8 +331,21 @@ impl Sheet {
     /// validator between these layers and the write pipeline
     /// (`specs/behaviors/validation.md` "Order").
     pub fn validate_record(&mut self, record: &Value) -> Vec<ValidationIssue> {
-        let record = crate::reference::normalize_references(&self.config, record);
+        let mut record = crate::reference::normalize_references(&self.config, record);
+        self.fill_empty_body(&mut record);
         self.issues_of(&record)
+    }
+
+    /// On a content-typed sheet, a record with no body is written with an
+    /// empty one and reads back as `''`. Put that in the record before it is
+    /// validated, so the layers that accept a write accept what it stored
+    /// (`specs/behaviors/content-types.md` "Upsert with a body-less record").
+    fn fill_empty_body(&self, record: &mut Value) {
+        if let (Some(field), Value::Table(t)) = (&self.config.format.body, record) {
+            if !t.contains_key(field) {
+                t.insert(field.clone(), Value::String(String::new()));
+            }
+        }
     }
 
     /// [`Self::validate_record`] for a record whose references are already in
@@ -617,7 +630,9 @@ impl Sheet {
         // checks. The consumer Standard Schema validator runs host-side
         // between phases. References are brought to their canonical form
         // first, so the schema sees the stored shape.
-        let record = &crate::reference::normalize_references(&self.config, &record);
+        let mut record = crate::reference::normalize_references(&self.config, &record);
+        self.fill_empty_body(&mut record);
+        let record = &record;
         let issues = self.issues_of(record);
         if !issues.is_empty() {
             return Err(checks::validation_error(issues));
@@ -2089,6 +2104,45 @@ sort = false
         let listed = sheet.list(&tctx(&repo), &mut tree, true).unwrap();
         let Value::Table(m) = &listed[0].1 else { panic!() };
         assert_eq!(m.get("body"), Some(&s("")));
+    }
+
+    /// A body-less write validates as the record will read back: body `''`
+    /// (specs/behaviors/content-types.md "Upsert with a body-less record", #427).
+    #[test]
+    fn markdown_missing_body_validates_as_the_empty_string() {
+        let with_schema = |schema: &str| {
+            let (d, repo) = temp_repo();
+            let config = format!(
+                "[gitsheet]\npath = '${{{{ slug }}}}'\nroot = 'posts'\n[gitsheet.format]\ntype = 'markdown'\nbody = 'body'\n[gitsheet.schema]\ntype = 'object'\n{schema}"
+            );
+            let mut tree = MutableTree::empty();
+            tree.write_child(&tctx(&repo), ".gitsheets/people.toml", &config).unwrap();
+            tree.write(&tctx(&repo)).unwrap();
+            (d, repo, tree)
+        };
+        let r = rec(&[("slug", s("a"))]);
+
+        // A rule the empty string breaks refuses the write, on every path.
+        let (_d, repo, mut tree) = with_schema("required = ['slug']\n[gitsheet.schema.properties.body]\ntype = 'string'\nminLength = 1\n");
+        let mut sheet = open(&tctx(&repo), &mut tree);
+        let err = sheet.prepare_upsert(&tctx(&repo), &mut tree, &r, None, true).err().unwrap();
+        assert_eq!(err.code(), "validation_failed");
+        let Error::ValidationFailed { issues, .. } = &err else { panic!("{err}") };
+        assert_eq!(issues[0].path, vec!["body".to_string()]);
+        assert!(sheet.will_change(&tctx(&repo), &mut tree, &r, None, true).is_err());
+        assert_eq!(sheet.validate_record(&r).len(), 1);
+
+        // Rules it satisfies accept the write, `required` included, and the
+        // stored record passes the same rules.
+        let (_d, repo, mut tree) = with_schema("required = ['slug', 'body']\n[gitsheet.schema.properties.body]\ntype = 'string'\n");
+        let mut sheet = open(&tctx(&repo), &mut tree);
+        let cand = sheet.prepare_upsert(&tctx(&repo), &mut tree, &r, None, true).unwrap();
+        sheet.stage_upsert(&tctx(&repo), &mut tree, &cand).unwrap();
+        let stored = sheet.list(&tctx(&repo), &mut tree, true).unwrap()[0].1.clone();
+        assert_eq!(stored, cand.normalized, "the candidate is the record as it reads back");
+        assert!(sheet.validate_record(&stored).is_empty());
+        // Without the opt-in a missing body is still a forgotten field.
+        assert!(sheet.prepare_upsert(&tctx(&repo), &mut tree, &r, None, false).is_err());
     }
 
     #[test]
