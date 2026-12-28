@@ -1,6 +1,6 @@
 // Lazy body loading on content-typed sheets (#158).
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -193,6 +193,55 @@ describe('Sheet.upsert allowMissingBody', () => {
 
     // `undefined` is still a forgotten field.
     await expect(posts.upsert({ slug: 'u', title: 'U', body: undefined })).rejects.toThrow(/missing the body field/);
+  });
+
+  // specs/behaviors/content-types.md "Upsert with a body-less record" (#427).
+  it('a body-less write validates as it reads back, so write and check agree', async () => {
+    const fixture = await seedRepoWithPosts();
+    const configPath = join(fixture.path, '.gitsheets', 'posts.toml');
+    const config = await readFile(configPath, 'utf8');
+    const declare = async (body: string) => {
+      await writeFile(
+        configPath,
+        `${config}\n[gitsheet.schema]\ntype = 'object'\nrequired = ['slug', 'body']\n\n[gitsheet.schema.properties.body]\n${body}\n`,
+      );
+      await fixture.git('commit', '-am', 'schema');
+      return (await openRepo({ gitDir: fixture.gitDir })).openSheet('posts');
+    };
+    const refused = { code: 'validation_failed', issues: [{ path: ['body'] }] };
+
+    // A rule the empty string breaks refuses every way of writing no body.
+    let posts = await declare(`type = 'string'\nminLength = 1`);
+    await posts.upsert({ slug: 'a', body: 'text' });
+    await expect(posts.upsert({ slug: 'n', body: null })).rejects.toMatchObject(refused);
+    await expect(posts.upsert({ slug: 'n' }, { allowMissingBody: true })).rejects.toMatchObject(refused);
+    await expect(posts.willChange({ slug: 'n', body: null })).rejects.toMatchObject(refused);
+    await expect(posts.patch({ slug: 'a' }, { body: null })).rejects.toMatchObject(refused);
+    expect(await posts.checkRecords()).toEqual([]);
+
+    // One it satisfies accepts the null, `required` included, and the stored
+    // record passes the same schema.
+    posts = await declare(`type = 'string'`);
+    const { record } = await posts.upsert({ slug: 'n', body: null });
+    expect(record['body']).toBe('');
+    expect((await posts.queryFirst({ slug: 'n' }))!['body']).toBe('');
+    expect(await posts.checkRecords()).toEqual([]);
+
+    // A consumer validator still sees the null it was given.
+    let seen: unknown;
+    const validator = {
+      '~standard': {
+        version: 1 as const,
+        vendor: 'test',
+        validate: (value: unknown) => {
+          seen = (value as Record<string, unknown>)['body'];
+          return { value: value as Record<string, unknown> };
+        },
+      },
+    };
+    const typed = await (await openRepo({ gitDir: fixture.gitDir })).openSheet('posts', { validator });
+    await typed.upsert({ slug: 'v', body: null });
+    expect(seen).toBeNull();
   });
 
   it('Sheet.patch preserves the body when patching only frontmatter', async () => {
