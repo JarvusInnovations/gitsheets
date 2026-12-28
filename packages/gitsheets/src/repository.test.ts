@@ -437,6 +437,65 @@ describe('orphan commits and branch creation', () => {
     const { stdout: mainAfter } = await fixture.git('rev-parse', 'refs/heads/main');
     expect(mainAfter).toBe(mainBefore);
   });
+
+  // specs/behaviors/transactions.md "Moving another branch" (#413).
+  it('never moves an existing branch to a commit that does not descend from its tip', async () => {
+    const fixture = await makeRepo({ withInitialCommit: true });
+    await seedConfig(fixture, 'users', USERS_CONFIG);
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const rev = async (r: string): Promise<string> => (await fixture.git('rev-parse', r)).stdout.trim();
+    const checked = await rev('main');
+    const add = (slug: string, opts: { parent?: string; branch: string }) =>
+      repo.transact({ message: slug, ...opts }, async (tx) => {
+        await tx.sheet('users').upsert({ slug, email: `${slug}@x.org` });
+      });
+
+    // Someone else lands after the caller read the tip.
+    await add('theirs', { parent: 'main', branch: 'main' });
+    const tip = await rev('main');
+    let ran = false;
+    await expect(
+      repo.transact({ message: 'stale', parent: checked, branch: 'main' }, async () => {
+        ran = true;
+      }),
+    ).rejects.toMatchObject({ name: 'TransactionError', code: 'parent_moved', status: 409 });
+    expect(ran).toBe(false);
+    expect(await rev('main')).toBe(tip);
+
+    // Re-reading the tip is the recovery.
+    const ok = await add('mine', { parent: tip, branch: 'main' });
+    expect(await parentsOf(fixture, ok.commitHash!)).toEqual([tip]);
+    expect(await rev('main')).toBe(ok.commitHash);
+
+    // A diverged branch is refused with the default parent too.
+    await add('side', { parent: checked, branch: 'side' });
+    const side = await rev('side');
+    await expect(add('fork', { branch: 'side' })).rejects.toMatchObject({ code: 'parent_moved' });
+    expect(await rev('side')).toBe(side);
+
+    // A branch behind the parent fast-forwards.
+    await fixture.git('branch', 'release', checked);
+    const rel = await add('rel', { parent: 'main', branch: 'release' });
+    expect(await rev('release')).toBe(rel.commitHash);
+  });
+
+  it('a branch another process creates or moves mid-transaction is not overwritten', async () => {
+    const fixture = await makeRepo({ withInitialCommit: true });
+    await seedConfig(fixture, 'users', USERS_CONFIG);
+    const repo = await openRepo({ gitDir: fixture.gitDir });
+    const rev = async (r: string): Promise<string> => (await fixture.git('rev-parse', r)).stdout.trim();
+    const outside = (await fixture.git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'outside')).stdout.trim();
+    const parent = await rev('main');
+    for (const branch of ['main', 'review/new']) {
+      await expect(
+        repo.transact({ message: 'mine', parent, branch }, async (tx) => {
+          tx.writeFile('x.txt', 'x');
+          await fixture.git('update-ref', `refs/heads/${branch}`, outside);
+        }),
+      ).rejects.toMatchObject({ code: 'parent_moved' });
+      expect(await rev(branch)).toBe(outside);
+    }
+  });
 });
 
 // specs/api/transaction.md "Read isolation" — config from the tx tree (#329).
