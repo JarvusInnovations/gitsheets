@@ -870,6 +870,7 @@ dependencies = [
  "boa_engine",
  "chrono",
  "dprint-plugin-markdown",
+ "getrandom 0.3.4",
  "gix",
  "holo-tree",
  "icu_collator",

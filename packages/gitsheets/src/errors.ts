@@ -5,14 +5,16 @@ export interface ValidationIssue {
   readonly path: string[];
   readonly message: string;
   /**
-   * Which layer raised it: a per-write validation layer, the commit-time
+   * Which layer raised it: a per-write validation layer (`check` is a record
+   * check, specs/behaviors/checks.md), the commit-time
    * reference pass, or a sheet's attachment policy
    * (specs/behaviors/attachments.md "Attachment policy").
    */
-  readonly source: 'json-schema' | 'standard-schema' | 'reference' | 'attachment';
+  readonly source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   readonly schemaPath?: string;
+  /** The failing schema keyword; the check's name when `source` is `'check'`. */
   readonly code?: string;
-  /** The contract name, when the failing branch is a declared contract composed via `allOf`. */
+  /** The contract name, when the failing schema branch or check is a declared contract's. */
   readonly contract?: string;
   /**
    * The record's sheet-relative path, in a multi-record conformance report
@@ -54,6 +56,7 @@ const STATUS_BY_CODE = {
   push_daemon_running: 409,
   transaction_closed: 409,
   sheet_derived: 409,
+  id_generation_failed: 409,
   lock_held: 409,
   trailer_invalid: 422,
   reconcile_invalid: 422,
@@ -132,6 +135,7 @@ export type TransactionErrorCode =
   | 'push_daemon_running'
   | 'transaction_closed'
   | 'sheet_derived'
+  | 'id_generation_failed'
   | 'lock_held'
   | 'trailer_invalid'
   | 'reconcile_invalid'

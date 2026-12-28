@@ -153,7 +153,9 @@ const all = await sheet.queryAll();
 | `sheet.loadBody(record)` | `Promise<T>` | Hydrate a body-less record (markdown sheets); no-op on TOML sheets |
 | `sheet.pathForRecord(record)` | `Promise<string>` | Render the path template; doesn't write |
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
-| `sheet.checkRecords()` | `Promise<ValidationIssue[]>` | Schema failures and dangling references among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's own nearest reconciles |
+| `sheet.validateRecord(record)` | `Promise<T>` | Every validation layer (schema, contracts, checks, validator), no write |
+| `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` | Fill missing generated ids as a create would, no write |
+| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` | Schema failures, failed checks and dangling references among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's own nearest reconciles |
 | `sheet.follow(path, field)` | `Promise<FollowedReference[]>` | Read through every reference `field` holds: `{ path, target: { source, sheet, key }, record \| null, problem? }`; local and source references alike |
 | `sheet.migrateReferences()` | `Promise<string[]>` | Transaction-bound, after writing the new config: rewrite records a widened/narrowed declaration left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` | The geometry marked by `x-ogc-role` / `x-gitsheets-role`: `{ form: 'field', … }` or `{ form: 'pair', … }` |
@@ -197,7 +199,7 @@ const cloned = await sheet.clone();                // staging copy
 
 | Method | Purpose |
 | --- | --- |
-| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path }`. `opts.allowMissingBody` for markdown sheets — only for an absent/`undefined` body; an explicit `null` body is accepted as-is and written empty (v2.8+). |
+| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path, record }`, `record` the full record as written, generated ids included. `opts.allowMissingBody` for markdown sheets — only for an absent/`undefined` body; an explicit `null` body is accepted as-is and written empty (v2.8+). |
 | `sheet.delete(recordOrPath)` | Remove a record + cascade attachment directory |
 | `sheet.patch(query, partial)` | RFC 7396 merge: `null` deletes a field, arrays replace, objects merge |
 | `sheet.willChange(record, opts?)` | Would `upsert` change the bytes? `{ changed, path, currentBlobHash?, nextText }`; throws what `upsert` would. No write |
@@ -462,7 +464,7 @@ Subclasses + codes:
 | --- | --- |
 | `ConfigError` | `config_missing`, `config_invalid` |
 | `ValidationError` | `validation_failed` (carries `issues: ValidationIssue[]`); `reference_unresolved` at commit (issues with `source: 'reference'`) |
-| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed` |
+| `TransactionError` | `transaction_in_progress`, `transaction_required`, `parent_moved`, `commit_failed`, `push_daemon_running`, `transaction_closed`, `id_generation_failed` |
 | `IndexError` | `index_unique_conflict`, `index_not_defined` (carries `conflictingPaths`) |
 | `RefError` | `ref_not_found`, `not_an_ancestor` |
 | `PathTemplateError` | `path_render_failed`, `path_invalid_chars` |
@@ -471,7 +473,7 @@ Subclasses + codes:
 
 Consumers switch on `instanceof` or `err.code` — never on `err.message`.
 
-`ValidationError.issues[]` shape: `{ path: string[], message: string, source: 'json-schema' | 'standard-schema', schemaPath?, code? }`.
+`ValidationError.issues[]` shape: `{ path: string[], message: string, source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment', schemaPath?, code? }`. For a record check, `code` is the check's name and `path` is empty.
 
 ## validateRecord
 
@@ -484,6 +486,7 @@ const validated = await validateRecord({
   record,
   schema,                          // JSONSchema | null
   schemaSourcePath,                // for error messages
+  checks,                          // optional [{ name, expr, message? }]
   validator,                       // optional Standard Schema
 });
 // returns the possibly-transformed record on success; throws ValidationError on failure

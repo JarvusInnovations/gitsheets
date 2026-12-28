@@ -11,7 +11,9 @@
 //! to the `ConfigError` taxonomy ([`Error::ConfigMissing`] /
 //! [`Error::ConfigInvalid`]) — never a record error.
 
+use crate::checks::{parse_checks, CheckDef};
 use crate::error::{Error, Result};
+use crate::generate::GenerateKind;
 use crate::value::Value;
 use indexmap::IndexMap;
 
@@ -38,12 +40,14 @@ pub enum SortDir {
 }
 
 /// Per-field configuration (`[gitsheet.fields.<name>]`): the per-field rules
-/// that are not record shape — `sort` (normalization) and `reference`
-/// (`specs/behaviors/references.md`).
+/// that are not record shape — `sort` (normalization), `reference`
+/// (`specs/behaviors/references.md`) and `generate`
+/// (`specs/behaviors/generated-ids.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldConfig {
     pub sort: Option<SortRule>,
     pub reference: Option<ReferenceConfig>,
+    pub generate: Option<GenerateKind>,
 }
 
 /// A parsed `[gitsheet.fields.<name>].reference` (`specs/behaviors/references.md`
@@ -182,6 +186,9 @@ pub struct SheetConfig {
     /// (`specs/behaviors/attachments.md` "Attachment policy"). `None`: no
     /// limits.
     pub attachments: Option<AttachmentPolicy>,
+    /// `[[gitsheet.checks]]`, in declared order (`specs/behaviors/checks.md`).
+    /// Compiled at sheet-open.
+    pub checks: Vec<CheckDef>,
 }
 
 /// An attachment type the policy can allow: its MIME type, the name
@@ -371,6 +378,14 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
             if let Some(reference) = fcfg_table.get("reference") {
                 entry.reference = Some(parse_reference(reference, source, fname)?);
             }
+            if let Some(generate) = fcfg_table.get("generate") {
+                let kind = as_str(generate).and_then(GenerateKind::from_name);
+                entry.generate = Some(kind.ok_or_else(|| Error::ConfigInvalid {
+                    message: format!(
+                        "{source}: gitsheet.fields.{fname}.generate must be \"ulid\" or \"microid\""
+                    ),
+                })?);
+            }
             fields.insert(fname.clone(), entry);
         }
     }
@@ -454,6 +469,15 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         Some(raw) => Some(parse_attachment_policy(raw, source)?),
     };
 
+    let checks = match gitsheet.get("checks") {
+        None => Vec::new(),
+        Some(raw) => parse_checks(&crate::validation::value_to_json(raw)).map_err(|why| {
+            Error::ConfigInvalid {
+                message: format!("{source}: gitsheet.checks{why}"),
+            }
+        })?,
+    };
+
     Ok(SheetConfig {
         root,
         path,
@@ -463,6 +487,7 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         implements,
         rollup,
         attachments,
+        checks,
     })
 }
 
@@ -1081,6 +1106,35 @@ mod tests {
             assert_eq!(err.code(), "config_invalid", "{bad}");
             assert!(err.message().contains("gitsheet.fields.org.reference"), "{bad}: {}", err.message());
         }
+    }
+
+    #[test]
+    fn parses_generate_and_refuses_other_kinds() {
+        let head = "[gitsheet]\npath = '${{ id }}'\n[gitsheet.fields.id]\n";
+        for (kind, want) in [("ulid", GenerateKind::Ulid), ("microid", GenerateKind::Microid)] {
+            let c = cfg(&format!("{head}generate = '{kind}'\n")).unwrap();
+            assert_eq!(c.fields["id"].generate, Some(want));
+        }
+        for bad in ["'uuid'", "'ULID'", "''", "true", "1", "{ kind = 'ulid' }"] {
+            let err = cfg(&format!("{head}generate = {bad}\n")).unwrap_err();
+            assert_eq!(err.code(), "config_invalid", "{bad}");
+            assert!(err.message().contains("gitsheet.fields.id.generate must be"), "{}", err.message());
+        }
+    }
+
+    #[test]
+    fn parses_checks_in_order_and_names_the_config_on_error() {
+        let head = "[gitsheet]\npath = '${{ id }}'\n";
+        assert!(cfg(head).unwrap().checks.is_empty());
+        let c = cfg(&format!("{head}[[gitsheet.checks]]\nname = 'b'\nexpr = 'true'\n[[gitsheet.checks]]\nname = 'a'\nexpr = 'x > 1'\nmessage = 'm'\n")).unwrap();
+        assert_eq!(c.checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(c.checks[1].message.as_deref(), Some("m"));
+        let err = cfg(&format!("{head}[[gitsheet.checks]]\nname = 'b'\n")).unwrap_err();
+        assert_eq!(err.code(), "config_invalid");
+        assert_eq!(
+            err.message(),
+            ".gitsheets/test.toml: gitsheet.checks \"b\" needs `expr`, a non-empty JS expression"
+        );
     }
 
     #[test]

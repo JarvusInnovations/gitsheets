@@ -2,7 +2,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { AxiError } from 'axi-sdk-js';
-import { ConfigError, getFormat, NotFoundError, validateRecord, type Sheet } from 'gitsheets';
+import { ConfigError, getFormat, NotFoundError, type Sheet } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
@@ -141,20 +141,11 @@ export async function checkCommand(
     );
   }
 
-  // Validate against the sheet's schema → ValidationError → VALIDATION_FAILED (exit 1).
+  // Validate against everything the sheet declares (effective schema and
+  // checks) → ValidationError → VALIDATION_FAILED (exit 1).
   let validated;
   try {
-    validated = await validateRecord({
-      record: { ...record },
-      schema: config.schema,
-      schemaSourcePath: `.gitsheets/${flags.sheet}.toml`,
-      // The tree the sheet config was read from, so file `$ref`s resolve.
-      schemaSource: {
-        gitDir: repo.gitDir,
-        treeRef: await repo.currentReadTree(),
-        configPath: sheet.configPath,
-      },
-    });
+    validated = await sheet.validateRecord(record);
   } catch (err) {
     throw translateError(err);
   }
@@ -201,8 +192,8 @@ export async function checkCommand(
 }
 
 /**
- * The whole-sheet check: every committed record against the schema and its
- * references (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
+ * The whole-sheet check: every committed record against the schema, the
+ * checks and its references (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
  */
 async function checkSheet(name: string, sheet: Sheet): Promise<string> {
   let issues;

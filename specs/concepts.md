@@ -109,18 +109,23 @@ An optional, library-side background task that pushes new commits to a configure
 
 ## Validation layers
 
-Two layers run on every write, in order:
+Three layers run on every write, in order:
 
 1. **JSON Schema** (persisted in `.gitsheets/<sheet>.toml`) — the shape contract that travels with the repo. When the sheet declares contracts, they compose into this layer via `allOf`.
-2. **Standard Schema** (consumer-supplied, optional) — richer validation: branded types, refinements, transforms.
+2. **Checks** (persisted, optional) — named expressions over one record, for relations between its fields ([behaviors/checks.md](behaviors/checks.md)).
+3. **Standard Schema** (consumer-supplied, optional) — richer validation: branded types, refinements, transforms.
 
-A third check runs once per commit rather than per write: [references](#reference) are resolved against the tree the transaction would commit.
+One more check runs once per commit rather than per write: [references](#reference) are resolved against the tree the transaction would commit.
 
 See [behaviors/validation.md](behaviors/validation.md).
 
 ## Contract
 
-A named, versioned, immutable JSON Schema document that a sheet **implements** — vendored into the repo in canonical TOML form under `.gitsheets/contracts/` and composed into the sheet's write-time validation, so conformance is enforced by construction. A consumer holding the same document can verify a sheet mechanically: by content identity (fast, guarantees future writes) or by structural validation of records (works against any sheet, guarantees the present). The unit of cross-system sheet interoperability. See [behaviors/contracts.md](behaviors/contracts.md).
+A named, versioned, immutable JSON Schema document, optionally with [checks](behaviors/contracts.md#checks) beside the schema, that a sheet **implements** — vendored into the repo in canonical TOML form under `.gitsheets/contracts/` and composed into the sheet's write-time validation, so conformance is enforced by construction. A consumer holding the same document can verify a sheet mechanically: by content identity (fast, guarantees future writes) or by structural validation of records (works against any sheet, guarantees the present). The unit of cross-system sheet interoperability. See [behaviors/contracts.md](behaviors/contracts.md).
+
+## Generated id
+
+A field whose value the core makes when a record is created: `[gitsheet.fields.id] generate = 'microid'` (8 characters) or `'ulid'` (26). It is filled before validation and path rendering, and is plain data afterwards. See [behaviors/generated-ids.md](behaviors/generated-ids.md).
 
 ## Canonical normalization
 

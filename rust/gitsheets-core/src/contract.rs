@@ -24,6 +24,8 @@ use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
 use crate::canonical;
+use crate::checks::{self, CheckDef, CompiledChecks};
+use crate::engine::Engine;
 use crate::error::{Error, Result, ValidationIssue};
 use crate::geometry::{self, Declaration};
 use crate::path_template::is_windows_invalid;
@@ -127,14 +129,81 @@ pub fn contract_path(name: &str) -> String {
 /// - no vendored document at the derived path → [`Error::ContractMissing`]
 ///   (`contract_missing`)
 /// - anything else (parse failure, non-canonical bytes, a violated document
-///   requirement) → [`Error::ContractInvalid`] (`contract_invalid`), naming
-///   the violated rule
+///   requirement, a check that does not compile) →
+///   [`Error::ContractInvalid`] (`contract_invalid`), naming the violated rule
+///
+/// The JSON returned is the whole document, its `checks` included.
 pub fn load_contract(
     ctx: &Context<'_>,
     tree: &mut MutableTree,
     open_root: &str,
     name: &str,
 ) -> Result<Json> {
+    let doc = read_contract(ctx, tree, open_root, name)?;
+    compile_document_checks(name, &doc.checks)?;
+    Ok(doc.json)
+}
+
+/// A contract document that meets every requirement except one: its checks
+/// are parsed but not yet compiled, which the engine they will run in does.
+struct ContractDocument {
+    name: String,
+    /// The whole document.
+    json: Json,
+    /// The document without its checks: plain Draft-07.
+    schema: Json,
+    checks: Vec<CheckDef>,
+}
+
+impl ContractDocument {
+    /// Enforce the document requirements on `json`
+    /// (`specs/behaviors/contracts.md` "Contract document requirements").
+    fn new(name: &str, json: Json) -> Result<Self> {
+        check_document_requirements(name, &json)?;
+        let invalid = |why: &str| Error::ContractInvalid {
+            message: format!("contract {name:?}: {why}"),
+            contract: name.to_string(),
+        };
+        let (schema, checks) = checks::split_document(&json).map_err(|why| invalid(&why))?;
+        // Draft-07, strictly compiled: unknown keywords fail compilation, the
+        // same as `[gitsheet.schema]`. Checked per-contract here (not on the
+        // composed `allOf` tree) so a violation names THIS contract, not a
+        // generic `ConfigError`.
+        validation::reject_unknown_keywords(&schema).map_err(|e| invalid(e.message()))?;
+        contract_geometry(name, &schema)?;
+        Ok(ContractDocument { name: name.to_string(), json, schema, checks })
+    }
+
+    /// Compile this document's checks into `engine`, after those already in
+    /// `into`.
+    fn compile_checks(&self, into: &mut CompiledChecks, engine: &mut Engine) -> Result<()> {
+        into.add(&self.checks, Some(&self.name), engine).map_err(|why| Error::ContractInvalid {
+            message: format!("contract {:?}: {why}", self.name),
+            contract: self.name.clone(),
+        })
+    }
+}
+
+/// Prove a document's checks compile, in a throwaway engine — for a document
+/// that is examined without opening a sheet.
+fn compile_document_checks(name: &str, checks: &[CheckDef]) -> Result<()> {
+    if checks.is_empty() {
+        return Ok(());
+    }
+    CompiledChecks::default()
+        .add(checks, Some(name), &mut Engine::new()?)
+        .map_err(|why| Error::ContractInvalid {
+            message: format!("contract {name:?}: {why}"),
+            contract: name.to_string(),
+        })
+}
+
+fn read_contract(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    open_root: &str,
+    name: &str,
+) -> Result<ContractDocument> {
     let full_path = format!("{}.toml", join_path(&[open_root, ".gitsheets/contracts", name]));
     let bytes = tree
         .read_blob(ctx, &full_path)
@@ -171,18 +240,7 @@ pub fn load_contract(
         });
     }
 
-    let json = validation::value_to_json(&parsed);
-    check_document_requirements(name, &json)?;
-    // Draft-07, strictly compiled: unknown keywords fail compilation, the same
-    // as `[gitsheet.schema]`. Checked per-contract here (not on the composed
-    // `allOf` tree) so a violation names THIS contract, not a generic
-    // `ConfigError`.
-    validation::reject_unknown_keywords(&json).map_err(|e| Error::ContractInvalid {
-        message: format!("contract {name:?}: {}", e.message()),
-        contract: name.to_string(),
-    })?;
-    contract_geometry(name, &json)?;
-    Ok(json)
+    ContractDocument::new(name, validation::value_to_json(&parsed))
 }
 
 /// The geometry a contract document marks on its top-level properties
@@ -199,8 +257,9 @@ fn contract_geometry(name: &str, json: &Json) -> Result<Option<Declaration>> {
 /// Enforce `specs/behaviors/contracts.md` "Contract document requirements"
 /// 2-5 (self-contained, open, TOML-data-model-only, `$id` matches `name`).
 /// Requirement 1 (Draft-07 strict compile) is checked separately by
-/// [`load_contract`] via [`validation::reject_unknown_keywords`], reusing the
-/// exact same guard `[gitsheet.schema]` compiles through.
+/// [`ContractDocument::new`] via [`validation::reject_unknown_keywords`],
+/// reusing the exact same guard `[gitsheet.schema]` compiles through, and
+/// requirement 6 (well-formed checks) there and where they compile.
 fn check_document_requirements(name: &str, json: &Json) -> Result<()> {
     let obj = json.as_object().ok_or_else(|| Error::ContractInvalid {
         message: format!("contract {name:?}: document must be a table"),
@@ -312,21 +371,14 @@ fn check_no_null_bearing_keywords(name: &str, json: &Json) -> Result<()> {
 /// against a NOT-yet-vendored candidate document — `contracts-cli adopt`'s
 /// pre-vendor gate. Exactly the checks [`load_contract`] runs on an
 /// already-vendored document (self-contained, open, TOML-data-model-only,
-/// `$id`↔name, Draft-07 strict compile), minus the canonical-bytes-reencode
+/// `$id`↔name, Draft-07 strict compile, well-formed checks), minus the canonical-bytes-reencode
 /// check: `adopt` CANONICALIZES the candidate itself before vendoring it, so
 /// there is no pre-existing "vendored bytes" to compare against yet — the
 /// written file is canonical by construction (see
 /// `specs/behaviors/contracts.md` "Canonical form").
 pub fn check_contract_document(name: &str, json: &Json) -> Result<()> {
-    check_document_requirements(name, json)?;
-    // Draft-07, strictly compiled: unknown keywords fail compilation, the same
-    // as `[gitsheet.schema]` and `load_contract`.
-    validation::reject_unknown_keywords(json).map_err(|e| Error::ContractInvalid {
-        message: format!("contract {name:?}: {}", e.message()),
-        contract: name.to_string(),
-    })?;
-    contract_geometry(name, json)?;
-    Ok(())
+    let doc = ContractDocument::new(name, json.clone())?;
+    compile_document_checks(name, &doc.checks)
 }
 
 // ── composition ────────────────────────────────────────────────────────────────
@@ -352,6 +404,9 @@ pub fn check_contract_document(name: &str, json: &Json) -> Result<()> {
 /// File `$ref`s in the local schema (`specs/behaviors/validation.md` "Schema
 /// files") are loaded from `tree` relative to `config_path`, and the local
 /// schema's `required` is read through a root `$ref` chain.
+///
+/// The contracts' checks (`contracts.md` "Checks") compile into `engine`
+/// here, in `implements` order; the caller appends the sheet's own.
 pub(crate) fn compile_effective_schema(
     ctx: &Context<'_>,
     tree: &mut MutableTree,
@@ -359,6 +414,23 @@ pub(crate) fn compile_effective_schema(
     config_path: &str,
     implements: &[String],
     local_schema: &Option<Value>,
+    engine: &mut Engine,
+) -> Result<Option<EffectiveSchema>> {
+    let contracts = implements
+        .iter()
+        .map(|name| read_contract(ctx, tree, open_root, name))
+        .collect::<Result<Vec<_>>>()?;
+    compose_effective_schema(ctx, tree, config_path, contracts, local_schema, engine)
+}
+
+/// [`compile_effective_schema`] over contract documents already in hand.
+fn compose_effective_schema(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    config_path: &str,
+    contracts: Vec<ContractDocument>,
+    local_schema: &Option<Value>,
+    engine: &mut Engine,
 ) -> Result<Option<EffectiveSchema>> {
     let local_json = local_schema.as_ref().map(validation::value_to_json);
     let files = match &local_json {
@@ -379,32 +451,44 @@ pub(crate) fn compile_effective_schema(
         )?,
         None => None,
     };
-    if implements.is_empty() {
+    // The root documents, for the rules a field's config puts on the schema.
+    let mut documents: Vec<(String, Json)> = Vec::with_capacity(contracts.len() + 1);
+    if contracts.is_empty() {
         return match (local_schema, &local_json) {
-            (Some(s), Some(json)) => Ok(Some(EffectiveSchema {
-                compiled: CompiledSchema::compile_with_files(s, &files)?,
-                required: schema_refs::root_required(json, &files),
-                geometry: local_geometry,
-            })),
+            (Some(s), Some(json)) => {
+                documents.extend(schema_refs::root_document(json, &files).map(|d| (local_source, d.clone())));
+                Ok(Some(EffectiveSchema {
+                    compiled: CompiledSchema::compile_with_files(s, &files)?,
+                    required: schema_refs::root_required(json, &files),
+                    geometry: local_geometry,
+                    checks: CompiledChecks::default(),
+                    documents,
+                }))
+            }
             _ => Ok(None),
         };
     }
 
     let mut required: Vec<String> = Vec::new();
-    let mut all_of = Vec::with_capacity(implements.len() + 1);
+    let mut all_of = Vec::with_capacity(contracts.len() + 1);
+    let mut contract_checks = CompiledChecks::default();
+    let mut names = Vec::with_capacity(contracts.len());
     // Every document that marks geometry, with its source, for the agreement
     // rule (specs/behaviors/geometry.md "Config errors").
     let mut declared: Vec<(String, Declaration)> = Vec::new();
-    for name in implements {
-        let doc = load_contract(ctx, tree, open_root, name)?;
-        if let Some(d) = contract_geometry(name, &doc)? {
-            declared.push((format!("contract {name:?}"), d));
+    for contract in contracts {
+        let label = format!("contract {:?}", contract.name);
+        if let Some(d) = contract_geometry(&contract.name, &contract.schema)? {
+            declared.push((label.clone(), d));
         }
-        required.extend(top_level_required(&doc));
-        all_of.push(doc);
+        contract.compile_checks(&mut contract_checks, engine)?;
+        required.extend(top_level_required(&contract.schema));
+        documents.push((label, contract.schema.clone()));
+        all_of.push(contract.schema);
+        names.push(contract.name);
     }
     if let Some(d) = local_geometry {
-        declared.push((local_source, d));
+        declared.push((local_source.clone(), d));
     }
     if let Some((first_source, first)) = declared.first() {
         if let Some((other_source, other)) =
@@ -428,28 +512,34 @@ pub(crate) fn compile_effective_schema(
         None => Json::Object(serde_json::Map::new()),
     };
     required.extend(schema_refs::root_required(&local_json, &files));
+    documents.extend(schema_refs::root_document(&local_json, &files).map(|d| (local_source, d.clone())));
     all_of.push(local_json);
 
     let mut composed = serde_json::Map::new();
     composed.insert("allOf".to_string(), Json::Array(all_of));
     let compiled =
-        CompiledSchema::compile_composed(Json::Object(composed), implements.to_vec(), &files)?;
+        CompiledSchema::compile_composed(Json::Object(composed), names, &files)?;
     required.sort();
     required.dedup();
     Ok(Some(EffectiveSchema {
         compiled,
         required,
         geometry,
+        checks: contract_checks,
+        documents,
     }))
 }
 
 /// The effective schema of a sheet: the compiled validator, the union of the
-/// top-level `required` lists of the documents composing it, and the geometry
-/// they mark (all agreeing).
+/// top-level `required` lists of the documents composing it, the geometry
+/// they mark (all agreeing), the contracts' checks, and those documents
+/// themselves, labelled for messages.
 pub(crate) struct EffectiveSchema {
     pub compiled: CompiledSchema,
     pub required: Vec<String>,
     pub geometry: Option<Declaration>,
+    pub checks: CompiledChecks,
+    pub documents: Vec<(String, Json)>,
 }
 
 /// The string entries of a schema document's top-level `required` keyword
@@ -625,8 +715,8 @@ fn read_vendored_text(
 ///   (under `open_root`) are canonical-hash-identical to `document`. Pass →
 ///   `Ok` with [`Rung::Declared`], **zero records read**.
 /// - **Rung 2** (skipped in [`VerifyMode::Declared`]): every record of `sheet`
-///   validates against `document` alone (not composed with the sheet's own
-///   schema/contracts — pure duck typing). Pass → `Ok` with
+///   validates against `document` alone, its schema and then its checks (not
+///   composed with the sheet's own schema/contracts — pure duck typing). Pass → `Ok` with
 ///   [`Rung::Structural`].
 /// - Both rungs miss (or the attempted rung misses, in `Declared`/`Structural`
 ///   mode) → [`Error::ContractUnsatisfied`] carrying the conformance report:
@@ -681,16 +771,13 @@ pub fn verify_sheet_contract(
     // Rung 2 — structural: compile the CONSUMER's document alone (never
     // composed with the sheet's own schema/contracts) and validate every
     // current record against it.
-    let compiled = CompiledSchema::compile(&value)?;
-    let records = sheet.list(ctx, tree, true)?;
-    let mut issues = Vec::new();
-    for (path, record) in &records {
-        for mut issue in compiled.validate(record) {
+    let mut rules = DocumentRules::compile(&value)?;
+    let issues = tag_records(sheet.list(ctx, tree, true)?, |record| rules.validate(record))
+        .map(|mut issue| {
             issue.contract = Some(name.clone());
-            issue.record = Some(path.clone());
-            issues.push(issue);
-        }
-    }
+            issue
+        })
+        .collect::<Vec<_>>();
     if issues.is_empty() {
         Ok(ConformanceReport {
             name,
@@ -710,6 +797,105 @@ pub fn verify_sheet_contract(
             issues,
         })
     }
+}
+
+/// One contract document compiled on its own — a consumer's rung-2 check, or
+/// `contracts test`: its schema, then its checks on each record the schema
+/// passes.
+pub struct DocumentRules {
+    schema: CompiledSchema,
+    checks: CompiledChecks,
+    /// Present when there are checks.
+    engine: Option<Engine>,
+}
+
+impl DocumentRules {
+    /// A document that does not compile is [`Error::ConfigInvalid`]: it is the
+    /// caller's input, not a vendored contract.
+    pub fn compile(document: &Value) -> Result<Self> {
+        let invalid = |why: String| Error::ConfigInvalid {
+            message: format!("contract document: {why}"),
+        };
+        let (_, defs) =
+            checks::split_document(&validation::value_to_json(document)).map_err(invalid)?;
+        let mut schema = document.clone();
+        if let Value::Table(t) = &mut schema {
+            t.shift_remove("checks");
+        }
+        let schema = CompiledSchema::compile(&schema)?;
+        let mut compiled = CompiledChecks::default();
+        let engine = if defs.is_empty() {
+            None
+        } else {
+            let mut engine = Engine::new()?;
+            compiled.add(&defs, None, &mut engine).map_err(invalid)?;
+            Some(engine)
+        };
+        Ok(DocumentRules { schema, checks: compiled, engine })
+    }
+
+    pub fn validate(&mut self, record: &Value) -> Vec<ValidationIssue> {
+        let issues = self.schema.validate(record);
+        match self.engine.as_mut() {
+            Some(engine) if issues.is_empty() => self.checks.run(record, engine),
+            _ => issues,
+        }
+    }
+}
+
+/// The issues `validate` finds in each record, marked with its path.
+fn tag_records(
+    records: Vec<(String, Value)>,
+    mut validate: impl FnMut(&Value) -> Vec<ValidationIssue>,
+) -> impl Iterator<Item = ValidationIssue> {
+    records.into_iter().flat_map(move |(path, record)| {
+        validate(&record).into_iter().map(move |mut issue| {
+            issue.record = Some(path.clone());
+            issue
+        })
+    })
+}
+
+/// What stands between `sheet`'s existing records and adopting `candidate`
+/// (`contracts.md` "Adoption is gated on existing data"): every record
+/// against the sheet's effective schema and checks as they would be with the
+/// candidate implemented too. A vendored document of the candidate's name
+/// gives way to it. Issues carry `record`; empty when adoption may go ahead.
+pub fn adoption_issues(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    open_root: &str,
+    config_path: &str,
+    sheet: &mut Sheet,
+    candidate: ContractHashInput,
+) -> Result<Vec<ValidationIssue>> {
+    let json = validation::value_to_json(&resolve_contract_document(candidate)?);
+    let name = contract_name_from_document(&json)?;
+    let candidate = ContractDocument::new(&name, json)?;
+    let config = sheet.config().clone();
+    let mut contracts = Vec::with_capacity(config.implements.len() + 1);
+    for existing in config.implements.iter().filter(|n| **n != name) {
+        contracts.push(read_contract(ctx, tree, open_root, existing)?);
+    }
+    contracts.push(candidate);
+    let mut engine = Engine::new()?;
+    let effective =
+        compose_effective_schema(ctx, tree, config_path, contracts, &config.schema, &mut engine)?
+            .expect("a contract makes an effective schema");
+    let mut effective_checks = effective.checks;
+    effective_checks
+        .add(&config.checks, None, &mut engine)
+        .map_err(|why| Error::ConfigInvalid { message: format!("{config_path}: gitsheet.checks: {why}") })?;
+    let records = sheet.list_records(ctx, tree, true)?;
+    Ok(tag_records(records, |record| {
+        let issues = effective.compiled.validate(record);
+        if issues.is_empty() {
+            effective_checks.run(record, &mut engine)
+        } else {
+            issues
+        }
+    })
+    .collect())
 }
 
 /// Marshal a `serde_json::Value` into the core [`Value`], applying the same

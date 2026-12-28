@@ -6,17 +6,11 @@
 //
 // Every command here is built from the PUBLIC `gitsheets` package surface —
 // `Repository.readBlobStream`/`parseConfigToml` (via ../util/contracts.js),
-// `canonicalContractHash`, `validateRecord`, `openSheet({ contract })` — the
-// same exports the rest of gitsheets-axi already consumes. None of this
+// `canonicalContractHash`, `sheet.checkRecords`, `openSheet({ contract })` —
+// the same exports the rest of gitsheets-axi already consumes. None of this
 // imports from `gitsheets`'s internal `cli/contracts.ts` (not part of the
-// package's public export map). Actual JSON-Schema validation is always
-// delegated to the public `validateRecord`/`openSheet({contract})` — nothing
-// here re-implements schema checking; the only host-side assembly is the
-// documented, mechanical `implements` → per-contract `validateRecord` call
-// (equivalent to the spec's `allOf` composition — a conjunction of
-// independent schemas is satisfied iff every branch is, so validating each
-// declared contract plus the local schema separately is exactly the same
-// gate, without hand-building an `allOf` array).
+// package's public export map). Records are always validated by the core,
+// which composes a sheet's effective schema and checks.
 
 import { isAbsolute, join, relative } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
@@ -24,11 +18,6 @@ import { readFile, stat } from 'node:fs/promises';
 import { AxiError } from 'axi-sdk-js';
 import {
   canonicalContractHash,
-  parseToml,
-  ValidationError,
-  RECORD_PATH_KEY,
-  validateRecord,
-  type JSONSchema,
   type Repository,
 } from 'gitsheets';
 
@@ -220,7 +209,6 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
       continue;
     }
 
-    const contractSchemas: Array<{ name: string; schema: JSONSchema }> = [];
     let loadFailed = false;
     for (const name of implementsNames) {
       let text: string;
@@ -247,7 +235,6 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
         continue;
       }
 
-      contractSchemas.push({ name, schema: parseToml(text) as JSONSchema });
     }
 
     if (loadFailed) {
@@ -260,51 +247,23 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
       continue;
     }
 
-    let sheetIssueCount = 0;
-    for await (const record of sheet.query()) {
-      const recordPath = String((record as Record<symbol, unknown>)[RECORD_PATH_KEY] ?? '(unknown)');
-      const plain = { ...record } as Record<string, unknown>;
-
-      for (const { name, schema } of contractSchemas) {
-        try {
-          await validateRecord({ record: plain, schema, schemaSourcePath: `.gitsheets/contracts/${name}.toml` });
-        } catch (error) {
-          if (!(error instanceof ValidationError)) throw translateError(error);
-          for (const issue of error.issues) {
-            issues.push({
-              sheet: sheetName,
-              contract: name,
-              record: recordPath,
-              path: issue.path.length > 0 ? issue.path.join('.') : '(root)',
-              message: issue.message,
-            });
-            sheetIssueCount++;
-          }
-        }
-      }
-
-      if (config.schema) {
-        try {
-          await validateRecord({
-            record: plain,
-            schema: config.schema,
-            schemaSourcePath: `.gitsheets/${sheetName}.toml`,
-            schemaSource: { gitDir: repo.gitDir, treeRef, configPath: sheet.configPath },
-          });
-        } catch (error) {
-          if (!(error instanceof ValidationError)) throw translateError(error);
-          for (const issue of error.issues) {
-            issues.push({
-              sheet: sheetName,
-              contract: '',
-              record: recordPath,
-              path: issue.path.length > 0 ? issue.path.join('.') : '(root)',
-              message: issue.message,
-            });
-            sheetIssueCount++;
-          }
-        }
-      }
+    // Every record against the effective schema and checks, contracts first,
+    // composed by the core exactly as a write composes them.
+    let recordIssues;
+    try {
+      recordIssues = await sheet.checkRecords({ references: false });
+    } catch (error) {
+      throw translateError(error);
+    }
+    const sheetIssueCount = recordIssues.length;
+    for (const issue of recordIssues) {
+      issues.push({
+        sheet: sheetName,
+        contract: issue.contract ?? '',
+        record: issue.record ?? '(unknown)',
+        path: issue.path.length > 0 ? issue.path.join('.') : '(root)',
+        message: issue.message,
+      });
     }
 
     const closedLocalSchema = config.schema ? hasClosedAdditionalProperties(config.schema) : false;

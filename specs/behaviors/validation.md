@@ -2,16 +2,19 @@
 
 ## Rule
 
-Records are validated on every write through two stacked layers, in order:
+Records are validated on every write through three stacked layers, in order:
 
 1. **JSON Schema** — declared in `.gitsheets/<sheet>.toml`, **persisted with the data**. Framework-agnostic. The shape contract the repo carries. When the sheet declares contracts ([behaviors/contracts.md](contracts.md)), the effective schema at this layer is `allOf: [<each vendored contract>, <[gitsheet.schema]>]` — contract conformance is enforced here, by construction, on every write.
-2. **Standard Schema** _(optional, consumer-supplied)_ — runs after JSON Schema, **lives in consumer code**. Adds branded types, refinements, transforms.
+2. **Checks** _(optional)_ — named expressions over one record, declared in the sheet config (`[[gitsheet.checks]]`) and in its contracts, **persisted with the data**. They say what a schema cannot: relations between a record's fields. See [behaviors/checks.md](checks.md).
+3. **Standard Schema** _(optional, consumer-supplied)_ — runs after the checks, **lives in consumer code**. Adds branded types, refinements, transforms.
 
-A failure at either layer throws `ValidationError`. Validation runs synchronously inside `Sheet.upsert` / `Sheet.patch`, before any tree mutation. Issues arising from a contract branch of the `allOf` identify the contract by name, so a failing write says which obligation it violated.
+A failure at any layer throws `ValidationError`. Validation runs synchronously inside `Sheet.upsert` / `Sheet.patch`, before any tree mutation. Issues arising from a contract branch of the `allOf` identify the contract by name, so a failing write says which obligation it violated.
 
 ## Applies To
 
-- [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet.schema]` block, `implements` key
+- [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet.schema]` block, `[[gitsheet.checks]]`, `implements` key
+- [behaviors/checks.md](checks.md) — the check layer
+- [behaviors/generated-ids.md](generated-ids.md) — values filled before validation
 - [behaviors/contracts.md](contracts.md) — contract composition at the JSON Schema layer
 - [behaviors/geometry.md](geometry.md) — geometry marks, `x-` annotations read by tooling
 - [api/sheet.md](../api/sheet.md) — `upsert`, `patch`
@@ -22,11 +25,11 @@ A failure at either layer throws `ValidationError`. Validation runs synchronousl
 
 The persisted schema also gates the sheet's **path template**: at sheet open, every static field the template names must be in a top-level `required` list (local schema or a declared contract), else `ConfigError` (`config_invalid`) — no exemption list ([principles.md](../principles.md#records-carry-their-own-path)). See [behaviors/path-templates.md](path-templates.md#template-fields-must-be-schema-required).
 
-## Why two layers
+## Why persisted and consumer layers
 
 What gets persisted with the data vs. what lives in consumer code:
 
-- **Persisted** — the _shape_ of records. A consumer cloning the repo without consumer code should be able to introspect what records look like.
+- **Persisted** — the _shape_ of records, and the relations between their fields that must hold whoever writes them. A consumer cloning the repo without consumer code should be able to introspect what records look like.
 - **Consumer-side** — _which framework_ validates them. Zod, Valibot, ArkType — application choices.
 
 JSON Schema is the standard for "describe the shape of this data," readable by every validation framework on the planet. Standard Schema is the modern runtime interface for "call any validator framework" without coupling to one.
@@ -88,7 +91,7 @@ A `$ref` whose value does not start with `#` names another schema document: a JS
 - **Template coherence follows a root `$ref`.** Under Draft 7 a `$ref` replaces its siblings, so when `[gitsheet.schema]` is a `$ref`, the top-level `required` list the [template check](#template-coherence) reads is the referenced document's (following a chain of root-level `$ref`s).
 - **Contracts are unchanged.** A contract document stays self-contained ([behaviors/contracts.md](contracts.md)); file refs belong to a sheet's own `[gitsheet.schema]`. A sheet with contracts composes them with its schema as before, and its schema's file refs resolve as above.
 
-Every place a binding compiles a sheet's schema resolves file refs the same way, in the core: sheet open and every write; the Standard Schema path's JSON-Schema step; `check` (a working-tree file, and the whole-sheet check `sheet.checkRecords()` / `check <sheet>` / Python `check_records`, which resolve against the tree they read); `contracts adopt`. The standalone `validateRecord({ record, schema })` helper resolves file refs when given `schemaSource: { gitDir, treeRef, configPath }` (the repository, the tree or commit the schema was read from, and the config's tree path); without it, a schema holding a file ref is `ConfigError` (`config_invalid`) saying the schema's location is needed. The Python `validate_batch(schema, records, git_dir=, tree_ref=, config_path=)` primitive takes the same three values.
+Every place a binding compiles a sheet's schema resolves file refs the same way, in the core: sheet open and every write; the Standard Schema path's JSON-Schema step; `check` (a working-tree file, and the whole-sheet check `sheet.checkRecords()` / `check <sheet>` / Python `check_records`, which resolve against the tree they read); `contracts adopt`. The standalone `validateRecord({ record, schema })` helper resolves file refs when given `schemaSource: { gitDir, treeRef, configPath }` (the repository, the tree or commit the schema was read from, and the config's tree path); without it, a schema holding a file ref is `ConfigError` (`config_invalid`) saying the schema's location is needed. The Python `validate_batch(schema, records, git_dir=, tree_ref=, config_path=)` primitive takes the same three values. Both also take `checks`, a list in the `[[gitsheet.checks]]` form, run on each record the schema passes ([behaviors/checks.md](checks.md)); a malformed one is `ConfigError` (`config_invalid`). Neither helper knows a sheet, so neither sees its contracts or its own checks unless given them: [`sheet.validateRecord(record)`](../api/sheet.md#sheetvalidaterecordrecord) validates against everything a sheet declares.
 
 ## Validation engine
 
@@ -119,7 +122,7 @@ else { record = result.value; }  // validator may transform
 
 The transformed `result.value` (if the validator does coercion / transforms) becomes the record that gets written.
 
-The Standard Schema layer is optional. Without it, only JSON Schema runs.
+The Standard Schema layer is optional. Without it, only the persisted layers run.
 
 ### Type-level contract: no casts required
 
@@ -133,16 +136,18 @@ gitsheets' exported `StandardSchemaV1<Input, Output>` type (and every result/iss
 ## Order
 
 1. Record arrives at `Sheet.upsert(record)` (or `Sheet.patch(query, partial)` after the merge step).
-2. JSON Schema validation — the effective schema (declared contracts composed via `allOf` with `[gitsheet.schema]`; see [behaviors/contracts.md](contracts.md)). On failure: `ValidationError` with all JSON Schema issues. No transform.
-3. Standard Schema validation (if configured). On failure: `ValidationError` with all Standard Schema issues. Record may be transformed.
-4. Canonical normalization (see [behaviors/normalization.md](normalization.md)).
-5. Path render + write.
+2. [Generated ids](generated-ids.md): on a create, a missing field that declares `generate` is filled. Everything after sees the filled record.
+3. JSON Schema validation — the effective schema (declared contracts composed via `allOf` with `[gitsheet.schema]`; see [behaviors/contracts.md](contracts.md)). On failure: `ValidationError` with all JSON Schema issues. No transform.
+4. [Checks](checks.md) — each contract's, then the sheet's own. On failure: `ValidationError` with one issue per failing check. No transform.
+5. Standard Schema validation (if configured). On failure: `ValidationError` with all Standard Schema issues. Record may be transformed; steps 3 and 4 then run again on the result, so the record written satisfies them.
+6. Canonical normalization (see [behaviors/normalization.md](normalization.md)).
+7. Path render + write.
 
-Each `ValidationIssue` carries a `source` field identifying which layer raised it (`'json-schema'` or `'standard-schema'`; `'reference'` for the commit-time check below). Validation short-circuits: if JSON Schema fails, the Standard Schema layer never runs, so a thrown `ValidationError`'s `issues` array contains issues from the failing layer only. Use the `source` field to distinguish them in consumer code.
+Each `ValidationIssue` carries a `source` field identifying which layer raised it (`'json-schema'`, `'check'` or `'standard-schema'`; `'reference'` for the commit-time check below). Validation short-circuits: a layer runs only when the ones before it passed, so a thrown `ValidationError`'s `issues` array contains issues from the failing layer only. Use the `source` field to distinguish them in consumer code.
 
 ## References: the commit-time check
 
-A field declared as a [reference](references.md) (`[gitsheet.fields.<field>].reference`) is not checked by either layer above. Whether a value names a record of another sheet depends on the whole tree the transaction would commit, so it is checked once, at commit, after the rollup pass: a failure is `ValidationError` with code `reference_unresolved` and issues of `source: 'reference'`. It is kept out of the JSON Schema on purpose: the schema is the per-record shape contract (and what a contract composes with), and strict mode rejects keywords it does not know.
+A field declared as a [reference](references.md) (`[gitsheet.fields.<field>].reference`) is not checked by any layer above. Whether a value names a record of another sheet depends on the whole tree the transaction would commit, so it is checked once, at commit, after the rollup pass: a failure is `ValidationError` with code `reference_unresolved` and issues of `source: 'reference'`. It is kept out of the JSON Schema on purpose: the schema is the per-record shape contract (and what a contract composes with), and strict mode rejects keywords it does not know.
 
 ## Migration of pre-v1.0 `[gitsheet.fields]` config
 
@@ -153,6 +158,7 @@ A field declared as a [reference](references.md) (`[gitsheet.fields.<field>].ref
 | `default: <value>` | `[gitsheet.schema.properties.<name>].default` | Lossless |
 | `sort: ...` | `[gitsheet.fields.<name>.sort]` (unchanged) | Stays — different concept (canonical normalization, not validation) |
 | `reference: ...` | `[gitsheet.fields.<name>].reference` (unchanged) | Stays — a store-level rule, not shape ([references.md](references.md)). Not a pre-v1.0 key, but `migrate-config` keeps it like `sort` |
+| `generate: ...` | `[gitsheet.fields.<name>].generate` (unchanged) | Stays — a write-time rule, not shape ([generated-ids.md](generated-ids.md)). Not a pre-v1.0 key; kept like `sort` |
 | `trueValues: [...]`, `falseValues: [...]` | Moves to CSV-ingest helper | Validation-time boolean coercion was always CSV-input-specific; surfaced separately |
 
 The `git sheet migrate-config <sheet>` CLI command (see [api/cli.md](../api/cli.md)) performs this migration. Lossless for the first three rows; emits a warning for the fourth pointing at the CSV-ingest helper. The written schema's `required` lists the path template's static fields, so the migrated config passes the open-time template check ([Template coherence](#template-coherence)).
@@ -173,8 +179,8 @@ Output is a starting point. The user reviews and tightens before committing.
 
 When `openStore(repo, { validators })` is called:
 
-- Each sheet's JSON Schema runs on every write
-- If `validators[sheetName]` exists, that validator runs after JSON Schema
+- Each sheet's JSON Schema and checks run on every write
+- If `validators[sheetName]` exists, that validator runs after them
 - TypeScript types flow from the consumer's validator (Zod's `z.infer`, etc.)
 - Sheets without a validator in the map type as `Sheet<Record<string, unknown>>` — JSON Schema still runs at runtime; only the TS type is loose
 

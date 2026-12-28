@@ -59,6 +59,10 @@ This differs from the [pre-v1.0 PR #38 prototype](https://github.com/JarvusInnov
 
 Both short-circuits are skipped when the caller opts in with `allowEmpty: true` ([Empty commits](#empty-commits)). In [replace mode](#replacing-the-tip) the `anyMutation` short-circuit is skipped as well, because its premise (the starting tree is the parent's tree) does not hold there.
 
+### Generated ids
+
+A record created in a transaction has its [generated ids](generated-ids.md) filled when it is staged, not at commit, and their paths are compared with the transaction's own tree. So two records created in one transaction never share a path, and a handler can use the id (`(await tx.sheet('notes').upsert(note)).record.id`) in the records it writes next.
+
 ### Rollup pass
 
 Before a transaction's tree is committed, gitsheets regenerates the rollup records ([rollups.md](rollups.md)) of every partition the transaction changed in any rollup's source sheet, staging them into the same tree. The records and their aggregates land in one commit; a `AggregationError` aborts it like a `ValidationError` would. A transaction that touches no rollup source stages nothing extra.

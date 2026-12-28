@@ -238,13 +238,13 @@ Validation failures abort with a clear message rather than re-opening the editor
 
 ### `gitsheets check <sheet> [file]`
 
-Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
+Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema, its [checks](checks.md) and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
 
 ```bash
 gitsheets check datasets
 ```
 
-With a file, verify a record file in the working tree is parseable, schema-valid, and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:
+With a file, verify a record file in the working tree is parseable, valid against the sheet's schema (contracts included) and [checks](checks.md), and in canonical form (references are not resolved in this mode). Designed for two distinct workflows:
 
 **CI / pre-commit verification** — exit non-zero if the file isn't canonical; don't touch it:
 
@@ -258,7 +258,7 @@ gitsheets check posts posts/hello.md
 gitsheets check posts posts/hello.md --fix
 ```
 
-Useful as a post-edit hook for AI agents that modify record files directly: the hook runs `gitsheets check <sheet> $file --fix` after each edit, leaving the file in canonical form (deep-sorted keys, normalized markdown body for content-typed sheets) and rejecting it loudly if it fails schema.
+Useful as a post-edit hook for AI agents that modify record files directly: the hook runs `gitsheets check <sheet> $file --fix` after each edit, leaving the file in canonical form (deep-sorted keys, normalized markdown body for content-typed sheets) and rejecting it loudly if it fails the schema or a check.
 
 Exit codes:
 

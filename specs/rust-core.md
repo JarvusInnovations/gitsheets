@@ -47,6 +47,11 @@ Owns everything bytes-determining or consistency-critical:
 - **Normalization** — key sorting, byte-stable canonical form.
 - **Path-template rendering** (record → path), including partition derivations.
 - **Persisted-shape validation** (JSON Schema).
+- **Record checks** — named expressions over one record
+  ([behaviors/checks.md](behaviors/checks.md)), run in the embedded engine.
+- **Generated ids** — the clock and entropy that make them, and the clash check
+  against the tree ([behaviors/generated-ids.md](behaviors/generated-ids.md));
+  see [Generated values are not snippets](#generated-values-are-not-snippets).
 - **Definition-embedded logic execution** — see [Embedded code](#embedded-code-execution).
 - Query traversal + filtering; secondary indexing. The query is **format-aware
   and runs over both a committed ref and a transaction's private tree**: the
@@ -83,7 +88,10 @@ Owns only what is genuinely host-specific:
 
 The one real subtlety is the write order: native object → **binding** runs the
 consumer validator → marshal to core value → **core** does shape-validation +
-normalize + serialize + write.
+checks + normalize + serialize + write. A binding that runs a consumer validator
+first asks the core to fill [generated ids](behaviors/generated-ids.md) and to
+run the shape and check layers, so the validator sees a complete, valid record
+([behaviors/validation.md § Order](behaviors/validation.md#order)).
 
 ## The FFI boundary
 
@@ -139,10 +147,11 @@ Some behavior is **embedded in the sheet definition** itself — today,
 path-template expression components (`${{ expr }}`,
 [behaviors/path-templates.md](behaviors/path-templates.md#expression-rendering)),
 raw-JS sort comparators (`[gitsheet.fields.<f>] sort = '<js body>'`,
-[behaviors/normalization.md](behaviors/normalization.md#sort-rule-formats)), and
+[behaviors/normalization.md](behaviors/normalization.md#sort-rule-formats)),
 aggregate `reduce` / `finalize` snippets
-([behaviors/aggregation.md](behaviors/aggregation.md)); plausibly later, custom
-validation expressions. Embedded
+([behaviors/aggregation.md](behaviors/aggregation.md)), and record checks
+(`[[gitsheet.checks]]`, and a contract's `checks` —
+[behaviors/checks.md](behaviors/checks.md)). Embedded
 code is the one thing that does **not** portability-flatten the way TOML bytes do:
 a definition-embedded snippet must produce identical results under every binding.
 
@@ -201,11 +210,11 @@ below) and upgraded deliberately.
 ### Determinism rule for definition snippets
 
 Every definition-embedded snippet — a path-template expression, a raw-JS sort
-comparator, an aggregate `reduce` / `finalize` — decides committed bytes: where a
-record lives, the order of an array in canonical TOML, the value a persisted
-rollup stores. So each must be a **pure function of its inputs**, and the realm
+comparator, an aggregate `reduce` / `finalize`, a record check — decides
+committed bytes: where a record lives, the order of an array in canonical TOML,
+the value a persisted rollup stores, whether a record may be stored at all. So each must be a **pure function of its inputs**, and the realm
 it runs in enforces that for every source of nondeterminism it can reach. One
-rule, for all three:
+rule, for all four:
 
 - **No clock, no entropy.** The realm has no `Math.random`, no `Date.now`, and
   no argument-less `Date` (`new Date()` and `Date()` alike). Calling any of them
@@ -271,6 +280,7 @@ it surfaces depends on the snippet:
 | Path-template expression | `PathTemplateError` (`path_render_failed`), naming the `${{ … }}` expression and the forbidden call | Rendering the path — on write, `pathForRecord`, and query planning alike (a throw is never "un-renderable") |
 | Raw-JS sort comparator | `ConfigError` (`config_invalid`), naming the field and the forbidden call — the rule is a definition defect, not a record defect | Normalizing a record with two or more elements in that array field — on write and `normalizeRecord` |
 | Aggregate `reduce` / `finalize` | `AggregationError` (`aggregation_failed`) | Computing the aggregate ([behaviors/aggregation.md](behaviors/aggregation.md)) |
+| Record check | `ValidationError` (`validation_failed`), an issue with `source: 'check'` whose message includes the thrown one — a throw is a failed check | Validating a record: on write, `willChange`, and `checkRecords` ([behaviors/checks.md](behaviors/checks.md)) |
 
 #### Query-time snippets
 
@@ -284,6 +294,25 @@ bindings), but the clock and `Math.random` are available and none of the
 denials above apply — `value < Date.now()` is a legitimate query. The query
 realm never shares globals with the definition realm, so a predicate cannot
 hand the clock to a template or comparator.
+
+#### Generated values are not snippets
+
+A [generated id](behaviors/generated-ids.md) needs exactly what the realm
+denies, a clock and entropy, and this rule does not bend for it. The boundary is
+between *making* a value and *deriving* one:
+
+- A snippet's result is **derived**, again and again: the path is re-rendered
+  to find a record, the sort re-applied by `normalize`, the check re-run by
+  `checkRecords`. If it could differ between two runs, a stored record would
+  stop agreeing with its own definition. So snippets are pure.
+- A generated id is **made once**, in the core's write path, in Rust, before
+  the record enters the realm. From then on it is data, stored in the record.
+  Nothing recomputes it, so nothing depends on the clock that made it.
+
+Generation is therefore declared by naming a kind (`generate = "ulid"`), never
+by an expression, and no function that generates is exposed to the realm. The
+core takes its clock and entropy through an injectable source, so a test can fix
+both and every binding can be shown to produce the same bytes.
 
 **Behavior change (v2.13).** Before this rule covered path expressions and
 comparators, their realm had the clock, randomness, and the host time zone: a

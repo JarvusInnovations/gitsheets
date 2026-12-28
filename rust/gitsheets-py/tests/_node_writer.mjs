@@ -23,6 +23,9 @@
 //   rollup-query <gitDir> <rev> <sheet> [stale] → { rows: [{ path, toml }] }
 //   repeated-trailers <gitDir> → { commitHash } — an empty commit on main
 //     whose trailers repeat keys (REPEATED_TRAILERS).
+//   checks-and-ids <gitDir> → { paths, commitHash, treeHash, issues } — four
+//     creates on the 'ledger' sheet of test_checks_and_ids.py with a fixed
+//     clock and entropy, and the issues of one record failing its checks.
 //   merge-no-ff <gitDir> → { outcome, commit } — merges `import` into main
 //     with fastForward false and REPEATED_TRAILERS.
 //   strip-attachment <gitDir> <hex> → { hash, size, commitHash, treeHash } —
@@ -256,6 +259,37 @@ if (op === 'record-write') {
     offsetMinutes: -300,
   });
   out({ outcome: r.outcome, commit: r.commit });
+} else if (op === 'checks-and-ids') {
+  // Mirrored in test_checks_and_ids.py (`_commit_ledger`): same clock, same
+  // entropy, same records → the same ids, paths, bytes and issues.
+  const tx = binding.CoreTransaction.begin(args[0], {
+    branch: 'refs/heads/main',
+    author: { name: 'Jane Doe', email: 'jane@x.org' },
+    message: 'ledger',
+    timeSeconds: 1_700_000_000,
+    offsetMinutes: 0,
+    idClockMs: 1_700_000_123_456,
+    idEntropy: Buffer.from([...Array(256).keys()]),
+  });
+  try {
+    tx.openSheet('ledger', '.gitsheets/ledger.toml', '.', '');
+    const paths = [1, 2, 3, 4].map((n) => {
+      const c = tx.prepareUpsert('ledger', { lines: [n, -n] });
+      tx.stageUpsert('ledger');
+      return c.path;
+    });
+    let issues;
+    try {
+      tx.prepareUpsert('ledger', { lines: [1] });
+    } catch (err) {
+      issues = err.issues.map(({ path, message, source, code }) => ({ path, message, source, code }));
+    }
+    const r = tx.finalize();
+    out({ paths, commitHash: r.commitHash, treeHash: r.treeHash, issues });
+  } catch (err) {
+    tx.discard();
+    throw err;
+  }
 } else if (op === 'comparator') {
   const rule = args[0];
   const a = JSON.parse(args[1]);

@@ -74,6 +74,7 @@ const TITLES: Record<string, string> = {
   ref_not_found: 'Ref not found',
   parent_moved: 'Target moved',
   index_unique_conflict: 'Unique index conflict',
+  id_generation_failed: 'No free generated id',
   path_render_failed: 'Path render failed',
   path_invalid_chars: 'Path has invalid characters',
   config_invalid: 'Sheet config invalid',

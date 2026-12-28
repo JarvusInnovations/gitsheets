@@ -17,6 +17,9 @@
 pub enum IssueSource {
     JsonSchema,
     StandardSchema,
+    /// A record check, the sheet's own or a contract's
+    /// (`specs/behaviors/checks.md`).
+    Check,
     /// The commit-time reference pass (`specs/behaviors/references.md`).
     Reference,
     /// A sheet's attachment policy (`specs/behaviors/attachments.md`
@@ -30,6 +33,7 @@ impl IssueSource {
         match self {
             IssueSource::JsonSchema => "json-schema",
             IssueSource::StandardSchema => "standard-schema",
+            IssueSource::Check => "check",
             IssueSource::Reference => "reference",
             IssueSource::Attachment => "attachment",
         }
@@ -120,7 +124,8 @@ pub enum Error {
     ConfigInvalid { message: String },
 
     // ── ValidationError ──────────────────────────────────────────────────
-    /// `validation_failed` — record failed JSON Schema / Standard Schema.
+    /// `validation_failed` — record failed JSON Schema, a record check, or
+    /// Standard Schema.
     ValidationFailed {
         message: String,
         issues: Vec<ValidationIssue>,
@@ -176,6 +181,10 @@ pub enum Error {
     /// regenerated from the source and never written by consumers
     /// (`specs/behaviors/rollups.md`).
     SheetDerived { message: String },
+    /// `id_generation_failed` — a create found no free generated id, a filled
+    /// record's path was taken before it was written, or the clock or
+    /// randomness was unusable (`specs/behaviors/generated-ids.md`).
+    IdGenerationFailed { message: String },
     /// `trailer_invalid` — a malformed trailer key or value.
     TrailerInvalid { message: String },
     /// `reconcile_invalid` — a malformed `reconcile` option, or a commit that
@@ -287,6 +296,7 @@ impl Error {
             Error::PushDaemonRunning { .. } => "push_daemon_running",
             Error::TransactionClosed { .. } => "transaction_closed",
             Error::SheetDerived { .. } => "sheet_derived",
+            Error::IdGenerationFailed { .. } => "id_generation_failed",
             Error::TrailerInvalid { .. } => "trailer_invalid",
             Error::ReconcileInvalid { .. } => "reconcile_invalid",
             Error::TipMismatch { .. } => "tip_mismatch",
@@ -326,6 +336,7 @@ impl Error {
             | Error::PushDaemonRunning { .. }
             | Error::TransactionClosed { .. }
             | Error::SheetDerived { .. }
+            | Error::IdGenerationFailed { .. }
             | Error::TrailerInvalid { .. }
             | Error::ReconcileInvalid { .. }
             | Error::TipMismatch { .. }
@@ -377,6 +388,7 @@ impl Error {
             | Error::PushDaemonRunning { .. }
             | Error::TransactionClosed { .. }
             | Error::SheetDerived { .. }
+            | Error::IdGenerationFailed { .. }
             | Error::IndexUniqueConflict { .. }
             | Error::NotAnAncestor { .. }
             | Error::TipMismatch { .. }
@@ -406,6 +418,7 @@ impl Error {
             | Error::PushDaemonRunning { message }
             | Error::TransactionClosed { message }
             | Error::SheetDerived { message }
+            | Error::IdGenerationFailed { message }
             | Error::TrailerInvalid { message }
             | Error::ReconcileInvalid { message }
             | Error::TipMismatch { message, .. }
@@ -579,6 +592,12 @@ mod tests {
                 },
                 "index_unique_conflict",
                 ErrorClass::IndexError,
+                409,
+            ),
+            (
+                Error::IdGenerationFailed { message: "x".into() },
+                "id_generation_failed",
+                ErrorClass::TransactionError,
                 409,
             ),
             (

@@ -17,7 +17,7 @@ export const validationIssueSchema = {
   properties: {
     path: { type: 'array', items: { type: 'string' }, description: 'JSON Pointer segments, every one a string; [] is the record.' },
     message: { type: 'string', description: 'Human-readable; never parse it.' },
-    source: { type: 'string', enum: ['json-schema', 'standard-schema', 'reference', 'attachment'] },
+    source: { type: 'string', enum: ['json-schema', 'check', 'standard-schema', 'reference', 'attachment'] },
     schemaPath: { type: 'string' },
     code: { type: 'string', description: 'The JSON Schema keyword, reference, or the attachment policy key.' },
     contract: { type: 'string' },

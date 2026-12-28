@@ -267,8 +267,8 @@ class Transaction:
     """An idiomatic facade over :class:`CoreTransaction`.
 
     Drives the two-phase consumer-validator protocol: :meth:`upsert` runs the
-    core's phase-1 pipeline (shape-validate → normalize → render → unique-check
-    → serialize), hands the normalized record to the optional Python
+    core's phase-1 pipeline (fill generated ids → shape-validate → check →
+    normalize → render → unique-check → serialize), hands the normalized record to the optional Python
     ``validate`` callback, and only then stages the write. The callback runs
     with **no core lock held** — phase 1 and phase 3 are separate FFI calls.
 
@@ -296,7 +296,11 @@ class Transaction:
         validate: Optional[Validator] = None,
         previous_path: Optional[str] = None,
     ) -> dict:
-        """Upsert ``record`` into ``sheet`` (prepare → validate → stage)."""
+        """Upsert ``record`` into ``sheet`` (prepare → validate → stage).
+
+        Returns ``{"path", "blob_hash", "record"}``. ``record`` is the full
+        record as written, generated ids included
+        (specs/behaviors/generated-ids.md)."""
         candidate = self._inner.prepare_upsert(sheet, record, previous_path)
         if validate is not None:
             validate(candidate["record"])

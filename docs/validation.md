@@ -1,9 +1,10 @@
 # Validation
 
-Records are validated on every write through two stacked layers, in order:
+Records are validated on every write through three stacked layers, in order:
 
 1. **JSON Schema** — declared in `.gitsheets/<sheet>.toml`, **persisted with the data**. Framework-agnostic. The shape contract the repo carries.
-2. **Standard Schema** *(optional, consumer-supplied)* — runs after JSON Schema, **lives in consumer code**. Adds branded types, refinements, transforms.
+2. **Record checks** *(optional)* — declared in `[[gitsheet.checks]]`, also persisted with the data: expressions over one record that must hold, for relations between fields. See [record checks](checks.md).
+3. **Standard Schema** *(optional, consumer-supplied)* — runs after the persisted layers, **lives in consumer code**. Adds branded types, refinements, transforms.
 
 A failure at either layer throws `ValidationError` with all issues from the failing layer. Validation runs synchronously inside `Sheet.upsert` / `Sheet.patch`, before any tree mutation.
 
@@ -12,7 +13,7 @@ template field must be schema-required (locally or by a declared contract),
 with no exemption list. See
 [path templates](path-templates.md#template-fields-must-be-schema-required).
 
-## Why two layers
+## Persisted and consumer-side layers
 
 What gets persisted with the data vs. what lives in consumer code:
 
@@ -132,16 +133,19 @@ For full type inference across reads and writes, use [`openStore`](concepts.md#s
 
 ```text
 1. Record arrives at Sheet.upsert(record) / Sheet.patch(query, partial)
-2. JSON Schema validation
+2. Generated ids are filled, on a create (see generated-ids.md)
+3. JSON Schema validation
    ↳ on failure: ValidationError { issues: [{source: 'json-schema', ...}] }
-3. Standard Schema validation (if configured)
+4. Record checks (if declared)
+   ↳ on failure: ValidationError { issues: [{source: 'check', ...}] }
+5. Standard Schema validation (if configured)
    ↳ on failure: ValidationError { issues: [{source: 'standard-schema', ...}] }
-   ↳ on success: record may be transformed
-4. Canonical normalization (deep key sort, array sort rules)
-5. Path render + write
+   ↳ on success: record may be transformed; steps 3 and 4 run again on the result
+6. Canonical normalization (deep key sort, array sort rules)
+7. Path render + write
 ```
 
-Validation **short-circuits**: if JSON Schema fails, Standard Schema doesn't run, so a thrown `ValidationError` contains issues from the failing layer only. Use the `source` field on each issue to distinguish them.
+Validation **short-circuits**: if JSON Schema fails, neither the checks nor Standard Schema run, so a thrown `ValidationError` contains issues from the failing layer only. Use the `source` field on each issue to distinguish them.
 
 ## Error shape
 
@@ -163,9 +167,9 @@ try {
 interface ValidationIssue {
   readonly path: string[];          // e.g., ['email'] or ['address', 'city']
   readonly message: string;         // human-readable
-  readonly source: 'json-schema' | 'standard-schema';
+  readonly source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
   readonly schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  readonly code?: string;           // schema-keyword name ('required', 'pattern', ...)
+  readonly code?: string;           // schema-keyword name ('required', 'pattern', ...), or the check's name
 }
 ```
 
@@ -183,9 +187,10 @@ See the [migrating-config recipe](recipes/migrating-config.md) for a worked exam
 
 ## Practical notes
 
-- **Validate on read?** No. Reads return whatever's on disk. If on-disk records pre-date a schema tightening, your reads can return records that wouldn't pass current validation. Use `git sheet normalize` to re-check the whole sheet, or write your own audit pass.
+- **Validate on read?** No. Reads return whatever's on disk. If on-disk records pre-date a schema tightening, your reads can return records that wouldn't pass current validation. `gitsheets check <sheet>` or `sheet.checkRecords()` reports every such record without writing.
 - **Validate inside `tx.sheet(name)`?** Yes — every write inside a transaction runs the same pipeline. The Standard Schema layer only attaches to `Sheet` instances opened with a validator; inside `repo.transact`'s handler, `tx.sheet(name)` returns un-validated Sheets unless threaded through `openStore` (where `store.transact` carries validators into the tx).
-- **Validate before writing externally?** Yes — `validateRecord({ record, schema, validator })` is exported, so consumers building UI forms or import pipelines can pre-flight records against the same pipeline.
+- **Validate one record without writing?** `sheet.validateRecord(record)` runs everything the sheet declares, contracts included, then its validator.
+- **Validate before writing externally?** Yes — `validateRecord({ record, schema, checks, validator })` is exported, so consumers building UI forms or import pipelines can pre-flight records against the same pipeline.
 
 ## See also
 

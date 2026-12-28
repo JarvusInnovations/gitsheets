@@ -310,17 +310,21 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { roundtrip, parseRecords, serializeRecords, renderPathsBatch, validateBatch, canonicalContractHash, validateContractName, contractPath, checkContractDocument, contractLoad, verifySheetContract, runComparator, collatorSort, CompiledDefinition, CompiledSortPlan, recordRead, recordWrite, recordDelete, recordList, writeBlob, substrateStats, substrateReset, recordQuery, recordAggregate, treeReadBlob, treeEntryHash, blobRead, blobHeader, treeList, tagSet, recordQueryCandidates, templateFieldNames, recordIndexUnique, recordIndexMulti, createPatch, applyMergePatch, diffRecords, simulateCoreError, CoreTransaction, rollupQuery, rollupGet, rollupAggregate, rollupStatus, sheetGeometry, checkRecords, listSources, checkSources, followReference, readReference, referenceUsage, syncBranch, isAncestor, readCommit, isFirstParentAncestor, mergeSheets, mergeRecordTexts, coreDiscoverSheets, sheetConfigCheck, coreCheckValidators, markdownSerialize, markdownNormalizeBody, markdownParse, markdownParseHeaderOnly, markdownExtractH1, markdownRewriteH1 } = nativeBinding
+const { roundtrip, parseRecords, serializeRecords, renderPathsBatch, validateBatch, validateContractBatch, validateSheetRecords, generateFields, canonicalContractHash, validateContractName, contractPath, checkContractDocument, contractAdoptionIssues, contractLoad, verifySheetContract, runComparator, collatorSort, CompiledDefinition, CompiledSortPlan, recordRead, recordWrite, recordDelete, recordList, writeBlob, substrateStats, substrateReset, recordQuery, recordAggregate, treeReadBlob, treeEntryHash, blobRead, blobHeader, treeList, tagSet, recordQueryCandidates, templateFieldNames, recordIndexUnique, recordIndexMulti, createPatch, applyMergePatch, diffRecords, simulateCoreError, CoreTransaction, rollupQuery, rollupGet, rollupAggregate, rollupStatus, sheetGeometry, checkRecords, listSources, checkSources, followReference, readReference, referenceUsage, syncBranch, isAncestor, readCommit, isFirstParentAncestor, mergeSheets, mergeRecordTexts, coreDiscoverSheets, sheetConfigCheck, coreCheckValidators, markdownSerialize, markdownNormalizeBody, markdownParse, markdownParseHeaderOnly, markdownExtractH1, markdownRewriteH1 } = nativeBinding
 
 module.exports.roundtrip = roundtrip
 module.exports.parseRecords = parseRecords
 module.exports.serializeRecords = serializeRecords
 module.exports.renderPathsBatch = renderPathsBatch
 module.exports.validateBatch = validateBatch
+module.exports.validateContractBatch = validateContractBatch
+module.exports.validateSheetRecords = validateSheetRecords
+module.exports.generateFields = generateFields
 module.exports.canonicalContractHash = canonicalContractHash
 module.exports.validateContractName = validateContractName
 module.exports.contractPath = contractPath
 module.exports.checkContractDocument = checkContractDocument
+module.exports.contractAdoptionIssues = contractAdoptionIssues
 module.exports.contractLoad = contractLoad
 module.exports.verifySheetContract = verifySheetContract
 module.exports.runComparator = runComparator

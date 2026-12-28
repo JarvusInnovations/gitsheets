@@ -17,8 +17,8 @@
 //! **host-side** and stays in the binding — the core never calls back into the
 //! host mid-operation (re-entrancy hazard). The write is therefore split into:
 //!
-//! 1. **[`Sheet::prepare_upsert`]** *(non-mutating)* — body guard, JSON-Schema
-//!    shape validation, canonical normalization, path render, unique-index
+//! 1. **[`Sheet::prepare_upsert`]** *(non-mutating)* — body guard, generated
+//!    ids, JSON-Schema shape validation, record checks, canonical normalization, path render, unique-index
 //!    conflict check, and canonical serialization, returning an
 //!    [`UpsertCandidate`]. No tree mutation.
 //! 2. **host gate** — the binding runs the consumer validator on the candidate's
@@ -32,12 +32,13 @@
 //! transforming validator is supported by re-invoking `prepare_upsert` on the
 //! transformed record before `stage_upsert` (prepare is idempotent and cheap).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use holo_tree::{Context, MutableTree};
 
 use crate::attachment_strip;
 use crate::canonical;
+use crate::checks::{self, CompiledChecks};
 use crate::codec;
 use crate::collator;
 use crate::config::{
@@ -46,6 +47,7 @@ use crate::config::{
 use crate::contract;
 use crate::engine::{Engine, SnippetError, SnippetHandle};
 use crate::error::{Error, IssueSource, Result, ValidationIssue};
+use crate::generate::{self, IdSource, MAX_DRAWS};
 use crate::index::{MultiIndex, UniqueIndex};
 use crate::path_template::Template;
 use crate::query::{self, Filter};
@@ -82,6 +84,30 @@ pub struct UpsertCandidate {
     pub next_text: String,
     /// The normalized record (post shape-validation + canonical normalization).
     pub normalized: Value,
+    /// The generated ids this preparation filled, by field; empty when none.
+    pub generated: Vec<(String, String)>,
+}
+
+/// How [`Sheet::prepare_upsert_with`] treats a record.
+#[derive(Clone, Debug, Default)]
+pub struct PrepareOptions {
+    /// The record's prior storage path (rename source).
+    pub previous_path: Option<String>,
+    /// Opt a markdown sheet out of the body-presence guard.
+    pub allow_missing_body: bool,
+    /// Take the record as given: fill no generated id (`willChange`).
+    pub no_generate: bool,
+    /// The record is a create whose ids were filled earlier: refuse a path
+    /// that holds a record (`id_generation_failed`) rather than replace it.
+    pub must_create: bool,
+}
+
+/// One record as [`Sheet::fill_generated`] returns it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filled {
+    pub record: Value,
+    /// The values made, by field; empty when the record was left alone.
+    pub generated: Vec<(String, String)>,
 }
 
 /// The result of [`Sheet::will_change`] — pre-flight idempotency for upsert.
@@ -137,6 +163,11 @@ pub struct Sheet {
     pub(crate) base: String,
     pub(crate) template: Template,
     pub(crate) schema: Option<CompiledSchema>,
+    /// The effective record checks, compiled into `engine`: each contract's,
+    /// then the sheet's own (`specs/behaviors/checks.md`).
+    checks: CompiledChecks,
+    /// The clock and randomness generated ids are made from.
+    id_source: IdSource,
     /// The geometry the effective schema marks (`specs/behaviors/geometry.md`).
     geometry: Option<crate::geometry::Declaration>,
     /// The array-field sort plan, compiled into `engine` — see [`SortPlan`].
@@ -214,6 +245,15 @@ impl Sheet {
             config_blob_path,
             &config.implements,
             &config.schema,
+            &mut engine,
+        )?;
+
+        // `generate` declarations against the rest of the sheet
+        // (specs/behaviors/generated-ids.md "Config errors").
+        generate::validate_declarations(
+            &config,
+            config_blob_path,
+            effective.as_ref().map_or(&[], |e| e.documents.as_slice()),
         )?;
 
         // Template coherence: a record the template cannot render against
@@ -233,10 +273,15 @@ impl Sheet {
                 }
             }
         }
-        let (schema, geometry) = match effective {
-            Some(e) => (Some(e.compiled), e.geometry),
-            None => (None, None),
+        let (schema, geometry, mut checks) = match effective {
+            Some(e) => (Some(e.compiled), e.geometry, e.checks),
+            None => (None, None, CompiledChecks::default()),
         };
+        checks
+            .add(&config.checks, None, &mut engine)
+            .map_err(|why| Error::ConfigInvalid {
+                message: format!("{config_blob_path}: gitsheet.checks: {why}"),
+            })?;
 
         // A rollup sheet resolves its source here, so every rollup config
         // problem is reported at open (specs/behaviors/rollups.md).
@@ -263,6 +308,8 @@ impl Sheet {
             base,
             template,
             schema,
+            checks,
+            id_source: IdSource::System,
             geometry,
             sort_plan,
             indexes: Vec::new(),
@@ -276,17 +323,41 @@ impl Sheet {
         &self.name
     }
 
-    /// The JSON-Schema layer alone — the sheet's effective schema (declared
-    /// contracts composed with `[gitsheet.schema]`, its schema files resolved
-    /// from the tree the sheet was opened on) — returning every issue (empty ⇒
-    /// valid, or no schema). For a host that runs its consumer validator
-    /// between this layer and the write pipeline
+    /// The persisted validation layers — the sheet's effective schema
+    /// (declared contracts composed with `[gitsheet.schema]`, its schema files
+    /// resolved from the tree the sheet was opened on), then, when that
+    /// passes, its effective record checks — returning every issue of the
+    /// first layer to fail (empty ⇒ valid). For a host that runs its consumer
+    /// validator between these layers and the write pipeline
     /// (`specs/behaviors/validation.md` "Order").
-    pub fn validate_shape(&self, record: &Value) -> Vec<crate::error::ValidationIssue> {
-        match &self.schema {
+    pub fn validate_record(&mut self, record: &Value) -> Vec<ValidationIssue> {
+        let record = crate::reference::normalize_references(&self.config, record);
+        self.issues_of(&record)
+    }
+
+    /// [`Self::validate_record`] for a record whose references are already in
+    /// their stored form.
+    pub(crate) fn issues_of(&mut self, record: &Value) -> Vec<ValidationIssue> {
+        let issues = match &self.schema {
             Some(schema) => schema.validate(record),
             None => Vec::new(),
+        };
+        if !issues.is_empty() {
+            return issues;
         }
+        self.checks.run(record, &mut self.engine)
+    }
+
+    /// How many snippets this sheet's engine holds. Set at open; it must not
+    /// grow as records are written, checked or read.
+    pub fn snippet_count(&self) -> usize {
+        self.engine.snippet_count()
+    }
+
+    /// Replace the clock and randomness generated ids are made from — for
+    /// tests.
+    pub fn set_id_source(&mut self, source: IdSource) {
+        self.id_source = source;
     }
 
     pub fn config(&self) -> &SheetConfig {
@@ -349,10 +420,143 @@ impl Sheet {
         self.sort_plan.apply(&record, &mut self.engine)
     }
 
+    // ── generated ids ────────────────────────────────────────────────────────
+
+    /// Whether a record lives at the sheet-relative `path` in `tree`.
+    fn holds_record(&self, ctx: &Context<'_>, tree: &mut MutableTree, path: &str) -> Result<bool> {
+        let full = join_record_path(&self.base, path, self.extension());
+        Ok(matches!(
+            tree.get_child(ctx, &full).map_err(record::map_ht)?,
+            Some(holo_tree::Child::Blob { .. })
+        ))
+    }
+
+    /// The path a write of `record` would render, or `None` when it renders
+    /// none — a defect the write itself reports, with its reason.
+    fn would_render(&mut self, record: &Value) -> Option<String> {
+        let normalized = self.normalize_record(record).ok()?;
+        self.template
+            .render(&normalized, &mut self.engine)
+            .ok()
+            .filter(|p| !p.is_empty())
+    }
+
+    /// The `generate` fields `record` lacks: absent, or the empty string.
+    fn missing_generated(&self, record: &Value) -> Vec<(String, generate::GenerateKind)> {
+        let Value::Table(given) = record else {
+            return Vec::new();
+        };
+        self.config
+            .fields
+            .iter()
+            .filter_map(|(field, f)| f.generate.map(|kind| (field.clone(), kind)))
+            .filter(|(field, _)| match given.get(field) {
+                None => true,
+                Some(Value::String(s)) => s.is_empty(),
+                Some(_) => false,
+            })
+            .collect()
+    }
+
+    /// Fill `record`'s missing generated fields if writing it creates a record
+    /// *(non-mutating)* — `specs/behaviors/generated-ids.md` "When a value is
+    /// generated" and "Clashes". `taken` holds paths to avoid besides those in
+    /// `tree`.
+    fn fill_generated(
+        &mut self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        record: &Value,
+        previous_path: Option<&str>,
+        taken: &HashSet<String>,
+    ) -> Result<Filled> {
+        let unchanged = || Filled { record: record.clone(), generated: Vec::new() };
+        let missing = self.missing_generated(record);
+        let (Value::Table(given), false) = (record, missing.is_empty()) else {
+            return Ok(unchanged());
+        };
+
+        // Not a create: loaded from a record that is still there, or already
+        // rendering to one's path without the generated fields.
+        if let Some(previous) = previous_path {
+            if self.holds_record(ctx, tree, previous)? {
+                return Ok(unchanged());
+            }
+        }
+        let mut bare = given.clone();
+        for (field, _) in &missing {
+            bare.shift_remove(field);
+        }
+        if let Some(path) = self.would_render(&Value::Table(bare.clone())) {
+            if taken.contains(&path) || self.holds_record(ctx, tree, &path)? {
+                return Ok(unchanged());
+            }
+        }
+
+        for _ in 0..MAX_DRAWS {
+            let now = self.id_source.now_ms()?;
+            let mut generated = Vec::with_capacity(missing.len());
+            let mut filled = bare.clone();
+            for (field, kind) in &missing {
+                let value = kind.make(now, &mut self.id_source)?;
+                filled.insert(field.clone(), Value::String(value.clone()));
+                generated.push((field.clone(), value));
+            }
+            let filled = Value::Table(filled);
+            let clashes = match self.would_render(&filled) {
+                Some(path) => taken.contains(&path) || self.holds_record(ctx, tree, &path)?,
+                None => false,
+            };
+            if !clashes {
+                return Ok(Filled { record: filled, generated });
+            }
+        }
+        let fields: Vec<&str> = missing.iter().map(|(f, _)| f.as_str()).collect();
+        Err(Error::IdGenerationFailed {
+            message: format!(
+                "sheet {:?}: no free path after {MAX_DRAWS} generated values of {} — a microid minute has 32768 values; retry in a later minute",
+                self.name,
+                fields.join(", ")
+            ),
+        })
+    }
+
+    /// The generated ids a create of each record would get *(non-mutating)*,
+    /// their paths clear of `tree` and of each other — the primitive behind
+    /// `sheet.generateFields`. `previous_paths` aligns with `records`.
+    pub fn generate_fields(
+        &mut self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        records: &[Value],
+        previous_paths: &[Option<String>],
+    ) -> Result<Vec<Filled>> {
+        self.ensure_writable()?;
+        let mut taken = HashSet::new();
+        if self.config.fields.values().any(|f| f.generate.is_some()) {
+            // A record that brings its own id keeps its path from the others.
+            for record in records {
+                if self.missing_generated(record).is_empty() {
+                    taken.extend(self.would_render(record));
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(records.len());
+        for (i, record) in records.iter().enumerate() {
+            let previous = previous_paths.get(i).and_then(Option::as_deref);
+            let filled = self.fill_generated(ctx, tree, record, previous, &taken)?;
+            if !filled.generated.is_empty() {
+                taken.extend(self.would_render(&filled.record));
+            }
+            out.push(filled);
+        }
+        Ok(out)
+    }
+
     // ── two-phase upsert ────────────────────────────────────────────────────
 
-    /// Phase 1 of the upsert protocol *(non-mutating)*: body guard, JSON-Schema
-    /// shape validation, canonical normalization, path render, unique-index
+    /// Phase 1 of the upsert protocol *(non-mutating)*: body guard, generated
+    /// ids, JSON-Schema shape validation, record checks, canonical normalization, path render, unique-index
     /// conflict check, and canonical serialization. Returns the candidate the
     /// binding hands to the consumer validator before phase 3.
     ///
@@ -368,6 +572,23 @@ impl Sheet {
         previous_path: Option<String>,
         allow_missing_body: bool,
     ) -> Result<UpsertCandidate> {
+        let opts = PrepareOptions {
+            previous_path,
+            allow_missing_body,
+            ..Default::default()
+        };
+        self.prepare_upsert_with(ctx, tree, record, opts)
+    }
+
+    /// [`Self::prepare_upsert`] with every option.
+    pub fn prepare_upsert_with(
+        &mut self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        record: &Value,
+        opts: PrepareOptions,
+    ) -> Result<UpsertCandidate> {
+        let PrepareOptions { previous_path, allow_missing_body, no_generate, must_create } = opts;
         self.ensure_writable()?;
         // Body-presence guard (markdown/mdx only): an upsert is a full-record
         // replace, so a record that omits the body field would silently erase
@@ -386,13 +607,20 @@ impl Sheet {
             }
         }
 
-        // JSON-Schema shape validation (the core's persisted-shape pass). The
-        // consumer Standard Schema validator runs host-side between phases.
-        // References are brought to their canonical form first, so the
-        // schema sees the stored shape.
-        let record = &crate::reference::normalize_references(&self.config, record);
-        if let Some(schema) = &self.schema {
-            schema.validate_or_error(record)?;
+        let Filled { record, generated } = if no_generate {
+            Filled { record: record.clone(), generated: Vec::new() }
+        } else {
+            self.fill_generated(ctx, tree, record, previous_path.as_deref(), &HashSet::new())?
+        };
+
+        // The persisted layers: JSON-Schema shape validation, then the record
+        // checks. The consumer Standard Schema validator runs host-side
+        // between phases. References are brought to their canonical form
+        // first, so the schema sees the stored shape.
+        let record = &crate::reference::normalize_references(&self.config, &record);
+        let issues = self.issues_of(record);
+        if !issues.is_empty() {
+            return Err(checks::validation_error(issues));
         }
 
         let normalized = self.normalize_record(record)?;
@@ -401,6 +629,15 @@ impl Sheet {
             return Err(Error::PathRenderFailed {
                 message: format!(
                     "could not generate any path for record in sheet \"{}\"",
+                    self.name
+                ),
+            });
+        }
+
+        if must_create && self.holds_record(ctx, tree, &record_path)? {
+            return Err(Error::IdGenerationFailed {
+                message: format!(
+                    "sheet {:?}: the record's id was generated for a new record, but {record_path} now holds one — write it again to draw another id",
                     self.name
                 ),
             });
@@ -419,6 +656,7 @@ impl Sheet {
             previous_path,
             next_text,
             normalized,
+            generated,
         })
     }
 
@@ -455,8 +693,8 @@ impl Sheet {
     }
 
     /// Pre-flight idempotency check for upsert *(non-mutating)*. Runs the same
-    /// phase-1 pipeline, then compares the resulting bytes to the existing blob.
-    /// Matches `Sheet.willChange`.
+    /// phase-1 pipeline, except that it fills no generated id, then compares the
+    /// resulting bytes to the existing blob. Matches `Sheet.willChange`.
     pub fn will_change(
         &mut self,
         ctx: &Context<'_>,
@@ -465,7 +703,13 @@ impl Sheet {
         previous_path: Option<String>,
         allow_missing_body: bool,
     ) -> Result<WillChange> {
-        let candidate = self.prepare_upsert(ctx, tree, record, previous_path, allow_missing_body)?;
+        let opts = PrepareOptions {
+            previous_path,
+            allow_missing_body,
+            no_generate: true,
+            ..Default::default()
+        };
+        let candidate = self.prepare_upsert_with(ctx, tree, record, opts)?;
         let full = join_record_path(&self.base, &candidate.record_path, self.extension());
         match read_blob_text(ctx, tree, &full)? {
             None => Ok(WillChange {

@@ -91,6 +91,9 @@ gitsheets: ValidationError: record failed JSON Schema validation
   issue:  nutrition: "calories" is a required property (json-schema) [gitsheets.io/meals/v1]
 ```
 
+A contract may also carry [record checks](checks.md#in-a-contract), in a top-level
+`checks` array, for rules between fields that JSON Schema cannot express.
+
 The sheet keeps evolving freely beyond the contract — extra fields, stricter
 local rules — with zero coordination. Contracts are required to stay **open**
 (no `additionalProperties: false`) precisely so extension always works.

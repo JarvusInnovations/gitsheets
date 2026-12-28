@@ -764,14 +764,13 @@ impl Sheet {
         }
         let rec = Value::Table(rec);
 
-        if let Some(schema) = &self.schema {
-            schema.validate_or_error(&rec).map_err(|e| match e {
-                Error::ValidationFailed { message, issues } => Error::ValidationFailed {
-                    message: format!("rollup {:?} partition {record_path:?}: {message}", self.name),
-                    issues,
-                },
-                other => other,
-            })?;
+        let issues = self.issues_of(&rec);
+        if !issues.is_empty() {
+            let failed = crate::checks::validation_error(issues.clone());
+            return Err(Error::ValidationFailed {
+                message: format!("rollup {:?} partition {record_path:?}: {}", self.name, failed.message()),
+                issues,
+            });
         }
         let normalized = self.normalize_record(&rec)?;
         match self.template.render(&normalized, &mut self.engine) {
@@ -1303,8 +1302,14 @@ thread_local! {
     /// Rollup sheets compiled by earlier passes on this thread, reused while
     /// their config blobs are unchanged — opening one (engine, template,
     /// schema) costs more than regenerating a typical partition.
-    static PASS_SHEETS: std::cell::RefCell<std::collections::HashMap<PassKey, Sheet>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    ///
+    /// Never dropped at thread exit: each sheet holds engine values that live
+    /// in boa's own thread-local heap, and thread-locals are destroyed in an
+    /// order we do not control. Dropping a sheet after that heap is a use
+    /// after free, which happened whenever this cache was the first on its
+    /// thread to touch the engine.
+    static PASS_SHEETS: std::mem::ManuallyDrop<std::cell::RefCell<std::collections::HashMap<PassKey, Sheet>>> =
+        std::mem::ManuallyDrop::new(std::cell::RefCell::new(std::collections::HashMap::new()));
 }
 const PASS_SHEETS_CAP: usize = 256;
 

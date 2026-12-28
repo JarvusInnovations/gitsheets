@@ -46,6 +46,8 @@ specs/
 ├── behaviors/            # Cross-cutting rules referenced from multiple APIs
 │   ├── path-templates.md
 │   ├── validation.md
+│   ├── checks.md
+│   ├── generated-ids.md
 │   ├── normalization.md
 │   ├── transactions.md
 │   ├── freshness.md

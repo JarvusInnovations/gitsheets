@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { CoreTransaction, callCore } from './core.js';
-import { coreReportIssueToIssue } from './validation.js';
+import { coreIssueToIssue } from './validation.js';
 import { gitExec } from './git-exec.js';
 import { RefError, TransactionError, type ValidationIssue } from './errors.js';
 import type { RecordLike } from './path-template/index.js';
@@ -346,7 +346,7 @@ export class Transaction {
       ref: r.refName ?? null,
       parentCommitHash: r.replacedCommitHash != null ? (r.parentCommitHash ?? null) : (r.parentCommitHash ?? this.#parentCommitHash),
       replacedCommitHash: r.replacedCommitHash ?? null,
-      issues: (r.issues ?? []).map(coreReportIssueToIssue),
+      issues: (r.issues ?? []).map(coreIssueToIssue),
       reconciled: (r.reconciled ?? []).map((e) => ({ source: e.source, commit: e.commit })),
     };
   }

@@ -140,6 +140,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 - A batch is preflighted with `sheet.willChangeAll` ([api/sheet.md](sheet.md#sheetwillchangeallrecords-opts)): one read of the default branch and one read-only core transaction for the whole batch, never a `git` process or a transaction per record.
 - One invalid record aborts the whole batch (nothing committed) and names the row; `--dry-run` reports every row's outcome (`will-change`, `no-op`, `invalid`, and `delete` with `--delete-missing`) without committing.
 - `--delete-missing` also deletes existing records not in the input set, in the same commit (an exact re-sync).
+- **Generated ids.** On a sheet that declares [`generate`](../behaviors/generated-ids.md), a record that lacks the field is a create. The preflight fills it with [`sheet.generateFields`](sheet.md#sheetgeneratefieldsrecords), so the path and the outcome it reports are the ones written. A single upsert adds `generated` (each field and its value) to its output; a batch adds a `generated` table (`row`, `path`, and the values), one row per record that got one. `--dry-run` counts such rows as `will-change` and shows no ids, since the real run draws its own.
 - `--allow-missing-body` maps to `upsert`'s `allowMissingBody` ([api/sheet.md](sheet.md#sheetupsertrecord-opts)).
 
 #### `patch`
@@ -194,14 +195,14 @@ See [behaviors/attachments.md](../behaviors/attachments.md).
 Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or pruning vendored contracts stays with the human `git sheet contracts` CLI.
 
 - `contracts` / `contracts list` — every vendored contract under `.gitsheets/contracts/` (name, canonical hash, declaring sheets) and every sheet's `implements`.
-- `contracts verify [<sheet>…]` — the offline producer gate: for each sheet declaring `implements` (default: every sheet), resolve every named contract and validate every record against it and the sheet's own schema. Per-sheet outcome `ok` / `warning` / `failed` / `skipped`; any `failed` is `CONTRACT_UNSATISFIED` (exit `1`).
+- `contracts verify [<sheet>…]` — the offline producer gate: for each sheet declaring `implements` (default: every sheet), resolve every named contract and validate every record against it and the sheet's own schema and [checks](../behaviors/checks.md). Per-sheet outcome `ok` / `warning` / `failed` / `skipped`; any `failed` is `CONTRACT_UNSATISFIED` (exit `1`).
 - `contracts test <sheet> --against <file-or-name>` — rung-2 (structural) consumer verification of every record against a JSON / TOML schema file or a vendored contract name, whether or not the sheet declares it. Conforming is `result: conforms`; failure is `CONTRACT_UNSATISFIED`.
 
 #### `check`
 
-`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecords) over every **committed** record of the sheet: schema validity and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>`.
+`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) over every **committed** record of the sheet: schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>`.
 
-`check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it against the schema, and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
+`check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it with [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord) (effective schema and [checks](../behaviors/checks.md)), and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
 
 #### `reconcile`
 
@@ -288,7 +289,7 @@ Every error prints `error: <message>`, `code: <CODE>`, and an optional `help[N]:
 | Code | Source |
 | --- | --- |
 | `VALIDATION_ERROR` | Usage errors (exit `2`) — see [Exit codes](#exit-codes) |
-| `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema or contract, or a commit left a reference unresolved (`reference_unresolved`); the first issue is in the message, the rest in `help` |
+| `VALIDATION_FAILED` | `ValidationError` — a record failed the sheet's JSON Schema, a [check](../behaviors/checks.md) or a contract, or a commit left a reference unresolved (`reference_unresolved`); the first issue is in the message, the rest in `help` |
 | `ATTACHMENT_TYPE_REFUSED`, `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_MALFORMED`, `ATTACHMENT_COUNT_EXCEEDED` | `ValidationError` from a sheet's [attachment policy](../behaviors/attachments.md#attachment-policy), by its code; the message names the attachment and the limit |
 | `NOT_FOUND` | `NotFoundError`, or a command's own missing record / attachment / file |
 | `CONFIG_MISSING` | Submodule mode: the data submodule is not set up |

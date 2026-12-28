@@ -184,12 +184,12 @@ Honors the same transaction flags as `upsert`.
 
 ### `git sheet check <sheet> [file]`
 
-With a file: verify a record file in the working tree is parseable, schema-valid, and in canonical form. Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
+With a file: verify a record file in the working tree is parseable, valid, and in canonical form. Valid means [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord): the sheet's effective schema, contracts included, and its [checks](../behaviors/checks.md). Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
 
-Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecords) — schema validity and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references in data that predates the declaration.
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
 
 ```bash
-git sheet check datasets                          # every committed dataset: schema + references
+git sheet check datasets                          # every committed dataset: schema + checks + references
 ```
 
 ```bash
@@ -206,7 +206,7 @@ Exit codes:
 
 - `0` — file is canonical and valid (or `--fix` rewrote it successfully)
 - `1` — file is parseable + schema-valid but not canonical (without `--fix`)
-- `22` — `ValidationError` (schema), or — without a file — any issue
+- `22` — `ValidationError` (schema or check), or — without a file — any issue
 - `64` — `ConfigError` (file failed to parse as the sheet's format)
 
 ### `git sheet normalize <sheet>`
@@ -327,7 +327,7 @@ Manage schema contracts ([behaviors/contracts.md](../behaviors/contracts.md)). A
 
 #### `git sheet contracts adopt <source> [--sheet <name>]...`
 
-Read a contract document from `<source>` (local file path or HTTPS URL; JSON or TOML), enforce the [document requirements](../behaviors/contracts.md#contract-document-requirements), canonicalize, and vendor it at its derived path. Records provenance in `.gitsheets/contracts/sources.toml`. With `--sheet`, also validates **every existing record** of each named sheet against the new effective schema and refuses adoption (per-record issues on stderr) until the data conforms — the author adds the name to `implements` only after adopt succeeds.
+Read a contract document from `<source>` (local file path or HTTPS URL; JSON or TOML), enforce the [document requirements](../behaviors/contracts.md#contract-document-requirements), canonicalize, and vendor it at its derived path. Records provenance in `.gitsheets/contracts/sources.toml`. With `--sheet`, also validates **every existing record** of each named sheet against the new effective schema and [checks](../behaviors/contracts.md#checks) and refuses adoption (per-record issues on stderr) until the data conforms — the author adds the name to `implements` only after adopt succeeds.
 
 ```bash
 git sheet contracts adopt https://raw.githubusercontent.com/org/contracts/main/meals/v1.schema.json --sheet meal-bank
@@ -336,11 +336,11 @@ git sheet contracts adopt ./meals-v1.schema.json
 
 #### `git sheet contracts verify [<sheet>]...`
 
-Offline conformance gate (CI-friendly; no network). For the named sheets (default: all declaring sheets): every declared name resolves to a vendored document; each document satisfies the document requirements, is byte-canonical, and its `$id` matches its path; every record validates against the sheet's effective schema. Warns when a declaring sheet's local schema sets `additionalProperties: false`. A sheet whose config fails to open — including a path template naming a field the effective schema does not require ([behaviors/path-templates.md](../behaviors/path-templates.md#template-fields-must-be-schema-required)) — is a failure, reported with the config error. Non-zero exit on any failure.
+Offline conformance gate (CI-friendly; no network). For the named sheets (default: all declaring sheets): every declared name resolves to a vendored document; each document satisfies the document requirements, is byte-canonical, and its `$id` matches its path; every record validates against the sheet's effective schema and checks. Warns when a declaring sheet's local schema sets `additionalProperties: false`. A sheet whose config fails to open — including a path template naming a field the effective schema does not require ([behaviors/path-templates.md](../behaviors/path-templates.md#template-fields-must-be-schema-required)) — is a failure, reported with the config error. Non-zero exit on any failure.
 
 #### `git sheet contracts test <sheet> --against <file-or-name>`
 
-Consumer-side structural check (rung 2 of [consumer verification](../behaviors/contracts.md#consumer-verification)) from the CLI: validate `<sheet>`'s records against an arbitrary contract document (a file, or the name of a vendored contract). Reports conformance per record; non-zero exit on failure. Works against sheets that declare nothing — duck typing.
+Consumer-side structural check (rung 2 of [consumer verification](../behaviors/contracts.md#consumer-verification)) from the CLI: validate `<sheet>`'s records against an arbitrary contract document (a file, or the name of a vendored contract), its [checks](../behaviors/contracts.md#checks) included. Reports conformance per record; non-zero exit on failure. Works against sheets that declare nothing — duck typing.
 
 #### `git sheet contracts sync [<name>]...`
 
@@ -348,7 +348,7 @@ Re-fetch each contract's recorded source and report drift between upstream and v
 
 #### `git sheet contracts export <name>`
 
-Emit the vendored contract as interchange JSON on stdout, for the wider JSON Schema toolchain.
+Emit the vendored contract (its `checks` included) as interchange JSON on stdout, for the wider JSON Schema toolchain.
 
 #### `git sheet contracts prune [--dry-run]`
 
