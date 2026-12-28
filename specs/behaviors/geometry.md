@@ -183,7 +183,9 @@ One encoder, in the library, turns records into an RFC 7946
     stderr in the CLI, `invalid_geometry` in axi.
 - **`properties`** is the record as `query`'s JSON writes it, minus the field
   form's geometry field (it is the feature's `geometry`); the pair form's two
-  fields stay. Field projection (`--fields`) applies to `properties`.
+  fields stay. An integer beyond ±(2^53 − 1) is written exactly, as a JSON number
+  ([api/conventions.md § JSON output](../api/conventions.md#json-output)), wherever
+  in the feature it sits. Field projection (`--fields`) applies to `properties`.
 - **Nothing else.** No `bbox`, no `crs` (RFC 7946 removed it), no foreign
   members. Coordinates are written as stored, without rounding.
 - **No geometry marked:** `ConfigError` (`geometry_undeclared`) before any

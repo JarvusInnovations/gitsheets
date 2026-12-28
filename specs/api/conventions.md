@@ -23,7 +23,7 @@ import {
   mergePatch, validateRecord, canonicalContractHash,
 
   // helper exports (see "Public helper exports" below)
-  parseToml, parseConfigToml, stringifyRecord,
+  parseToml, parseConfigToml, stringifyRecord, stringifyJson,
   registerFormat, getFormat, hasFormat, resolveFormatConfig,
 
   // record annotation symbols (`record[RECORD_PATH_KEY]`, etc.)
@@ -76,6 +76,7 @@ classes. They are stable API like everything else re-exported here.
 | `parseToml(text)` | Parse a TOML document into a record through the core's parser (datetimes as `Date`, integer/float kept distinct — [behaviors/normalization.md](../behaviors/normalization.md)). Throws on malformed input |
 | `parseConfigToml(text, sourcePath)` | `parseToml`, but a parse failure is `ConfigError` (`config_invalid`) naming `sourcePath` — for sheet-config text |
 | `stringifyRecord(record)` | Serialize a record to canonical TOML (deep-sorted keys) through the core. Array fields are **not** sorted; sheet-level sort rules apply only via a `Sheet` ([behaviors/normalization.md](../behaviors/normalization.md)) |
+| `stringifyJson(value, space?)` | `JSON.stringify`, with `bigint` values written exactly as JSON numbers ([JSON output](#json-output)) |
 | `getFormat(type)` | The registered `Format` for `'toml'`, `'markdown'`, or `'mdx'` (or a name registered with `registerFormat`); throws for an unknown name ([behaviors/content-types.md](../behaviors/content-types.md)) |
 | `hasFormat(type)` | Whether a format is registered under `type` |
 | `registerFormat(name, format)` | Register a host-side `Format` for `getFormat` lookups. The core validates sheet configs and accepts only `toml` / `markdown` / `mdx`, so registering a new name does not make it a valid `[gitsheet.format].type`; overriding a built-in is unsupported and never changes the bytes a sheet writes |
@@ -91,6 +92,12 @@ classes. They are stable API like everything else re-exported here.
 | `MaterializeResult` | `sheet.materialize()`'s result: `{ recomputed, deleted }` partition paths ([api/sheet.md](sheet.md#sheetmaterialize)) |
 | `AggregateOptions` | `sheet.aggregate`'s options: `{ signal? }` ([behaviors/aggregation.md](../behaviors/aggregation.md)) |
 | `RollupStatusEntry` | One element of `sheet.rollupStatus()`: `{ path, status: 'stale' \| 'missing' \| 'orphaned' }` ([api/sheet.md](sheet.md#sheetrollupstatus)) |
+
+### JSON output
+
+A record may hold any 64-bit integer. The Node binding surfaces one beyond ±(2^53 − 1) as a `bigint` ([rust-core.md § Type-fidelity rules](../rust-core.md#type-fidelity-rules)), which `JSON.stringify` refuses with a `TypeError`. Every place gitsheets writes record data as JSON goes through one writer, `stringifyJson`, which writes such an integer **exactly, as a JSON number** (`9007199254740993`, not a string and not rounded): the GeoJSON encoder, both CLIs' JSON, NDJSON and GeoJSON output, the JSON inside their CSV cells, and the HTTP API's bodies. JSON output never fails on stored data for want of a number type.
+
+JSON itself does not bound a number, but a reader that holds every number as a double (JavaScript's `JSON.parse` among them) rounds such an integer when it reads it. That includes gitsheets' own JSON input. Use TOML output to carry one back losslessly.
 
 ## TypeScript posture
 

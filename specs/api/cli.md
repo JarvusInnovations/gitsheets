@@ -378,6 +378,8 @@ Following loose [`sysexits.h`](https://man.openbsd.org/sysexits.3) precedent whe
 
 ## Output and exit
 
+JSON output writes an integer beyond ±(2^53 − 1) exactly, as a JSON number, in every format that carries JSON ([conventions.md § JSON output](conventions.md#json-output)).
+
 Output is whole on any stdout and stderr: a file, a pipe or a terminal. A command's output through a pipe is byte for byte what it writes to a file, however slowly the reader reads. The process ends only after everything it wrote to stdout and stderr has been taken, on success and on every error path alike; the exit code is set, and the process is never ended while output is still queued.
 
 A reader that closes early (`git sheet query places | head`) is not an error. The output it did not take is dropped without a message or a stack trace, the command runs to its end (a write command still commits), and the exit code is the command's own: `0` on success.
