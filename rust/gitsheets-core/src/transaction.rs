@@ -13,7 +13,8 @@
 //! - **parent resolution** — branch vs. commit-hash vs. default-HEAD, and the
 //!   branch-to-advance.
 //! - **optimistic concurrency** — re-resolve the parent ref at commit; a move is
-//!   [`Error::ParentMoved`]. The CAS `update_ref` is the actual race guard.
+//!   [`Error::ParentMoved`], and so is a branch whose tip the new commit would
+//!   not descend from. The CAS `update_ref` is the actual race guard.
 //! - **no-op detection** — skip the commit when the resulting tree hash equals
 //!   the parent commit's tree hash (and on a fresh repo, an initial commit IS
 //!   produced).
@@ -314,6 +315,24 @@ impl Transaction {
                 trailers.push((crate::source::RECONCILED_TRAILER.to_string(), format!("{name}={id}")));
             }
 
+            // Moving a branch must keep every commit already on it: one of
+            // the new commit's parents has to contain the branch's tip
+            // (specs/behaviors/transactions.md "Moving another branch").
+            if let (Some(branch), Some(tip)) = (&branch_ref, branch_old) {
+                let kept = parent_commit_hash
+                    .iter()
+                    .chain(&extra_parents)
+                    .any(|p| crate::source::is_ancestor(&repo, tip, *p));
+                if !kept {
+                    return Err(Error::ParentMoved {
+                        message: format!(
+                            "{branch} is at {tip}, which the parent {} does not contain: committing there would drop commits from the branch (to write on top of it, pass the branch or its tip as parent)",
+                            opt_hash(&parent_commit_hash),
+                        ),
+                    });
+                }
+            }
+
             Ok(Transaction {
                 repo,
                 cache: TreeCache::new(),
@@ -458,6 +477,13 @@ impl Transaction {
             }
         }
 
+        // The same check for a branch other than the parent ref, against the
+        // tip captured at open.
+        if let Err(e) = self.check_other_branch() {
+            self.release();
+            return Err(e);
+        }
+
         // A first reconcile of an undeclared source declares it, in the
         // same commit (specs/behaviors/sources.md "Declaring a source").
         if let Err(e) = self.write_declarations() {
@@ -563,17 +589,31 @@ impl Transaction {
             } else {
                 self.branch_old
             };
-            if let Err(e) = holo_repo::update_ref(&self.repo, branch, commit_id, expected) {
+            // `update_ref` with no expectation overwrites; a branch that was
+            // absent must still be.
+            let moved = match expected {
+                Some(_) => holo_repo::update_ref(&self.repo, branch, commit_id, expected)
+                    .map_err(|e| e.to_string()),
+                None => create_ref(&self.repo, branch, commit_id),
+            };
+            if let Err(e) = moved {
                 if let Some((tip, _)) = self.replace_tip {
                     let current = self.current_tip().ok().flatten();
                     if current != Some(tip) {
                         self.release();
                         return Err(tip_mismatch(&tip.to_string(), current));
                     }
+                } else if !self.orphan {
+                    // Lost the race after the checks above: still a moved ref.
+                    let current = holo_repo::resolve_ref(&self.repo, branch).ok().flatten();
+                    if current != expected {
+                        self.release();
+                        return Err(branch_moved(branch, expected, current));
+                    }
                 }
                 self.release();
                 return Err(Error::CommitFailed {
-                    message: format!("holo-tree update_ref {branch} failed: {e}"),
+                    message: format!("update-ref {branch} failed: {e}"),
                 });
             }
         }
@@ -589,6 +629,28 @@ impl Transaction {
             issues: tolerated,
             reconciled: self.reconciled.iter().map(|(n, id)| (n.clone(), id.to_string())).collect(),
         })
+    }
+
+    /// A branch other than the parent ref must still be where it was at open
+    /// (absent included). An orphan only creates, so there it is
+    /// `commit_failed`, as at open.
+    fn check_other_branch(&self) -> Result<()> {
+        let Some(branch) = &self.branch_ref else { return Ok(()) };
+        if self.parent_ref.as_deref() == Some(branch.as_str()) {
+            return Ok(());
+        }
+        let current = holo_repo::resolve_ref(&self.repo, branch).map_err(record::map_ht)?;
+        if current == self.branch_old {
+            return Ok(());
+        }
+        if self.orphan {
+            return Err(Error::CommitFailed {
+                message: format!(
+                    "branch {branch} was created during the transaction — an orphan commit (parent: null) only creates a new branch"
+                ),
+            });
+        }
+        Err(branch_moved(branch, self.branch_old, current))
     }
 
     /// The current tip of the ref this transaction moves: the parent ref, or
@@ -727,6 +789,45 @@ impl Drop for Transaction {
 
 fn opt_hash(h: &Option<ObjectId>) -> String {
     h.map(|h| h.to_string()).unwrap_or_else(|| "null".into())
+}
+
+fn branch_moved(branch: &str, expected: Option<ObjectId>, actual: Option<ObjectId>) -> Error {
+    Error::ParentMoved {
+        message: format!(
+            "{branch} moved during the transaction (expected {}, found {})",
+            opt_hash(&expected),
+            opt_hash(&actual),
+        ),
+    }
+}
+
+/// Create `name` at `target`, failing when it already exists. (holo-tree's
+/// `update_ref` with no expected value overwrites.) The reflog line is the
+/// one `update_ref` writes.
+fn create_ref(
+    repo: &gix::Repository,
+    name: &str,
+    target: ObjectId,
+) -> std::result::Result<(), String> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    let commit = repo.find_commit(target).map_err(|e| e.to_string())?;
+    let committer = commit.committer().map_err(|e| e.to_string())?;
+    let edit = RefEdit {
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: "holo-tree".into(),
+            },
+            expected: PreviousValue::MustNotExist,
+            new: gix::refs::Target::Object(target),
+        },
+        name: name.try_into().map_err(|e: gix::refs::name::Error| e.to_string())?,
+        deref: false,
+    };
+    repo.edit_references_as(Some(edit), Some(committer))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 fn tip_mismatch(expected: &str, actual: Option<ObjectId>) -> Error {
@@ -1544,7 +1645,7 @@ mod tests {
         let moved = holo_repo::commit_tree(&repo, holo_tree::tree::empty_tree_id(), &[parent], "elsewhere\n", None, None).unwrap();
         holo_repo::update_ref(&repo, "refs/heads/other", moved, Some(parent)).unwrap();
         let err = tx.finalize().err().unwrap();
-        assert_eq!(err.code(), "commit_failed");
+        assert_eq!(err.code(), "parent_moved");
     }
 
     #[test]

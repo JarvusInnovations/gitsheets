@@ -169,7 +169,8 @@ pub enum Error {
     TransactionInProgress { message: String },
     /// `transaction_required` — mutation outside a transaction in strict mode.
     TransactionRequired { message: String },
-    /// `parent_moved` — optimistic-concurrency conflict at commit.
+    /// `parent_moved` — optimistic-concurrency conflict at commit, or a branch
+    /// whose tip the new commit would not descend from.
     ParentMoved { message: String },
     /// `commit_failed` — `git commit-tree` / `update-ref` non-zero.
     CommitFailed { message: String },
