@@ -165,13 +165,17 @@ In **strict mode** (`repo.requireExplicitTransactions()`), mutations outside `re
 ## Parent ref handling
 
 - If `opts.parent` is a branch name (e.g., `main`), the transaction's parent commit is `main`'s tip at transaction open; on commit, `main` advances to the new commit.
-- If `opts.parent` is a commit hash, the transaction commits onto that hash; if `opts.branch` is also set, that branch is updated.
+- If `opts.parent` is a commit hash, the transaction commits onto that hash; if `opts.branch` is also set, that branch is updated, provided the new commit descends from its tip ([below](#optsbranch-may-name-an-existing-branch)).
 - If neither is set, defaults to the repository's default branch ([behaviors/default-branch.md](../behaviors/default-branch.md)).
 - If `opts.parent` is **`null`**, the transaction is an **orphan**: it starts from the empty tree, `parentCommitHash` is `null`, and the commit has no parents — a fresh root for a snapshot, a scrubbed export, or a seed branch. An orphan always commits (there is no parent tree to compare against), even when the handler leaves the tree empty. With `opts.branch`, the branch is **created** pointing at the new root; an orphan refuses to land on a branch that already exists (`TransactionError` `commit_failed` at open — delete the ref or pick another name), because there is no parent to make the move safe. Without `opts.branch`, the result is a detached root commit (`ref: null`) the consumer tags or pushes by hash.
 
 ### `opts.branch` may name a branch that does not exist yet
 
-`opts.branch` is the ref to advance on success. When it names a branch other than the parent ref, its tip is captured at open; at commit it must still be there (compare-and-swap, else `TransactionError` `commit_failed`) — or **absent**, in which case the branch is created. So `transact({ parent: 'main', branch: 'review/batch-7' }, …)` forks a new branch from `main` in one call, with `main` left where it was. A branch that is also the parent ref keeps the `parent_moved` check described below.
+`opts.branch` is the ref to advance on success. When it names a branch other than the parent ref, its tip is captured at open; at commit it must still be there (compare-and-swap, else `TransactionError` `parent_moved`) — or **absent**, at open and still at commit, in which case the branch is created. So `transact({ parent: 'main', branch: 'review/batch-7' }, …)` forks a new branch from `main` in one call, with `main` left where it was. A branch that is also the parent ref keeps the `parent_moved` check described below.
+
+### `opts.branch` may name an existing branch
+
+An existing `opts.branch` other than the parent ref moves only if the new commit descends from its tip: the tip is the parent, an ancestor of the parent, or contained in one of the commit's other parents. Otherwise the transaction throws `TransactionError` (`parent_moved`) at open, before the handler runs. `transact({ parent: checkedTip, branch: 'main' }, …)` is therefore a compare-and-swap that can never drop a commit from `main`. See [behaviors/transactions.md § Moving another branch](../behaviors/transactions.md#moving-another-branch).
 
 If the parent ref moves between transaction open and commit (a separate process committed), the transaction throws `TransactionError` (`parent_moved`). The handler's tree changes are discarded.
 
@@ -273,12 +277,12 @@ await repo.transact({ message: '...' }, async (tx) => {
 | --- | --- | --- |
 | `TransactionError` | `transaction_in_progress` | Nested `repo.transact` inside an open transaction's handler (independent-context calls queue instead — see [Concurrency](#concurrency)) |
 | `TransactionError` | `transaction_required` | Mutation outside a transaction in strict mode |
-| `TransactionError` | `parent_moved` | Optimistic-concurrency conflict at commit |
+| `TransactionError` | `parent_moved` | Optimistic-concurrency conflict at commit (the parent ref, or an `opts.branch` other than it, moved since open); or, at open, an existing `opts.branch` whose tip the new commit would not descend from |
 | `TransactionError` | `commit_failed` | `git commit-tree` / `update-ref` returned non-zero |
 | `TransactionError` | `trailer_invalid` | A malformed trailer key/value was rejected at option-normalization time (HTTP-header-style key, string value with no newlines). Was `commit_failed` before this release ([errors.md](errors.md#malformed-trailers-were-commit_failed)) |
 | `RefError` | `ref_not_found` | `opts.parent` is a branch name that doesn't exist |
 | `RefError` | `parent_not_found` | An `alsoParents` entry does not resolve to a commit in the repository |
-| `TransactionError` | `commit_failed` | `opts.parent: null` with an `opts.branch` that already exists (an orphan only creates a branch); or `opts.branch` (≠ parent ref) moved between open and commit; or, at open, an invalid combination: `alsoParents` with `parent: null`, an `alsoParents` entry equal to the first parent or repeated, `replace` with `parent: null`, a commit-hash `parent`, or an `opts.branch` other than the parent ref |
+| `TransactionError` | `commit_failed` | `opts.parent: null` with an `opts.branch` that already exists (an orphan only creates a branch); or, at open, an invalid combination: `alsoParents` with `parent: null`, an `alsoParents` entry equal to the first parent or repeated, `replace` with `parent: null`, a commit-hash `parent`, or an `opts.branch` other than the parent ref |
 | `TransactionError` | `tip_mismatch` | `replace`: the ref's tip is not the expected commit (at open, or a move before the compare-and-swap at commit); also when `replace` does not resolve or the branch is unborn. Carries `expected` and `actual`. Replaces `parent_moved` in replace mode |
 | `TransactionError` | `tip_published` | `replace`: the tip is reachable from a remote-tracking ref (`refs/remotes/**`), checked at open and at commit |
 | `TransactionError` | `lock_held` | `repo.transact` (or a permissive-mode write) from inside a `repo.withLock` callback, or a nested `withLock` / `sync` / `merge` from inside a handler — the write lock is not reentrant |

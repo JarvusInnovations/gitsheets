@@ -69,7 +69,7 @@ try {
 | `ValidationError` | `attachment_count_exceeded` | 422 | An attachment write that adds a name and would leave the record with more than the policy's `maxCount` attachments; one issue, `source: 'attachment'`, `code: 'maxCount'` |
 | `TransactionError` | `transaction_in_progress` | 409 | Concurrent `repo.transact` attempt |
 | `TransactionError` | `transaction_required` | 409 | Mutation outside a transaction in strict mode, or a permissive-mode write on a ref-pinned (read-only) sheet |
-| `TransactionError` | `parent_moved` | 409 | Optimistic-concurrency conflict at commit |
+| `TransactionError` | `parent_moved` | 409 | Optimistic-concurrency conflict at commit; or, at open, an existing `opts.branch` whose tip the new commit would not descend from ([behaviors/transactions.md](../behaviors/transactions.md#moving-another-branch)) |
 | `TransactionError` | `commit_failed` | 500 | `git commit-tree` / `update-ref` non-zero, or an invalid combination of transaction options at open |
 | `TransactionError` | `trailer_invalid` | 422 | A trailer key not in HTTP-header style, or a value that is not a single-line string; rejected before any tree work ([behaviors/transactions.md](../behaviors/transactions.md#trailer-convention)) |
 | `TransactionError` | `tip_mismatch` | 409 | Replace mode: the branch tip is not the commit the caller expected to replace — at open, or moved before the compare-and-swap at commit; carries `expected` and `actual`. Do not retry blindly: re-read the tip first ([behaviors/transactions.md](../behaviors/transactions.md#replacing-the-tip)) |

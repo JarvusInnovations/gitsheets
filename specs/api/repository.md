@@ -422,7 +422,7 @@ When the handler stages no mutations, the transaction does **not** commit — `c
 | `TransactionError` | `lock_held` | `withLock` / `transact` / `sync` attempted while the caller's own async context already holds the write lock (not reentrant) |
 | `RefError` | `not_an_ancestor` | `sync`: the local branch and the remote-tracking branch share no history |
 | `TransactionError` | `commit_failed` | The underlying `git commit-tree` or `update-ref` failed; an invalid combination of commit-shape options ([api/transaction.md](transaction.md#errors)) |
-| `TransactionError` | `parent_moved` | Optimistic concurrency: parent ref moved between transaction start and commit (never in replace mode) |
+| `TransactionError` | `parent_moved` | Optimistic concurrency: the parent ref, or an `opts.branch` other than it, moved between transaction start and commit; or an existing `opts.branch` has commits the new commit would not descend from (never in replace mode) |
 | `TransactionError` | `trailer_invalid` | A malformed trailer |
 | `RefError` | `parent_not_found` | An `alsoParents` entry does not resolve to a commit |
 | `TransactionError` | `tip_mismatch` | `replace`: the branch tip is not the expected commit |

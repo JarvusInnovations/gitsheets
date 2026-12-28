@@ -119,6 +119,9 @@ carries the resolution as read-only attributes:
 `resolve_binding` when given a plain `str` and uses it as-is when given a
 `Binding`:
 
+- `transact(git_dir, …, parent=None, branch=None)` — an existing `branch` moves only to a
+  commit that descends from its tip, as in Node: `TransactionError` (`parent_moved`)
+  otherwise ([behaviors/transactions.md](../behaviors/transactions.md#moving-another-branch)).
 - `transact(git_dir, …, parent=None)` — with no `parent` (and not `orphan`),
   the transaction starts at the default branch's tip and commits to it
   (`branch` still overrides the target). An unborn default branch gets a

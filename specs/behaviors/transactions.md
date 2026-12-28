@@ -188,8 +188,24 @@ Resolution:
   - If `opts.parent` is a branch (e.g., `main`): that same branch
   - If `opts.parent` is a commit hash or `null`: `null` (no ref updated — the commit is "detached")
   - A `branch` that does not exist yet is **created** at commit. An orphan refuses an existing `branch` (`commit_failed` at open).
+  - An existing `branch` other than the parent ref must keep its commits: see [Moving another branch](#moving-another-branch).
 
 To "commit onto a feature branch": `opts.parent: 'feature-x'`. To "commit onto a specific commit but not advance any branch": `opts.parent: '01ab2c...'`. To "fork a new branch from main in one commit": `opts.parent: 'main', opts.branch: 'new-branch'`. To "start a fresh history": `opts.parent: null, opts.branch: 'snapshot'`. See [api/transaction.md](../api/transaction.md#parent-ref-handling).
+
+### Moving another branch
+
+When `opts.branch` names an existing branch that is not the parent ref (so always when `opts.parent` is a commit hash), the new commit must **descend from that branch's current tip**. A transaction never takes a commit off a branch.
+
+| The branch's tip | Result |
+| --- | --- |
+| is the resolved parent | Commits; the branch advances by one commit |
+| is an ancestor of the resolved parent | Commits; the branch fast-forwards through the parent to the new commit |
+| is contained in an [additional parent](#additional-parents) or a [reconcile](#reconciling-a-source) parent | Commits; the branch's history is kept through that parent |
+| anything else: a descendant of the parent, a diverged commit, an unrelated history, or an ancestry that cannot be shown (a shallow clone) | `TransactionError` (`parent_moved`) at open, naming both hashes. The handler does not run and nothing moves |
+
+So `transact({ parent: <commit>, branch })` is safe as a compare-and-swap: a caller that read the tip, ran checks against it, and passes it as `parent` is refused if the branch has moved on since, whether it moved before the transaction opened or while it was open ([Optimistic concurrency](#optimistic-concurrency)). The recovery is the one `parent_moved` always asks for: read the tip again, redo the checks, and write on top of it. Passing the same stale commit again fails again. A caller that needs the tip to be *exactly* its parent, and would not accept a branch that is behind it, compares the two itself before writing.
+
+There is no option to override this. To replace the tip, use [`replace`](#replacing-the-tip); to point a branch somewhere else entirely, use git (`git branch -f`), which says what it does.
 
 ## Optimistic concurrency
 
@@ -201,6 +217,8 @@ At commit time: re-resolve `opts.parent`. If it has moved:
 - `TransactionError` (`parent_moved`) is thrown with both hashes (`expected`, `actual`)
 - Tree is discarded
 - Consumer can retry by re-opening a transaction (it'll pick up the new parent)
+
+An `opts.branch` other than the parent ref is checked the same way, against its own tip at open: if it has moved, or was absent and now exists, that is also `parent_moved`. (An orphan only ever creates its branch, so a branch that appeared meanwhile is `commit_failed`, as it is at open.) Every ref update is itself a compare-and-swap, creation included, so a writer that lands between this check and the update is refused rather than overwritten.
 
 This catches concurrent commits from outside the API instance — direct git commits, separate gitsheets processes, etc. — at minimal cost.
 
@@ -311,7 +329,8 @@ The v1.0 design (this spec + [#129](https://github.com/JarvusInnovations/gitshee
 
 - **A ref move that could lose work needs the caller's proof.** Advancing a branch on
   top of its tip loses nothing, so the parent check is optimistic and retryable
-  (`parent_moved`). Replacing the tip discards a commit, so the caller must name the
+  (`parent_moved`). Moving a branch to a commit that does not contain its tip is not
+  advancing it, and is refused the same way. Replacing the tip discards a commit, so the caller must name the
   commit it is discarding, a mismatch is never retried for it (`tip_mismatch`), and a
   commit a remote already has is never discarded at all (`tip_published`). When a new
   ref-moving option is added, it sits on the side of this line its worst case puts it.
