@@ -59,8 +59,8 @@ A declared unique field has three strengths, and each is stated as what it is:
   on the field refuses a conflicting write, as the library does today.
 - **Not enforced on a plain write.** A write with no index built does no scan.
 
-The key stays the path. A sheet is partitioned only by fields that cannot
-change, so the key is stable.
+The key stays the path. A sheet is partitioned by fields that rarely change.
+When one does change, the record moves and references to it are rewritten.
 
 - **Buys:** the key still leads straight to the record; the repository holds
   no derived index files; applications are free to differ; the declaration
@@ -126,8 +126,12 @@ is built:
 - A field in a sheet's definition may be declared unique. The check command
   verifies it. The library enforces it through a built unique index on that
   field, and not otherwise.
-- Path templates say that a partition field should be one that cannot change,
-  and what a change to one does to references.
+- Path templates say what a change to a partition field does: the record
+  moves, its key changes, and references to it must be rewritten. They advise
+  a field that rarely changes. (Amended December 31, 2026, the day it was
+  accepted: the owner ruled that an editable date such as a transaction's
+  effective date is a fine partition, since it rarely changes and a change
+  only moves a record.)
 - The library gives applications a way to build and refresh their own indexes
   from the tree hash of each partition, so a rebuild reads only what changed.
 

@@ -24,28 +24,27 @@ A mirror is a gitsheets tree of its own, with its own `.gitsheets/` and no histo
 - **One writer.** Run the sync from one place. Two clones that both commit pulls will fork the branch.
 - **Commit nothing when nothing changed.** A pull that finds no difference should leave no commit.
 
-### Partition by facts that cannot change
+### Partition by the transaction's date
 
-A record's key is its path. A reference to the record stores that key, which is what lets gitsheets go straight to the file with no scan. So a partition taken from a field someone can edit upstream moves the record and breaks every reference to it.
+A record's key is its path. A reference to the record stores that key, which is what lets gitsheets go straight to the file with no scan. So a change to a field the path is built from moves the record, and references to its old key must be rewritten.
 
-Partition only by facts the outside system fixes when it creates the record:
+That is a cost to weigh, not a reason to avoid dates. For transactions, partition by the date the transaction takes effect, by year and month:
 
 ```toml
 # mirror branch: .gitsheets/transactions.toml
 [gitsheet]
 root = 'transactions'
-path = '${{ account }}/${{ created: YYYY/MM }}/${{ id }}'
+path = '${{ date: YYYY/MM }}/${{ id }}'
 ```
 
-- **Use the creation time**, not a business date. A posting date, a due date or a document date can be corrected later. The time the outside system created the record cannot.
+- **The effective date is the useful one.** It is how people look for a transaction, and in an archive it is what makes a tree readable. It can be edited upstream, but it rarely is.
+- **When it is edited, the record moves.** The next pull shows the move. The reconcile that follows rewrites the references to it, in the same commit as the move comes in.
 - **Leave dates out of small lists.** Vendors, customers and accounts go at `${{ id }}` alone.
-- **A frozen archive may use any date.** When a system has been retired and its mirror will never be pulled again, nothing can move.
-
-If a mirror must be repartitioned later, do it in one commit that moves the files, and rewrite the references to it in the reconcile that follows.
+- **Avoid fields that change often.** A status, an amount or an assignee in the path would move records all the time.
 
 ### The outside id should be unique across the sheet
 
-The path is unique. The outside system's id is not guaranteed to be: a faulty pull could file one id under two partitions. Have the sync check for that after each pull, and refuse to commit a pull that fails.
+The path is unique. The outside system's id is not guaranteed to be: a faulty pull, or a moved record that left its old copy behind, could file one id under two partitions. Have the sync check for that after each pull, and refuse to commit a pull that fails.
 
 ## Into your own records
 
