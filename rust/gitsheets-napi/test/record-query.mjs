@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { refQuery, refCandidates } from './_ref-query.mjs';
 
 const require = createRequire(import.meta.url);
-const { recordWrite, recordQuery, recordQueryCandidates, templateFieldNames } =
+const { recordWrite, recordQuery, recordQueryCandidates, recordQueryPartitions, templateFieldNames } =
   require('../binding.cjs');
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -424,5 +424,22 @@ test('recordQuery applies the exact range cutoff over the bounded candidate set'
   // Malformed `$` objects are rejected at the boundary, not silently nested.
   for (const bad of [{ $in: [1] }, { $gte: 1, foo: 2 }, { $gt: 1, $gte: 2 }]) {
     assert.throws(() => recordQuery(gitDir, peopleTree, 'people', '${{ slug }}', { age: bad }, '.toml'), /range object/);
+  }
+});
+
+test('recordQueryPartitions reads only the partitions whose tree id is not known', () => {
+  const { dir, gitDir } = freshRepo();
+  try {
+    const corpus = ['a/x', 'a/y', 'b/z'].map((path) => ({ path, record: { path } }));
+    const tree = seed(gitDir, 'items', corpus);
+    const read = (known) => recordQueryPartitions(gitDir, tree, 'items', '${{ area }}/${{ slug }}', known);
+
+    const first = read({});
+    assert.deepEqual(first.map((p) => [p.path, p.records.map((r) => r.path)]), [['a', ['a/x', 'a/y']], ['b', ['b/z']]]);
+    const again = read({ a: first[0].hash, b: 'stale' });
+    assert.equal(again[0].records, undefined);
+    assert.deepEqual(again[1], first[1]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

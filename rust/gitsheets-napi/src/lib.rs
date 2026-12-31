@@ -368,12 +368,17 @@ pub struct JsValidationIssue {
     /// The target's source, for a reference into a named source
     /// (specs/behaviors/sources.md).
     pub target_source: Option<String>,
+    /// A reference issue's unresolved value, or a duplicate's shared value.
     pub value: Option<String>,
+    /// Duplicate issues (`source: 'unique'`, specs/behaviors/unique-fields.md):
+    /// the paths of the records that hold `value`.
+    pub records: Option<Vec<String>>,
 }
 
 /// Marshal a core `ValidationIssue` to its napi wire shape. Shared by
 /// [`validate_batch`] and [`verify_sheet_contract`].
 fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
+    let (unique_value, records) = issue.unique.map(|u| (u.value, u.records)).unzip();
     JsValidationIssue {
         path: issue.path,
         message: issue.message,
@@ -385,7 +390,8 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
         target: issue.reference.as_ref().map(|r| r.target.clone()),
         target_source: issue.reference.as_ref().and_then(|r| r.target_source.clone()),
-        value: issue.reference.map(|r| r.value),
+        value: issue.reference.map(|r| r.value).or(unique_value),
+        records,
     }
 }
 
@@ -1370,6 +1376,60 @@ pub fn record_query(
             .collect()),
         Err(err) => Err(raise_core_error(&env, &err)),
     }
+}
+
+/// One partition of a sheet, as [`record_query_partitions`] returns it.
+#[napi(object)]
+pub struct JsRecordPartition {
+    /// The partition's directory relative to `base` (`''`: the whole sheet).
+    pub path: String,
+    /// Its tree id.
+    pub hash: String,
+    /// Its records, body-less, in path order; absent when `known` already
+    /// holds this partition at this hash.
+    pub records: Option<Vec<JsRecordEntry>>,
+}
+
+/// Every record under `base` by partition, reading only the partitions whose
+/// tree id differs from the one in `known` (partition path → tree id) — the
+/// refresh behind the in-memory indexes (specs/behaviors/indexing.md
+/// "Refreshing by partition"). `extension`, `body_field` and `title_field` are
+/// [`record_query`]'s; bodies are never read.
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn record_query_partitions(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    base: String,
+    template: String,
+    known: std::collections::HashMap<String, String>,
+    extension: Option<String>,
+    body_field: Option<String>,
+    title_field: Option<String>,
+) -> Result<Vec<JsRecordPartition>> {
+    let ext = extension_of(extension);
+    let repo = record::open_repo(&git_dir).map_err(|err| raise_core_error(&env, &err))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|err| raise_core_error(&env, &err))?;
+    let mut engine = Engine::new().map_err(|err| raise_core_error(&env, &err))?;
+    let compiled = Template::compile(&template, &mut engine).map_err(|err| raise_core_error(&env, &err))?;
+    let format = body_field.map(|body| content_format(&ext, body, title_field));
+    let partitions =
+        query::query_partitions(&ctx, &mut tree, &base, &compiled, &mut engine, &ext, format.as_ref(), &known)
+            .map_err(|err| raise_core_error(&env, &err))?;
+    Ok(partitions
+        .into_iter()
+        .map(|p| JsRecordPartition {
+            path: p.path,
+            hash: p.hash,
+            records: p.records.map(|rows| {
+                rows.into_iter()
+                    .map(|(path, record)| JsRecordEntry { path, record: JsValue(record) })
+                    .collect()
+            }),
+        })
+        .collect())
 }
 
 /// The content-typed `FormatConfig` for a read: markdown or mdx by extension.

@@ -904,6 +904,10 @@ fn issue_to_py<'py>(
         }
         d.set_item("value", r.value)?;
     }
+    if let Some(u) = issue.unique {
+        d.set_item("value", u.value)?;
+        d.set_item("records", u.records)?;
+    }
     Ok(d)
 }
 
@@ -1523,11 +1527,12 @@ fn sheet_geometry<'py>(
 
 /// The whole-sheet check (spec: `behaviors/references.md` "Whole-sheet
 /// check"): every record of `sheet` at `tree_ref` against the sheet's
-/// effective JSON Schema and checks and (unless `references=False`) every
-/// reference against the same tree. Returns
+/// effective JSON Schema and checks, (unless `references=False`) every
+/// reference against the same tree, and the fields declared unique
+/// (`behaviors/unique-fields.md`). Returns
 /// the issue dicts (`path`, `message`, `source`, `schema_path`, `code`,
 /// `contract`, `record`, plus `sheet` / `target` / `value` on a reference
-/// issue). Writes nothing; raises only for a bad definition.
+/// issue and `value` / `records` on a duplicate). Writes nothing; raises only for a bad definition.
 #[pyfunction]
 #[pyo3(signature = (git_dir, tree_ref, sheet, open_root=".".to_string(), prefix=String::new(), history=None, references=true))]
 #[allow(clippy::too_many_arguments)]
@@ -1552,23 +1557,7 @@ fn check_records<'py>(
         .map_err(|e| raise_core_error(py, &e))?;
     let out = PyList::empty(py);
     for issue in issues {
-        let d = PyDict::new(py);
-        d.set_item("path", issue.path)?;
-        d.set_item("message", issue.message)?;
-        d.set_item("source", issue.source.as_str())?;
-        d.set_item("schema_path", issue.schema_path)?;
-        d.set_item("code", issue.code)?;
-        d.set_item("contract", issue.contract)?;
-        d.set_item("record", issue.record)?;
-        if let Some(r) = issue.reference {
-            d.set_item("sheet", r.sheet)?;
-            d.set_item("target", r.target)?;
-            if let Some(src) = r.target_source {
-                d.set_item("target_source", src)?;
-            }
-            d.set_item("value", r.value)?;
-        }
-        out.append(d)?;
+        out.append(issue_to_py(py, issue)?)?;
     }
     Ok(out)
 }

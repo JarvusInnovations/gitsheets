@@ -212,6 +212,7 @@ impl Sheet {
         // Reference declarations: targets present, no body fields, not on a
         // rollup sheet (specs/behaviors/references.md "Config rules").
         crate::reference::validate_declarations(ctx, tree, config_blob_path, &config)?;
+        crate::unique::validate_declarations(&config, config_blob_path)?;
 
         let base = join_path(&[open_root, &config.root, prefix]);
 
@@ -935,6 +936,7 @@ impl Sheet {
                 contract: None,
                 record: Some(record_path.to_string()),
                 reference: None,
+                unique: None,
             };
             (full, vec![issue])
         };

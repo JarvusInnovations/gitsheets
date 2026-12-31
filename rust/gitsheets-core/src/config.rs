@@ -41,13 +41,17 @@ pub enum SortDir {
 
 /// Per-field configuration (`[gitsheet.fields.<name>]`): the per-field rules
 /// that are not record shape — `sort` (normalization), `reference`
-/// (`specs/behaviors/references.md`) and `generate`
-/// (`specs/behaviors/generated-ids.md`).
+/// (`specs/behaviors/references.md`), `generate`
+/// (`specs/behaviors/generated-ids.md`) and `unique`
+/// (`specs/behaviors/unique-fields.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldConfig {
     pub sort: Option<SortRule>,
     pub reference: Option<ReferenceConfig>,
     pub generate: Option<GenerateKind>,
+    /// Whether no two records may hold the same value; checked on demand,
+    /// never on a write.
+    pub unique: bool,
 }
 
 /// A parsed `[gitsheet.fields.<name>].reference` (`specs/behaviors/references.md`
@@ -386,6 +390,15 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
                     ),
                 })?);
             }
+            entry.unique = match fcfg_table.get("unique") {
+                None => false,
+                Some(Value::Boolean(b)) => *b,
+                Some(_) => {
+                    return Err(Error::ConfigInvalid {
+                        message: format!("{source}: gitsheet.fields.{fname}.unique must be a boolean"),
+                    })
+                }
+            };
             fields.insert(fname.clone(), entry);
         }
     }

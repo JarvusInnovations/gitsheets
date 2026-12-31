@@ -25,6 +25,9 @@ pub enum IssueSource {
     /// A sheet's attachment policy (`specs/behaviors/attachments.md`
     /// "Attachment policy").
     Attachment,
+    /// A field declared unique (`specs/behaviors/unique-fields.md`); raised by
+    /// the whole-sheet check only.
+    Unique,
 }
 
 impl IssueSource {
@@ -36,6 +39,7 @@ impl IssueSource {
             IssueSource::Check => "check",
             IssueSource::Reference => "reference",
             IssueSource::Attachment => "attachment",
+            IssueSource::Unique => "unique",
         }
     }
 }
@@ -63,6 +67,19 @@ pub struct ValidationIssue {
     /// the target sheet, and the unresolved value. Surfaced flat on the
     /// bindings as `sheet` / `target` / `value`.
     pub reference: Option<ReferenceIssue>,
+    /// For a duplicate in a unique field (`source == Unique`): the value and
+    /// every record that holds it. Surfaced flat as `value` / `records`.
+    pub unique: Option<UniqueIssue>,
+}
+
+/// The duplicate behind a [`ValidationIssue`]
+/// (`specs/behaviors/unique-fields.md` "The check").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UniqueIssue {
+    /// The shared value, rendered as a string.
+    pub value: String,
+    /// The paths of the records that hold it, in path order.
+    pub records: Vec<String>,
 }
 
 /// The reference-specific fields of a [`ValidationIssue`]
@@ -678,6 +695,7 @@ mod tests {
                 contract: None,
                 record: None,
                 reference: None,
+                unique: None,
             }],
         };
         assert_eq!(err.issues().len(), 1);
@@ -708,6 +726,7 @@ mod tests {
                 contract: Some("example.com/c/v1".into()),
                 record: Some("people/jane".into()),
                 reference: None,
+                unique: None,
             }],
         };
         assert_eq!(err.issues().len(), 1);

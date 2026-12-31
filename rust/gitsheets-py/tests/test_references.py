@@ -143,3 +143,25 @@ def test_check_records_and_a_write_resolve_a_schema_file(repo):
             tx.open_sheet("datasets", ".gitsheets/datasets.toml")
             tx.upsert("datasets", {"slug": "z", "organization": "Nobody", "year": 2020})
     assert e.value.code == "reference_unresolved"
+
+
+def test_check_records_reports_duplicates_in_a_unique_field(repo):
+    git_dir = os.path.join(repo, ".git")
+    with open(os.path.join(repo, ".gitsheets", "orgs.toml"), "a") as fh:
+        fh.write("\n[gitsheet.fields.code]\nunique = true\n")
+    for slug, code in (("u1", '"5"'), ("u2", "5"), ("u3", '"5"')):
+        with open(os.path.join(repo, "orgs", f"{slug}.toml"), "w") as fh:
+            fh.write(f'code = {code}\nslug = "{slug}"\ntitle = "{slug}"\n')
+    _git(["add", "."], cwd=repo)
+    _git(["commit", "-q", "-m", "duplicates"], cwd=repo)
+
+    # A write that adds one more is not refused: only the check looks.
+    with _tx(git_dir) as tx:
+        tx.open_sheet("orgs", ".gitsheets/orgs.toml")
+        tx.upsert("orgs", {"slug": "u4", "title": "u4", "code": 5})
+
+    issues = gitsheets.check_records(git_dir, "HEAD", "orgs")
+    assert [(i["source"], i["code"], i["path"], i["record"], i["value"], i["records"], i["message"]) for i in issues] == [
+        ("unique", "unique", ["code"], "u1", "5", ["u1", "u3"], '"5" is held by 2 records: u1, u3'),
+        ("unique", "unique", ["code"], "u2", "5", ["u2", "u4"], "5 is held by 2 records: u2, u4"),
+    ]

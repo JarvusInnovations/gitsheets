@@ -34,6 +34,7 @@ use crate::rollup::subtree_at;
 use crate::sheet::{join_path, Sheet};
 use crate::source;
 use crate::store::discover_sheets;
+use crate::unique;
 use crate::value::Value;
 
 /// Rollup records are always TOML (`rollup.rs`).
@@ -882,6 +883,7 @@ fn issue(sheet: &str, record: &str, tgt: &Tgt, path: Vec<String>, value: String,
             target_source: tgt.source.clone(),
             value,
         }),
+        unique: None,
     }
 }
 
@@ -1495,8 +1497,9 @@ fn unresolved(issues: Vec<ValidationIssue>) -> Error {
 
 /// Every problem with the records `sheet` holds in `tree`: each record
 /// against the sheet's effective JSON Schema and, when that passes, its
-/// checks, and (with `references`) every reference against the same tree
-/// (`references.md` "Whole-sheet check"). Writes nothing;
+/// checks, (with `references`) every reference against the same tree
+/// (`references.md` "Whole-sheet check"), and the fields declared unique
+/// against each other (`unique-fields.md`). Writes nothing;
 /// errors only for a bad definition. Issues carry `record`.
 pub fn check_records(
     ctx: &Context<'_>,
@@ -1517,6 +1520,7 @@ pub fn check_records(
     let mut resolver = sheets.as_ref().map(|s| Resolver::new(Some(s), pins, tree_id, open_root));
 
     let mut found: Vec<Found> = Vec::new();
+    let mut unique = unique::Collector::new(&sheet.config);
     for (rel, text) in texts {
         let rec = match codec::parse(&text, &sheet.config.format) {
             Ok(r) => r,
@@ -1530,6 +1534,7 @@ pub fn check_records(
                     contract: None,
                     record: Some(rel.clone()),
                     reference: None,
+                    unique: None,
                 });
                 continue;
             }
@@ -1542,7 +1547,9 @@ pub fn check_records(
             check_record(ctx, resolver, &sheet.name, &decls, &rel, &rec, false, &mut found)?;
             issues.extend(found.drain(..).map(|(i, _)| i));
         }
+        issues.extend(unique.add(&rel, &rec));
     }
+    issues.extend(unique.duplicates());
     Ok(issues)
 }
 

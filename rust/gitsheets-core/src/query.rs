@@ -478,6 +478,66 @@ fn query_records_with(
     Ok(out)
 }
 
+/// One partition of a sheet: a directory that holds record files directly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordPartition {
+    /// The directory, relative to the sheet's base; empty for a sheet whose
+    /// template has one component.
+    pub path: String,
+    /// The directory's tree id, hex.
+    pub hash: String,
+    /// Its `(path, record)` pairs, body-less, in path order; `None` when the
+    /// caller already holds this partition at this hash.
+    pub records: Option<Vec<(String, Value)>>,
+}
+
+/// Every record of a sheet by partition, reading only the partitions whose
+/// tree id differs from the one in `known` (partition path to hex id) — what
+/// an in-memory index refreshes from (`specs/behaviors/indexing.md`
+/// "Refreshing by partition"). Partitions come in an order that keeps the
+/// records of all of them together in path order, as a full query gives them.
+#[allow(clippy::too_many_arguments)]
+pub fn query_partitions(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    base: &str,
+    template: &Template,
+    engine: &mut Engine,
+    extension: &str,
+    format: Option<&FormatConfig>,
+    known: &std::collections::HashMap<String, String>,
+) -> Result<Vec<RecordPartition>> {
+    let plan = template.plan_query(&Value::Table(indexmap::IndexMap::new()), engine)?;
+    let depth = plan.len().saturating_sub(1);
+    let Some(root) = tree.get_subtree(ctx, &base_arg(base)).map_err(map_ht)? else {
+        return Ok(Vec::new());
+    };
+    let mut partitions = walk_partitions(ctx, root, &plan, depth)?;
+    partitions.sort_by_cached_key(|(path, _)| format!("{path}/"));
+
+    let mut out = Vec::with_capacity(partitions.len());
+    for (path, id) in partitions {
+        let hash = id.to_string();
+        let records = if known.get(&path) == Some(&hash) {
+            None
+        } else {
+            let mut candidates = candidates_in(ctx, &mut MutableTree::new(id), &plan, depth, &path, extension)?;
+            candidates.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut rows = Vec::with_capacity(candidates.len());
+            for (record_path, blob) in candidates {
+                let record = match format {
+                    Some(f) => codec::parse_header_only(&read_blob_text(ctx.repo, blob)?, f)?,
+                    None => read_blob_value(ctx.repo, blob)?,
+                };
+                rows.push((record_path, record));
+            }
+            Some(rows)
+        };
+        out.push(RecordPartition { path, hash, records });
+    }
+    Ok(out)
+}
+
 /// The pruning candidate set alone (no content filter applied) — the direct
 /// parity target for the host `Template.queryTree`. Returns candidate record
 /// paths (relative to `base`, no extension) in sorted order.

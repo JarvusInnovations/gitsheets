@@ -56,7 +56,13 @@ export interface JsValidationIssue {
    * (specs/behaviors/sources.md).
    */
   targetSource?: string
+  /** A reference issue's unresolved value, or a duplicate's shared value. */
   value?: string
+  /**
+   * Duplicate issues (`source: 'unique'`, specs/behaviors/unique-fields.md):
+   * the paths of the records that hold `value`.
+   */
+  records?: Array<string>
 }
 /**
  * Render a path template against a **batch** of records, returning one path per
@@ -307,6 +313,26 @@ export declare function substrateReset(): void
  * bytes itself (spec: `rust-core.md` "Query traversal + filtering").
  */
 export declare function recordQuery(gitDir: string, treeRef: string, base: string, template: string, filter: object, extension?: string | undefined | null, bodyField?: string | undefined | null, titleField?: string | undefined | null, withBody?: boolean | undefined | null): Array<JsRecordEntry>
+/** One partition of a sheet, as [`record_query_partitions`] returns it. */
+export interface JsRecordPartition {
+  /** The partition's directory relative to `base` (`''`: the whole sheet). */
+  path: string
+  /** Its tree id. */
+  hash: string
+  /**
+   * Its records, body-less, in path order; absent when `known` already
+   * holds this partition at this hash.
+   */
+  records?: Array<JsRecordEntry>
+}
+/**
+ * Every record under `base` by partition, reading only the partitions whose
+ * tree id differs from the one in `known` (partition path → tree id) — the
+ * refresh behind the in-memory indexes (specs/behaviors/indexing.md
+ * "Refreshing by partition"). `extension`, `body_field` and `title_field` are
+ * [`record_query`]'s; bodies are never read.
+ */
+export declare function recordQueryPartitions(gitDir: string, treeRef: string, base: string, template: string, known: Record<string, string>, extension?: string | undefined | null, bodyField?: string | undefined | null, titleField?: string | undefined | null): Array<JsRecordPartition>
 /**
  * Ad-hoc aggregation over the sheet under `base` in `treeRef`: the records
  * matching `filter` (pruned by `template`, read body-less, the filter

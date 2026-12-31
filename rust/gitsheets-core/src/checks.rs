@@ -177,6 +177,7 @@ impl CompiledChecks {
                 contract: check.contract.clone(),
                 record: None,
                 reference: None,
+                unique: None,
             });
         }
         issues

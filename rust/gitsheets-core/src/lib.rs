@@ -44,6 +44,7 @@ pub mod source;
 pub mod store;
 pub mod sync;
 pub mod transaction;
+pub mod unique;
 pub mod validation;
 pub mod value;
 
@@ -59,7 +60,7 @@ pub use contract::{
     verify_sheet_contract, ConformanceReport, ContractHashInput, Rung, VerifyMode,
 };
 pub use diff::{apply_merge_patch, create_patch, MergePatch, PatchOp, PatchOpKind, PatchValue};
-pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, ValidationIssue};
+pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, UniqueIssue, ValidationIssue};
 pub use generate::{GenerateKind, IdSource};
 pub use index::{MultiIndex, UniqueIndex};
 pub use merge::{merge_record_texts, merge_sheets, merge_values, MergeConflict, MergeOptions, MergeOutcome, MergeResult, Prefer, RecordMergeOutcome};
@@ -103,6 +104,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 contract: None,
                 record: None,
                 reference: None,
+                unique: None,
             }],
         },
         "reference_unresolved" => Error::ReferenceUnresolved {
@@ -121,6 +123,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                     target_source: None,
                     value: "Nobody".into(),
                 }),
+                unique: None,
             }],
         },
         "attachment_type_refused"
@@ -136,6 +139,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 contract: None,
                 record: Some("jane".into()),
                 reference: None,
+                unique: None,
             };
             match code {
                 "attachment_type_refused" => Error::AttachmentTypeRefused {
@@ -206,6 +210,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 contract: Some("example.com/contracts/v1".into()),
                 record: Some("people/jane".into()),
                 reference: None,
+                unique: None,
             }],
         },
         "aggregation_failed" => Error::AggregationFailed {
@@ -280,3 +285,6 @@ mod geometry_tests;
 
 #[cfg(test)]
 mod checks_and_ids_tests;
+
+#[cfg(test)]
+mod unique_tests;
