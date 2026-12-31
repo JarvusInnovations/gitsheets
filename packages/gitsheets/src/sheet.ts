@@ -96,6 +96,13 @@ export interface SheetFieldConfig {
    * without one. See specs/behaviors/generated-ids.md.
    */
   readonly generate?: 'ulid' | 'microid';
+  /**
+   * `true` when no two records of the sheet may hold the same value. Checked
+   * by `Sheet.checkRecords`, enforced by a built index
+   * (`Sheet.defineUniqueIndexes`), never by a plain write. See
+   * specs/behaviors/unique-fields.md.
+   */
+  readonly unique?: true;
 }
 
 export interface SheetConfig {
@@ -554,6 +561,7 @@ function parseConfigEntry(
       }
       const generate = (fcfg as RecordLike)['generate'];
       if (generate === 'ulid' || generate === 'microid') Object.assign(entry, { generate });
+      if ((fcfg as RecordLike)['unique'] === true) Object.assign(entry, { unique: true });
       fieldsClean[fname] = entry;
     }
   }
@@ -1051,15 +1059,40 @@ export interface DefineIndexOptions {
   readonly eager?: boolean;
 }
 
+/** One index entry: a key and the record it came from. */
+type IndexEntry<T> = readonly [key: string, record: T];
+
 interface IndexState<T extends RecordLike = RecordLike> {
   readonly name: string;
   readonly unique: boolean;
   readonly eager: boolean;
   readonly keyFn: IndexKeyFn<T>;
+  /** The maps answer for `treeHashAtBuild`, with no unique conflict. */
   built: boolean;
+  /** A unique index that has been built once: writes on this handle consult it from then on. */
+  enforced: boolean;
   treeHashAtBuild: string | null;
   uniqueMap: Map<string, T>;
+  /** Unique indexes: each owner's path → its key in `uniqueMap`. */
+  keyByPath: Map<string, string>;
   multiMap: Map<string, T[]>;
+  /**
+   * What each partition of the sheet contributed, by partition path, so a
+   * refresh reads only the partitions whose tree id changed
+   * (specs/behaviors/indexing.md "Refreshing by partition").
+   */
+  partitions: Map<string, { readonly hash: string; readonly entries: ReadonlyArray<IndexEntry<T>> }>;
+  /** The sheet layout `partitions` was read under; a change drops them. */
+  layout: string | null;
+}
+
+/**
+ * The key `Sheet.defineUniqueIndexes` files a value under, for
+ * `findByIndex`. It keeps the type: the string `"5"` and the integer `5`
+ * have different keys. See specs/behaviors/unique-fields.md.
+ */
+export function uniqueKey(value: string | number | bigint): string {
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
 }
 
 // --- Sheet class ---
@@ -2029,7 +2062,10 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
     this.#ensureCoreSheetOpened();
     callCore(() => this.#transaction!.coreTx.clear(this.#name));
-    this.#invalidateIndexes();
+    for (const state of this.#indexes.values()) {
+      state.uniqueMap.clear();
+      state.keyByPath.clear();
+    }
   }
 
   async clone(): Promise<Sheet<T>> {
@@ -2064,7 +2100,23 @@ export class Sheet<T extends RecordLike = RecordLike> {
 
     const tx = transactionContext.getStore();
     if (tx !== undefined) return upsertIn(tx);
-    return this.#autoTransact(upsertIn, (r) => `${this.#name} upsert ${r.path}`);
+    if (![...this.#indexes.values()].some((s) => s.enforced)) {
+      return this.#autoTransact(upsertIn, (r) => `${this.#name} upsert ${r.path}`);
+    }
+    // This handle's unique indexes guard its own write: brought up to the
+    // commit the write lands on, then consulted before anything is staged.
+    return this.#autoTransact(
+      async (innerTx) => {
+        const parent = innerTx.parentCommitHash;
+        await this.#refreshEnforcedIndexes(
+          parent === null ? EMPTY_TREE_HASH : await this.#repo.resolveTreeForRef(parent),
+        );
+        return innerTx
+          .sheet<T>(this.#name, this.#txDelegateOpts())
+          .#upsertInTx(record, opts, this.#validator, this);
+      },
+      (r) => `${this.#name} upsert ${r.path}`,
+    );
   }
 
   /**
@@ -2205,9 +2257,13 @@ export class Sheet<T extends RecordLike = RecordLike> {
       eager: opts.eager ?? false,
       keyFn,
       built: false,
+      enforced: false,
       treeHashAtBuild: null,
       uniqueMap: new Map<string, T>(),
+      keyByPath: new Map<string, string>(),
       multiMap: new Map<string, T[]>(),
+      partitions: new Map(),
+      layout: null,
     };
     this.#indexes.set(name, state);
     if (state.eager) {
@@ -2216,6 +2272,29 @@ export class Sheet<T extends RecordLike = RecordLike> {
       return this.#ensureIndexBuilt(state);
     }
     return;
+  }
+
+  /**
+   * Define and build one unique index per field this sheet's config declares
+   * `unique`, so writes on this handle refuse a duplicate. Returns the index
+   * names, `unique:<field>`; look a value up with `findByIndex(name,
+   * uniqueKey(value))`. Rejects with `IndexError(index_unique_conflict)` when
+   * the sheet already holds a duplicate. See specs/behaviors/unique-fields.md.
+   */
+  async defineUniqueIndexes(): Promise<string[]> {
+    const names: string[] = [];
+    for (const [field, fieldConfig] of Object.entries((await this.readConfig()).fields)) {
+      if (fieldConfig.unique !== true) continue;
+      const name = `unique:${field}`;
+      await this.defineIndex(name, { unique: true, eager: true }, (record) => {
+        const value: unknown = record[field];
+        return typeof value === 'string' || typeof value === 'bigint' || Number.isInteger(value)
+          ? uniqueKey(value as string | number | bigint)
+          : undefined;
+      });
+      names.push(name);
+    }
+    return names;
   }
 
   /**
@@ -2490,9 +2569,9 @@ export class Sheet<T extends RecordLike = RecordLike> {
 
   /**
    * Every problem with the records this sheet holds at its read tree, without
-   * writing: each record against the effective JSON Schema and checks, and
+   * writing: each record against the effective JSON Schema and checks,
    * (unless `opts.references` is `false`) every reference against the same
-   * tree. Never throws for a bad record; throws
+   * tree, and the fields declared unique for duplicates. Never throws for a bad record; throws
    * for a bad definition. See specs/api/sheet.md and
    * specs/behaviors/references.md.
    */
@@ -2727,11 +2806,15 @@ export class Sheet<T extends RecordLike = RecordLike> {
     return staged;
   }
 
-  /** `upsert` on a tx-bound sheet, with the consumer validator of the sheet it was called on. */
+  /**
+   * `upsert` on a tx-bound sheet, with the consumer validator of the sheet it
+   * was called on, and that sheet's own unique indexes when it is a standing one.
+   */
   async #upsertInTx(
     record: T,
     opts: UpsertOptions,
     validator: StandardSchemaV1<unknown, T> | undefined,
+    standing?: Sheet<T>,
   ): Promise<UpsertResult<T>> {
     await this.#assertWritable();
     const tx = this.#transaction!;
@@ -2783,7 +2866,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
     ) as unknown as { path: string; nextText: string; record: RecordLike };
 
     // Pre-write unique-index check — throws before staging any bytes.
-    this.#uniqueIndexPrecheck(candidate.record, candidate.path);
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, prevArg);
+    if (standing !== undefined) standing.#uniqueIndexPrecheck(candidate.record, candidate.path, prevArg);
 
     // Phase 3 (mutating): write the prepared candidate (deletes the old path on
     // rename, cascading through the core).
@@ -2791,10 +2875,11 @@ export class Sheet<T extends RecordLike = RecordLike> {
       blobHash: string;
       path: string;
     };
-    this.#invalidateIndexes();
     const written = candidate.record as Record<string | symbol, unknown>;
     written[RECORD_SHEET_KEY] = this.#name;
     written[RECORD_PATH_KEY] = outcome.path;
+    if (prevArg !== undefined) this.#noteIndexWrite(prevArg, undefined);
+    this.#noteIndexWrite(outcome.path, written as T);
     return {
       blob: makeBlobHandle(this.#gitDir, outcome.blobHash, '100644'),
       path: outcome.path,
@@ -2805,18 +2890,19 @@ export class Sheet<T extends RecordLike = RecordLike> {
   /**
    * Pre-write unique-index check — throws `IndexError(index_unique_conflict)`
    * before staging any bytes (specs/behaviors/indexing.md) so the tree is never
-   * left contradicting a unique constraint.
+   * left contradicting a unique constraint. A record that moves from
+   * `previousPath` does not conflict with itself.
    */
-  #uniqueIndexPrecheck(normalized: RecordLike, recordPath: string): void {
+  #uniqueIndexPrecheck(normalized: RecordLike, recordPath: string, previousPath: string | undefined): void {
     for (const state of this.#indexes.values()) {
-      if (!state.built || !state.unique) continue;
+      if (!state.enforced) continue;
       const rawKey = state.keyFn(normalized as T);
       if (rawKey === undefined || rawKey === null) continue;
       const key = String(rawKey);
       const owner = state.uniqueMap.get(key);
       if (!owner) continue;
       const ownerPath = (owner as Record<symbol, unknown>)[RECORD_PATH_KEY];
-      if (typeof ownerPath === 'string' && ownerPath !== recordPath) {
+      if (typeof ownerPath === 'string' && ownerPath !== recordPath && ownerPath !== previousPath) {
         throw new IndexError(
           'index_unique_conflict',
           `unique index "${state.name}" on sheet "${this.#name}": key ${JSON.stringify(key)} is already used by ${ownerPath}`,
@@ -2835,7 +2921,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   async willChange(record: T, opts: UpsertOptions = {}): Promise<WillChangeResult> {
     const prepared = await this.#willChangeHost(record, opts);
     const core = await this.#withCoreTx((coreTx) => this.#willChangeCore(coreTx, prepared));
-    return this.#willChangeFinish(core);
+    await this.#refreshEnforcedIndexes(this.#readRef);
+    return this.#willChangeFinish(core, prepared.prevArg);
   }
 
   /**
@@ -2903,11 +2990,12 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
 
     // Phase 3 (host): unique-index pre-check + result shape.
+    await this.#refreshEnforcedIndexes(this.#readRef);
     for (let i = 0; i < records.length; i++) {
       const c = core[i];
       if (c === undefined) continue;
       try {
-        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c) };
+        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c, prepared[i]!.prevArg) };
       } catch (error) {
         reject(i, error);
       }
@@ -2961,8 +3049,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /** `willChange`'s host-side step after the core: unique-index pre-check + result. */
-  #willChangeFinish({ candidate, wc }: WillChangeCore): WillChangeResult {
-    this.#uniqueIndexPrecheck(candidate.record, candidate.path);
+  #willChangeFinish({ candidate, wc }: WillChangeCore, previousPath: string | undefined): WillChangeResult {
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, previousPath);
 
     const out: WillChangeResult = { changed: wc.changed, path: wc.path, nextText: wc.nextText };
     if (wc.currentBlobHash !== null) {
@@ -3009,56 +3097,144 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // The core deletes the record file and cascade-deletes its attachment dir;
     // a missing record throws NotFoundError(record_not_found).
     callCore(() => this.#transaction!.coreTx.delete(this.#name, recordPath));
-    this.#invalidateIndexes();
+    this.#noteIndexWrite(recordPath, undefined);
   }
 
-  #invalidateIndexes(): void {
+  /**
+   * Keep this tx-bound sheet's unique indexes in step with a write it staged:
+   * `path` now holds `record`, or nothing. (A tx-bound `findByIndex` reads the
+   * tree again each time, so only the pre-write check needs this.)
+   */
+  #noteIndexWrite(path: string, record: T | undefined): void {
     for (const state of this.#indexes.values()) {
-      state.built = false;
+      if (!state.enforced) continue;
+      const oldKey = state.keyByPath.get(path);
+      if (oldKey !== undefined) {
+        state.uniqueMap.delete(oldKey);
+        state.keyByPath.delete(path);
+      }
+      const rawKey = record === undefined ? undefined : state.keyFn(record);
+      if (rawKey === undefined || rawKey === null) continue;
+      state.uniqueMap.set(String(rawKey), record as T);
+      state.keyByPath.set(path, String(rawKey));
     }
   }
 
   async #ensureIndexBuilt(state: IndexState<T>): Promise<void> {
     // Non-tx reads resolve against the stable open snapshot, so the index can be
     // cached by it; a tx-bound sheet's tree mutates, so rebuild each time.
-    const currentHash: string | null =
-      this.#transaction !== undefined ? null : this.#readRef ?? null;
-    if (state.built && currentHash !== null && state.treeHashAtBuild === currentHash) return;
+    const tree: string | null = this.#transaction !== undefined ? null : this.#readRef ?? null;
+    if (state.built && tree !== null && state.treeHashAtBuild === tree) return;
+
+    const conflict = await this.#buildIndex(state, tree);
+    if (conflict !== undefined) throw conflict;
+    state.enforced = state.unique;
+  }
+
+  /**
+   * Bring every unique index that has been built up to `tree` for a pre-write
+   * check. A duplicate the tree already holds does not throw here: it must not
+   * block the write that repairs it. A no-op on a tx-bound sheet, whose
+   * indexes follow its own writes, and when nothing was built.
+   */
+  async #refreshEnforcedIndexes(tree: string | undefined): Promise<void> {
+    if (this.#transaction !== undefined || tree === undefined) return;
+    for (const state of this.#indexes.values()) {
+      if (state.enforced && state.treeHashAtBuild !== tree) await this.#buildIndex(state, tree);
+    }
+  }
+
+  /** Fill the index's maps for `tree` (`null`: this transaction's tree); the first unique conflict, if any. */
+  async #buildIndex(state: IndexState<T>, tree: string | null): Promise<IndexError | undefined> {
+    const entries =
+      (tree === null ? undefined : await this.#partitionIndexEntries(state, tree)) ?? (await this.#scanIndexEntries(state));
 
     state.uniqueMap.clear();
+    state.keyByPath.clear();
     state.multiMap.clear();
-    // Index builds always use body-less reads. Indexing by body content is
-    // not a supported use case; consumers needing the body should call
-    // sheet.loadBody(record) after findByIndex returns.
-    // @see specs/behaviors/content-types.md#lazy-body-loading
-    for await (const record of this.query({}, { withBody: false })) {
-      const rawKey = state.keyFn(record);
-      if (rawKey === undefined || rawKey === null) continue;
-      const key = String(rawKey);
-      if (state.unique) {
-        const existing = state.uniqueMap.get(key);
-        if (existing) {
-          const a = (existing as Record<symbol, unknown>)[RECORD_PATH_KEY];
-          const b = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
-          const paths = [a, b].filter((p): p is string => typeof p === 'string');
-          throw new IndexError(
-            'index_unique_conflict',
-            `index "${state.name}" on sheet "${this.#name}": key ${JSON.stringify(key)} appears in multiple records`,
-            paths.length > 0 ? { conflictingPaths: paths } : undefined,
-          );
-        }
+    let conflict: IndexError | undefined;
+    for (const [key, record] of entries) {
+      if (!state.unique) {
+        const records = state.multiMap.get(key);
+        if (records === undefined) state.multiMap.set(key, [record]);
+        else records.push(record);
+        continue;
+      }
+      const path = recordPathOf(record);
+      const owner = state.uniqueMap.get(key);
+      if (owner === undefined) {
         state.uniqueMap.set(key, record);
-      } else {
-        let arr = state.multiMap.get(key);
-        if (!arr) {
-          arr = [];
-          state.multiMap.set(key, arr);
-        }
-        arr.push(record);
+        if (path !== undefined) state.keyByPath.set(path, key);
+      } else if (conflict === undefined) {
+        const paths = [recordPathOf(owner), path].filter((p): p is string => p !== undefined);
+        conflict = new IndexError(
+          'index_unique_conflict',
+          `index "${state.name}" on sheet "${this.#name}": key ${JSON.stringify(key)} appears in multiple records`,
+          paths.length > 0 ? { conflictingPaths: paths } : undefined,
+        );
       }
     }
-    state.treeHashAtBuild = currentHash;
-    state.built = true;
+    state.treeHashAtBuild = tree;
+    state.built = conflict === undefined;
+    return conflict;
+  }
+
+  // Index builds always use body-less reads. Indexing by body content is
+  // not a supported use case; consumers needing the body should call
+  // sheet.loadBody(record) after findByIndex returns.
+  // @see specs/behaviors/content-types.md#lazy-body-loading
+
+  /** Every record's index entry, from a full read of the sheet. */
+  async #scanIndexEntries(state: IndexState<T>): Promise<Array<IndexEntry<T>>> {
+    const entries: Array<IndexEntry<T>> = [];
+    for await (const record of this.query({}, { withBody: false })) {
+      const key = state.keyFn(record);
+      if (key !== undefined && key !== null) entries.push([String(key), record]);
+    }
+    return entries;
+  }
+
+  /**
+   * Every record's index entry at `tree`, reading only the partitions whose
+   * tree id changed since the index last read them. `undefined` for a rollup
+   * sheet, which reads through its source and not from its own files.
+   */
+  async #partitionIndexEntries(state: IndexState<T>, tree: string): Promise<Array<IndexEntry<T>> | undefined> {
+    const config =
+      tree === this.#readRef ? await this.readConfig() : await loadConfig(this.#gitDir, tree, this.#configPath);
+    if (config.rollup !== undefined) return undefined;
+
+    const base = joinTreePath(this.#dataBase, this.#effectiveRoot(config));
+    const { extension } = this.#getFormat(config);
+    const body = config.format.body ?? null;
+    const title = config.format.title ?? null;
+    const layout = JSON.stringify([base, config.path, extension, body, title]);
+    const held: IndexState<T>['partitions'] = state.layout === layout ? state.partitions : new Map();
+    const known = Object.fromEntries([...held].map(([path, p]) => [path, p.hash]));
+
+    const read = callCore(() =>
+      addon.recordQueryPartitions(this.#gitDir, tree, base, config.path, known, extension, body, title),
+    );
+    const partitions: IndexState<T>['partitions'] = new Map();
+    const all: Array<IndexEntry<T>> = [];
+    for (const { path, hash, records } of read) {
+      let partition = held.get(path);
+      if (records !== undefined && records !== null) {
+        const entries: Array<IndexEntry<T>> = [];
+        for (const { path: recordPath, record } of records as Array<{ path: string; record: RecordLike }>) {
+          (record as Record<symbol, unknown>)[RECORD_SHEET_KEY] = this.#name;
+          (record as Record<symbol, unknown>)[RECORD_PATH_KEY] = recordPath;
+          const key = state.keyFn(record as T);
+          if (key !== undefined && key !== null) entries.push([String(key), record as T]);
+        }
+        partition = { hash, entries };
+      }
+      partitions.set(path, partition!);
+      for (const entry of partition!.entries) all.push(entry);
+    }
+    state.partitions = partitions;
+    state.layout = layout;
+    return all;
   }
 
   #readRecordFromText(

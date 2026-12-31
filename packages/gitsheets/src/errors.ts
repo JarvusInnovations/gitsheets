@@ -8,9 +8,11 @@ export interface ValidationIssue {
    * Which layer raised it: a per-write validation layer (`check` is a record
    * check, specs/behaviors/checks.md), the commit-time
    * reference pass, or a sheet's attachment policy
-   * (specs/behaviors/attachments.md "Attachment policy").
+   * (specs/behaviors/attachments.md "Attachment policy"). `unique` is a field
+   * declared unique (specs/behaviors/unique-fields.md), reported by
+   * `sheet.checkRecords()` only.
    */
-  readonly source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
+  readonly source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment' | 'unique';
   readonly schemaPath?: string;
   /** The failing schema keyword; the check's name when `source` is `'check'`. */
   readonly code?: string;
@@ -32,8 +34,10 @@ export interface ValidationIssue {
    * source (specs/behaviors/sources.md); absent for a local target.
    */
   readonly targetSource?: string;
-  /** Reference issues: the unresolved value, as a string. */
+  /** Reference issues: the unresolved value, as a string. A duplicate: the shared value. */
   readonly value?: string;
+  /** A duplicate in a unique field: the paths of every record that holds `value`. */
+  readonly records?: readonly string[];
 }
 
 const STATUS_BY_CODE = {

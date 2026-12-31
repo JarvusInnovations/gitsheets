@@ -126,6 +126,7 @@ export interface CoreValidationIssue {
   target?: string | null | undefined;
   targetSource?: string | null | undefined;
   value?: string | null | undefined;
+  records?: string[] | null | undefined;
 }
 
 /**
@@ -175,12 +176,13 @@ const ISSUE_SOURCES: ReadonlySet<string> = new Set<ValidationIssue['source']>([
   'standard-schema',
   'reference',
   'attachment',
+  'unique',
 ]);
 
 /**
  * Map a core `JsValidationIssue` onto the package `ValidationIssue`, keeping
- * every field the core set (`record`, `contract`, and a reference issue's
- * `sheet` / `target` / `value`).
+ * every field the core set (`record`, `contract`, a reference issue's
+ * `sheet` / `target` / `value`, and a duplicate's `value` / `records`).
  */
 export function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
   const out: ValidationIssue = {
@@ -188,7 +190,7 @@ export function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
     message: issue.message,
     source: ISSUE_SOURCES.has(issue.source) ? (issue.source as ValidationIssue['source']) : 'json-schema',
   };
-  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'targetSource', 'value'] as const) {
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'targetSource', 'value', 'records'] as const) {
     const v = issue[key];
     if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
   }

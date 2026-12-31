@@ -28,7 +28,7 @@ export type {
   ReferenceUsage,
 } from './repository.js';
 
-export { Sheet, RECORD_PATH_KEY, RECORD_SHEET_KEY } from './sheet.js';
+export { Sheet, RECORD_PATH_KEY, RECORD_SHEET_KEY, uniqueKey } from './sheet.js';
 export type {
   SheetConfig,
   SheetFieldConfig,
