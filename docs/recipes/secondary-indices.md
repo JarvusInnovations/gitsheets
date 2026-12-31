@@ -2,7 +2,7 @@
 
 The path template is gitsheets's primary index — it determines the dominant access path. Secondary indices give you cheap lookups in *other* directions ("find user by email," "all memberships for this person") without restructuring the tree.
 
-Indices are **in-memory only**. They build lazily on first lookup and invalidate on writes. No persistence, no extra files in your repo.
+Indices are **in-memory only**. They build lazily on first lookup and refresh when the sheet changes. No persistence, no extra files in your repo.
 
 ## When to use one
 
@@ -113,12 +113,14 @@ This is the right pattern for fields that only some records have (legacy IDs, ex
 
 Indices invalidate on:
 
-- `sheet.upsert(...)` / `sheet.delete(...)` against the same `Sheet` instance — synchronously, before the next lookup
-- The data tree's hash changing (someone else committed to the ref) — detected on next access, triggers a rebuild
+- `sheet.upsert(...)` / `sheet.delete(...)` against the same `Sheet` instance
+- The data tree's hash changing (another handle or process committed, and the sheet was refreshed)
 
-The first case is fine and cheap — gitsheets just clears the index's `built` flag; next `findByIndex` rebuilds.
+Either way the next lookup refreshes the index. A refresh reads only the **partitions** that changed: a partition is a directory of record files, everything in the path template before its last component. On `path = '${{ account }}/${{ id }}'` a write to one account re-reads that account. On `path = '${{ slug }}'` the sheet is one partition, so any change to it re-reads the sheet.
 
-The second case is also fine but more expensive — a full re-walk of the sheet. If your process makes many mutations and you don't want the rebuild churn, prefer a single long-lived `Sheet` instance (vs. opening a fresh one per request).
+The records in the partitions that did not change are kept, so prefer a single long-lived `Sheet` instance over opening a fresh one per request, and treat the records `findByIndex` returns as read-only.
+
+Inside a transaction, a `tx.sheet(...)` handle builds its indices with a full read of the sheet.
 
 ## Multiple indices per sheet
 
@@ -130,7 +132,7 @@ users.defineIndex('byTeam',                      (r) => r.team);
 users.defineIndex('byAccountLevel',              (r) => r.accountLevel);
 ```
 
-Each is independent — all rebuild together on a tree change, but a write to the same Sheet instance invalidates each cheaply.
+Each is independent, and refreshes on its own next lookup.
 
 ## Don't index on the body field
 
@@ -139,7 +141,9 @@ For the upcoming markdown-format sheets ([#158](https://github.com/JarvusInnovat
 ## Cost model
 
 - **Memory:** ~1 entry per record per index. For a sheet of 10,000 records, three indices ≈ 30k Map entries. Trivial.
-- **Build:** one walk of the sheet — same cost as `queryAll`. Pays once per ref-change.
+- **First build:** one read of the sheet, the same cost as a body-less `queryAll`.
+- **Refresh:** after the sheet changes, a walk of its directories plus a read of the partitions that changed. A commit that does not touch the sheet reads no record.
+- **A write through a handle with a built unique index:** a refresh first when the sheet has changed since the last one. With no unique index built, a write costs nothing extra.
 - **Lookup:** `Map.get` — constant time.
 
 For sheets with > ~100k records, consider whether to keep all records in a single sheet vs splitting by path template segment. Indices stay efficient at that scale, but `queryAll` (the build trigger) doesn't.
@@ -180,10 +184,33 @@ try {
 }
 ```
 
-So an index isn't just a read accelerator — it's also an enforced uniqueness constraint at write time.
+So an index isn't just a read accelerator — it's also an enforced uniqueness constraint at write time, for writes made **through the handle it is defined on**. Inside `repo.transact`, define it on the `tx.sheet(...)` handle you write with, and keep that handle: each `tx.sheet(...)` call returns a new one. Another process, a merge and plain git are not guarded.
+
+## Fields the sheet declares unique
+
+When uniqueness is a fact about the data and not one application's need, declare it in the sheet, and let the index enforce it:
+
+```toml
+# .gitsheets/users.toml
+[gitsheet.fields.legacyId]
+unique = true
+```
+
+```typescript
+import { uniqueKey } from 'gitsheets';
+
+const users = await repo.openSheet('users');
+await users.defineUniqueIndexes();   // builds 'unique:legacyId'
+
+await users.upsert({ slug: 'imposter', legacyId: 100 });   // IndexError if 100 is taken
+await users.findByIndex('unique:legacyId', uniqueKey(100));
+```
+
+`git sheet check users` finds the duplicates that no index stopped. The declaration compares exact values. To compare emails without case, define your own index, as above. See [Unique fields](../unique-fields.md).
 
 ## See also
 
 - [Concepts: Index](../concepts.md#index)
+- [Unique fields](../unique-fields.md)
 - [`specs/behaviors/indexing.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/indexing.md) — invalidation rules, conflict semantics
 - [`specs/api/sheet.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/sheet.md) — full Sheet API

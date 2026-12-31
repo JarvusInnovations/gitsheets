@@ -26,6 +26,7 @@ nav:
       - Validation: validation.md
       - Record checks: checks.md
       - Generated ids: generated-ids.md
+      - Unique fields: unique-fields.md
       - Contracts: contracts.md
       - References: references.md
       - Geometry and GeoJSON: geometry.md

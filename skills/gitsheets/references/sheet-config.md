@@ -183,7 +183,18 @@ message = 'lines must sum to zero'    # optional
 
 ## `[gitsheet.fields.<name>]`
 
-Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Three keys: `sort` (array order on write), `reference` (the field names records of another sheet, of one of several sheets, or of a sheet in a named source; checked at commit) and `generate` (fill an id on create).
+Per-field rules that are not record shape. Independent of `[gitsheet.schema]`. Four keys: `sort` (array order on write), `reference` (the field names records of another sheet, of one of several sheets, or of a sheet in a named source; checked at commit), `generate` (fill an id on create) and `unique` (no two records share a value).
+
+### `unique`
+
+```toml
+[gitsheet.fields.externalId]
+unique = true
+```
+
+- States a fact; **a plain write does not enforce it** and does no scan. `gitsheets check <sheet>` / `sheet.checkRecords()` reports duplicates; `await sheet.defineUniqueIndexes()` makes that handle refuse them.
+- Strings and integers only, exact and typed (`"5"` is not `5`). Absent fields are not counted. Top-level field, one tree.
+- Use it when the path holds more than the id: `path = '${{ account }}/${{ id }}'` lets one `id` sit under two accounts.
 
 ### `generate`
 

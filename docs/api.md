@@ -138,7 +138,7 @@ const store = await openStore(repo, {
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
 | `sheet.validateRecord(record)` | `Promise<T>` — run every validation layer the sheet has (schema, contracts, [checks](checks.md), its validator) without writing; throws `ValidationError` |
 | `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` — each record with its missing [generated ids](generated-ids.md) filled as a create would; writes nothing |
-| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` — every schema failure, failed [check](checks.md) and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing. `references: false` leaves references out |
+| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` — every schema failure, failed [check](checks.md) dangling [reference](references.md) and duplicate in a [unique field](unique-fields.md) among the sheet's records at its read tree; writes nothing. `references: false` leaves references out |
 | `sheet.follow(path, field)` | `Promise<FollowedReference[]>` — every reference the record holds in `field`, read through to its record: `{ path, target: { source, sheet, key }, record \| null, problem? }` |
 | `sheet.migrateReferences()` | `Promise<string[]>` — on a transaction-bound sheet, after writing its new config: rewrite the records whose references the [declaration change](references.md#widening-or-narrowing-a-declaration) left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` — the geometry its schema or contracts mark: `{ form: 'field', field, format? }` or `{ form: 'pair', latitude, longitude }` ([Geometry and GeoJSON](geometry.md)) |
@@ -207,6 +207,7 @@ Refusals are `ValidationError` with code `attachment_type_refused` (415), `attac
 | --- | --- |
 | `sheet.defineIndex(name, keyFn)` | Lazy index (build on first lookup) |
 | `sheet.defineIndex(name, { unique, eager }, keyFn)` | With opts; `eager: true` returns `Promise<void>` |
+| `sheet.defineUniqueIndexes()` | `Promise<string[]>` — define and build `unique:<field>` for every field declared [unique](unique-fields.md), so this handle refuses duplicates; look a value up with the exported `uniqueKey(value)` |
 | `sheet.findByIndex(name, key)` | `Promise<T \| T[] \| undefined>` |
 
 → [`specs/api/sheet.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/api/sheet.md) · [indexing recipe](recipes/secondary-indices.md)

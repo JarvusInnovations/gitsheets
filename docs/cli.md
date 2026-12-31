@@ -238,7 +238,7 @@ Validation failures abort with a clear message rather than re-opening the editor
 
 ### `gitsheets check <sheet> [file]`
 
-Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema, its [checks](checks.md) and its [references](references.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
+Without a file, check every **committed** record of the sheet (at `--ref` when given): its schema, its [checks](checks.md), its [references](references.md) and duplicates in its [unique fields](unique-fields.md). Writes nothing; prints `<record>: <field>: <message>` per issue and exits 22 when there are any.
 
 ```bash
 gitsheets check datasets

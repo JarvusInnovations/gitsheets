@@ -116,7 +116,7 @@ gitsheets-axi migrate-references <sheet> <config>  # change a declaration and re
 gitsheets-axi follow <sheet> <path> <f>  # read through a reference to its record
 gitsheets-axi usage <[source:]sheet>     # which target records are referenced, and how often
 gitsheets-axi check <sheet> <file>       # verify + optionally --fix
-gitsheets-axi check <sheet>              # every committed record: schema, checks + references
+gitsheets-axi check <sheet>              # every committed record: schema, checks, references, unique fields
 gitsheets-axi diff <sheet> [<src-ref>]   # TOON change summary
 gitsheets-axi normalize <sheet>          # bulk re-canonicalize
 gitsheets-axi init <sheet>               # commit a starter config

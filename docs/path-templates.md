@@ -34,6 +34,20 @@ path = "${{ publishedAt: YYYY/MM/DD }}/${{ slug }}"
 path = "${{ contentPath/** }}"
 ```
 
+## Choosing a partition
+
+Everything before the last component is a partition, and the whole path is the
+record's key. When a partition field changes, the record moves to a new path
+with its attachments, and its key changes. [References](references.md) to the
+old key no longer resolve until they are rewritten. Within one tree, do that in
+the commit that moves the record, or gitsheets refuses it.
+
+So choose a field that rarely changes. An editable date, such as a
+transaction's effective date, is fine when corrections are rare.
+
+If the last component alone should identify a record, as in
+`${{ account }}/${{ id }}`, declare it [unique](unique-fields.md).
+
 ## Date buckets
 
 A date-bucket reference partitions records by a date field — by day, month,

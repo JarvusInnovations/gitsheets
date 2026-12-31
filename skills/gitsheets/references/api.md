@@ -155,7 +155,7 @@ const all = await sheet.queryAll();
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
 | `sheet.validateRecord(record)` | `Promise<T>` | Every validation layer (schema, contracts, checks, validator), no write |
 | `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` | Fill missing generated ids as a create would, no write |
-| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` | Schema failures, failed checks and dangling references among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's own nearest reconciles |
+| `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` | Schema failures, failed checks, dangling references and duplicates in unique fields (`source: 'unique'`, with `value` and `records`) among the sheet's records; writes nothing. A sheet opened at an old `ref` checks against that commit's own nearest reconciles |
 | `sheet.follow(path, field)` | `Promise<FollowedReference[]>` | Read through every reference `field` holds: `{ path, target: { source, sheet, key }, record \| null, problem? }`; local and source references alike |
 | `sheet.migrateReferences()` | `Promise<string[]>` | Transaction-bound, after writing the new config: rewrite records a widened/narrowed declaration left in the old form; returns their paths |
 | `sheet.geometry()` | `Promise<GeometryDeclaration \| null>` | The geometry marked by `x-ogc-role` / `x-gitsheets-role`: `{ form: 'field', … }` or `{ form: 'pair', … }` |
@@ -267,7 +267,9 @@ const open = await sheet.findByIndex('byProjectStatus', 'p1:open');  // T[] (non
 
 - `keyFn` returns `undefined`/`null` → exclude from index
 - `eager: true` builds at definition time (returns Promise); `false` (default) builds lazily on first `findByIndex`
-- Indexes rebuild when the underlying tree hash changes
+- Indexes refresh when the underlying tree hash changes, reading only the partitions (directories of record files) that changed; treat returned records as read-only
+- A built unique index refuses conflicting writes **through its own handle** (`IndexError('index_unique_conflict')`). In `repo.transact`, define it on the `tx.sheet(...)` handle you write with
+- `await sheet.defineUniqueIndexes()` builds `unique:<field>` for each field declared `unique = true`; look up with `findByIndex('unique:id', uniqueKey(value))`
 - **For markdown sheets**: index builds always use body-less reads. A `keyFn` referencing `record.body` sees `undefined`. Don't index on body content; index on frontmatter fields. `findByIndex` returns body-less records — `sheet.loadBody(record)` to hydrate.
 
 ### Diff

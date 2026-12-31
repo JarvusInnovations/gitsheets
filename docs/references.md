@@ -191,7 +191,7 @@ In a `repo.transact` the error comes from the commit, after the handler returns.
 
 ## Checking existing data
 
-`sheet.checkRecords()` reports every schema failure and dangling reference among a sheet's committed records, writing nothing:
+`sheet.checkRecords()` reports every schema failure, dangling reference and [duplicate in a unique field](unique-fields.md) among a sheet's committed records, writing nothing:
 
 ```typescript
 const issues = await datasets.checkRecords();
