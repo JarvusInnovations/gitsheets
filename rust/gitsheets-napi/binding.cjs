@@ -169,6 +169,9 @@ module.exports = {
   // Query traversal + filtering (batch-first): the template prunes the walk and
   // the filter (equality / nested / `$pred` engine snippets) runs in the core.
   recordQuery: wrap(addon.recordQuery),
+  // The same records by partition, skipping the partitions the caller already
+  // holds (behaviors/indexing.md "Refreshing by partition").
+  recordQueryPartitions: wrap(addon.recordQueryPartitions),
   recordQueryCandidates: wrap(addon.recordQueryCandidates),
   // Ad-hoc aggregation (behaviors/aggregation.md): a malformed spec throws a
   // plain TypeError; a data-dependent failure an AggregationError.
