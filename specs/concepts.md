@@ -89,7 +89,11 @@ sheet.defineIndex('byEmail', { unique: true }, (record) => record.email.toLowerC
 const jane = await sheet.findByIndex('byEmail', 'jane@example.com');
 ```
 
-Indices are not persisted to the git repo. They live in process memory, invalidate on `upsert` / `delete` (same instance) or on out-of-band ref movement, and rebuild on demand. See [behaviors/indexing.md](behaviors/indexing.md).
+Indices are not persisted to the git repo. They live in process memory, invalidate on `upsert` / `delete` (same instance) or on out-of-band ref movement, and refresh on demand. See [behaviors/indexing.md](behaviors/indexing.md).
+
+## Unique field
+
+A field no two records of a sheet may share a value in: `[gitsheet.fields.id] unique = true`. The sheet states the fact; the whole-sheet check verifies it, and an application's built unique index enforces it. A plain write does not. See [behaviors/unique-fields.md](behaviors/unique-fields.md).
 
 ## Rollup sheet
 

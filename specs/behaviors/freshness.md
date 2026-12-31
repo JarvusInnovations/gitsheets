@@ -51,9 +51,9 @@ downstream of it:
   visible without re-opening the sheet.
 - **Indexes** — every index build is invalidated by the snapshot-hash
   comparison and lazily rebuilt on its next `findByIndex` (the "out-of-band
-  ref movement" path in [indexing.md](indexing.md#invalidation)). Note the
-  cost: a rebuild is a full body-less scan of the sheet, per index, per
-  rebind that actually changed the tree.
+  ref movement" path in [indexing.md](indexing.md#invalidation)). The cost,
+  per index and per rebind that changed the tree, is a body-less read of the
+  [partitions that changed](indexing.md#refreshing-by-partition).
 
 ### Rebind semantics
 

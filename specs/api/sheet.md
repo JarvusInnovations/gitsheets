@@ -107,9 +107,9 @@ The record is taken as given: [generated ids](../behaviors/generated-ids.md) are
 
 ### `sheet.checkRecords(opts?)`
 
-Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), each record the schema passes is run through the sheet's effective [checks](../behaviors/checks.md) (issues with `source: 'check'`), and every [reference](../behaviors/references.md) of every record is resolved against the same snapshot. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target`, `value`, and `targetSource` for a reference into a [source](../behaviors/sources.md) ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
+Returns `Promise<ValidationIssue[]>` — every problem with the records the sheet holds at its read snapshot (a transaction-bound sheet: the transaction's tree), without writing. Each record is validated against the sheet's effective JSON Schema (contracts included), each record the schema passes is run through the sheet's effective [checks](../behaviors/checks.md) (issues with `source: 'check'`), every [reference](../behaviors/references.md) of every record is resolved against the same snapshot, and each field declared [unique](../behaviors/unique-fields.md) is compared across the records. Each issue carries `record` (the record's path); reference issues carry `source: 'reference'` plus `sheet`, `target`, `value`, and `targetSource` for a reference into a [source](../behaviors/sources.md); a duplicate carries `source: 'unique'` plus `value` and `records`, the paths of every record that holds the value ([api/errors.md](errors.md#validationissue)). An empty array means the sheet is clean.
 
-`opts.references: false` (default `true`) leaves the references out, so nothing outside the sheet is read and no source history is needed. `contracts verify` uses it: a contract says nothing about references.
+`opts.references: false` (default `true`) leaves the references out, so nothing outside the sheet is read and no source history is needed. `contracts verify` uses it: a contract says nothing about references. Duplicates are still reported, since they need only the sheet.
 
 It never throws for a bad record: a record that fails to parse is an issue at path `[]` with `code: 'parse'`. It throws for a bad definition (`ConfigError`, `ContractError`) as opening the sheet would. The consumer validator (Standard Schema) does not run: the check covers what the repository itself declares. This is the adoption path for references on existing data ([behaviors/references.md § Whole-sheet check](../behaviors/references.md#whole-sheet-check)); it backs `check <sheet>` in both CLIs and `check_records` in Python.
 
@@ -340,6 +340,19 @@ See [behaviors/indexing.md](../behaviors/indexing.md) for build, invalidation, a
 
 Throws `IndexError` (`index_not_defined`) if `name` isn't declared on this sheet.
 Throws `IndexError` (`index_unique_conflict`) during a lazy build if uniqueness is violated.
+
+### `sheet.defineUniqueIndexes()`
+
+Defines and builds one unique index per field the sheet's config declares [unique](../behaviors/unique-fields.md), named `unique:<field>`. Returns `Promise<string[]>`, the names (empty when nothing is declared). From then on this handle refuses a write that would duplicate a value ([behaviors/indexing.md § What a unique index guards](../behaviors/indexing.md#what-a-unique-index-guards)).
+
+```typescript
+await transactions.defineUniqueIndexes();
+await transactions.findByIndex('unique:id', uniqueKey('tx-9'));
+```
+
+`uniqueKey(value: string | number | bigint): string` is exported by the package: the key such an index files a value under. It keeps the type, so `uniqueKey('5')` and `uniqueKey(5)` differ.
+
+Rejects with `IndexError` (`index_unique_conflict`) when the sheet already holds a duplicate.
 
 ## Attachments
 

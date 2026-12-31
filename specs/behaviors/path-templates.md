@@ -43,6 +43,17 @@ path = "${{ year }}/${{ status }}--${{ id }}"
 path = "${{ contentPath/** }}"
 ```
 
+## When a partition field changes
+
+A template with more than one component files records in **partitions**, one directory per value of the leading components. The record's path is its key, so a change to a partition field changes the key:
+
+- **The record moves.** An upsert of a loaded record, or a `patch`, writes the new path and removes the old one. Its attachments move with it. An upsert of a record that was not loaded writes a second file and leaves the first.
+- **References to the old key no longer resolve** until they are rewritten. A [reference](references.md) by key holds the whole path, partition included. Within one tree, rewrite them in the commit that moves the record: gitsheets refuses that commit with `reference_unresolved` while a record still holds the old key. For a record in a [source](sources.md), the move is a commit on the source's branch, and the references are rewritten in the reconcile that takes it in.
+
+So choose a partition field that rarely changes. An editable field is fine when edits are rare: a transaction's effective date is a good partition even though someone may correct one. A status that every record passes through is a poor one.
+
+When the last component alone should identify a record, declare it [unique](unique-fields.md). Why there is no key apart from the path: [decision 0002](../decisions/0002-facts-in-the-sheet-indexes-in-the-application.md).
+
 ## Date-bucket references
 
 A date-bucket reference partitions records by a date-typed field:
@@ -326,6 +337,8 @@ Templates are parsed once per template string. Re-parsing on every render would 
 
 - [api/sheet.md](../api/sheet.md)
 - [behaviors/attachments.md](attachments.md)
+- [behaviors/references.md](references.md)
+- [behaviors/unique-fields.md](unique-fields.md)
 - [principles.md](../principles.md)
 - [GitHub #105](https://github.com/JarvusInnovations/gitsheets/issues/105) — multi-variable component bug
 - [GitHub #14](https://github.com/JarvusInnovations/gitsheets/issues/14) — invalid character handling

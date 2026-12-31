@@ -59,7 +59,7 @@ try {
 | Class | Code | `status` | Meaning |
 | --- | --- | ---: | --- |
 | `ConfigError` | `config_missing` | 500 | `.gitsheets/<name>.toml` not found |
-| `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, a [check](../behaviors/checks.md#config-errors) or [`generate`](../behaviors/generated-ids.md#config-errors) declaration malformed, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
+| `ConfigError` | `config_invalid` | 500 | Sheet config TOML malformed or schema unparseable, a [check](../behaviors/checks.md#config-errors) [`generate`](../behaviors/generated-ids.md#config-errors) or [`unique`](../behaviors/unique-fields.md#declaration) declaration malformed, or a raw-JS sort comparator threw while normalizing (including a call the [deterministic realm](../rust-core.md#determinism-rule-for-definition-snippets) forbids) |
 | `ConfigError` | `geometry_undeclared` | 400 | GeoJSON was asked of a sheet whose effective schema declares no geometry ([behaviors/geometry.md](../behaviors/geometry.md#geojson)); raised before any record is read |
 | `ValidationError` | `validation_failed` | 422 | Record failed JSON Schema validation, a [record check](../behaviors/checks.md), or Standard Schema validation |
 | `ValidationError` | `reference_unresolved` | 422 | At commit: a written record holds a reference that names no record of the target sheet, or the transaction removed a target a record still references; also `repo.merge`, when the tree it would land does either relative to `ours`. `issues` lists each, with `source: 'reference'` ([behaviors/references.md](../behaviors/references.md)) |
@@ -81,7 +81,7 @@ try {
 | `TransactionError` | `reconcile_invalid` | 422 | A `reconcile` option that names an invalid or repeated source, reconciles with no first parent or to the first parent itself, names an undeclared source without a declarable ref, a declared ref that resolves to nothing, or a commit the declared ref does not reach; or a transaction or merge whose caller trailers include `Reconciled` ([behaviors/sources.md § Reconciling](../behaviors/sources.md#reconciling)) |
 | `TransactionError` | `id_generation_failed` | 409 | A create on a sheet with [generated ids](../behaviors/generated-ids.md#clashes) found no free path in 128 draws (a `microid` minute nearly used up), a filled record's path was taken before it was written, or the clock or randomness was unusable. Nothing is staged. For the first two, the same write succeeds later |
 | `TransactionError` | `sheet_derived` | 409 | A write to a rollup sheet — rollup records are regenerated from the source, never written by consumers ([behaviors/rollups.md](../behaviors/rollups.md)) |
-| `IndexError` | `index_unique_conflict` | 409 | Unique index would be violated |
+| `IndexError` | `index_unique_conflict` | 409 | A write would violate a built unique index, or a build found a key twice ([behaviors/indexing.md](../behaviors/indexing.md#unique-conflicts)); carries `conflictingPaths` |
 | `IndexError` | `index_not_defined` | 500 | `findByIndex` for an undeclared index |
 | `RefError` | `ref_not_found` | 404 | Resolution of a ref / commit-hash failed |
 | `RefError` | `not_an_ancestor` | 409 | Merge-like operation where src is not an ancestor of dst |
@@ -109,19 +109,20 @@ Before this release a malformed trailer threw `TransactionError` with code `comm
 interface ValidationIssue {
   path: string[];          // e.g., ['email']
   message: string;         // human-readable
-  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment' | 'unique';
   schemaPath?: string;     // JSON Schema pointer when source === 'json-schema'
-  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); the check's name for a check issue; 'reference' for a reference issue; the policy key ('types', 'maxSize', 'metadata', 'maxCount') for an attachment issue
+  code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); the check's name for a check issue; 'reference' for a reference issue; 'unique' for a unique-field issue; the policy key ('types', 'maxSize', 'metadata', 'maxCount') for an attachment issue
   contract?: string;       // contract name, when the failing schema branch, or check, is a declared contract's (behaviors/contracts.md)
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
   targetSource?: string;   // reference issues: the target's source (behaviors/sources.md), for a source-qualified reference
-  value?: string;          // reference issues: the unresolved value, as a string
+  value?: string;          // reference issues: the unresolved value, as a string; a duplicate: the shared value
+  records?: string[];      // a duplicate in a unique field: the paths of every record that holds `value` (behaviors/unique-fields.md)
 }
 ```
 
-The `source` field identifies which layer raised the issue: one of the three per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`. A check issue's `path` is `[]`: it is about the whole record ([behaviors/checks.md § Issues](../behaviors/checks.md#issues)).
+The `source` field identifies which layer raised the issue: one of the three per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)), or a field declared [unique](../behaviors/unique-fields.md#the-check), which only the whole-sheet check reports. An attachment issue's `path` is `[<attachment name>]`. A check issue's `path` is `[]`: it is about the whole record ([behaviors/checks.md § Issues](../behaviors/checks.md#issues)).
 
 ## Why typed errors
 

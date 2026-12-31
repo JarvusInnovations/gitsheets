@@ -146,8 +146,8 @@ an equal value. The match is exact (strings case-sensitive, no trimming, no
 Unicode normalization), and a string never equals an integer. A target record
 whose `field` is absent or not a string or integer is not identified by it. The
 reference is satisfied when **at least one** target record matches; gitsheets
-does not require the target field to be unique (declare a unique index, or a
-schema rule, where that matters).
+does not require the target field to be unique. Where that matters, declare the
+field [unique](unique-fields.md) in the target sheet.
 
 **Value shapes in the referring record (one target):**
 
@@ -434,8 +434,9 @@ scoped per prefix (per tenant) are deferred.
 
 `sheet.checkRecords()` ([api/sheet.md](../api/sheet.md#sheetcheckrecordsopts)) reads
 every record of the sheet at the sheet's snapshot and returns the issues: each
-record against the sheet's effective JSON Schema, and every reference of every
-record against the same snapshot. It writes nothing and never throws for a bad
+record against the sheet's effective JSON Schema, every reference of every
+record against the same snapshot, and the sheet's [unique
+fields](unique-fields.md) for duplicates. It writes nothing and never throws for a bad
 record. The schema is the one the sheet opened with, so its file `$ref`s resolve from
 the same tree ([validation.md § Schema files](validation.md#schema-files-ref-to-a-json-file)).
 This is how a project adopts references on existing data: declare

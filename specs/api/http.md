@@ -745,7 +745,7 @@ Merges an open submission into the target, as one slot of the write queue. An an
 
 0. **Records only.** A submission whose detail has any `outside` path is `409` `submission_outside_sheets`, naming the paths, and nothing moves. The API writes records and attachments only ([Not in scope](#not-in-scope)), and an accept through it is held to the same: a change to a sheet's config, its policy or anything else in the repository is merged by a person with git (or on GitHub), never by the review route.
 1. **Merge, dry run.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', commit: false, fastForward: false })` ([behaviors/merge.md](../behaviors/merge.md)). Any conflict is `409` `merge_conflict` carrying the merge's `conflicts` (path, kind, field), and nothing moves. The dry run also runs the library's [reference pass on merge](../behaviors/references.md#on-merge) and returns what it found in `issues`, relative to the target's tip.
-2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes (its `sheets`, from the tree) ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecordsopts)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value, and for a [check](../behaviors/checks.md) issue, whose path is always empty, by contract and check name). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
+2. **Check.** The dry run's `issues`, plus, on the merged tree, `checkRecords` for every sheet the submission changes (its `sheets`, from the tree) ([api/sheet.md § checkRecords](sheet.md#sheetcheckrecordsopts)), less the issues `checkRecords` already reports at the target's tip (compared by record, sheet, field path and value, and for a [check](../behaviors/checks.md) issue, whose path is always empty, by contract and check name; a duplicate in a [unique field](../behaviors/unique-fields.md) by sheet, field and value alone, so a submission is refused for a value it makes a duplicate and not for one the target already holds twice). Any issue left refuses the accept with `422`: `reference_unresolved` when any has `source: 'reference'`, otherwise `validation_failed`, with those issues. Issues the target already had do not block, as at commit ([behaviors/references.md § Principles](../behaviors/references.md#principles): refuse at the write that breaks it). `checkRecords` is needed beside the merge's own pass because a record-level merge does not re-run schema validation: a field merge of two valid records can produce an invalid one ([behaviors/merge.md § Details](../behaviors/merge.md#details)).
 3. **Commit.** `repo.merge({ theirs: <head>, ours: <target>, prefer: 'fail', fastForward: false, message, trailers, author, committer })`: a **merge commit** with parents `[target tip, submission head]`, also when the target has not moved since the submission's base ([behaviors/merge.md § Merge commits](../behaviors/merge.md#merge-commits)), with the [commit metadata](#commit-metadata) of an accept: the accepting actor as author, `Action: submission.accept`, the actor trailers and `Submission-Id`, the trailers in the ordered array form. Message default: `Accept submission <id>: <submission subject>`. A `message` given replaces the default whole, subject included, as a write's `message` does: the reviewer's words are the reviewer's. The submission stays identified without it, by the `Submission-Id` trailer and by the merge commit's second parent, the submission's head. The merge runs the reference pass again on what it lands, so a reference left dangling by a writer outside the API between the check and the merge is refused by the library (`422` `reference_unresolved`), and nothing moves.
 
 `200` with `{ "id", "status": "accepted", "commit": "<merge commit>", "target" }`. The submission's branch stays; its head is now reachable from the target, so it no longer lists as open.
@@ -872,15 +872,16 @@ An issue is the library's `ValidationIssue`, as JSON, plus `change`:
 interface ValidationIssue {
   path: string[];        // where in the record: JSON Pointer segments, every one a string
   message: string;       // human-readable; never parse it
-  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment' | 'unique';
   schemaPath?: string;   // json-schema: the failing keyword's location in the schema
-  code?: string;         // json-schema: the keyword ('required', 'type', …); the check's name; 'reference'; or the attachment policy key
+  code?: string;         // json-schema: the keyword ('required', 'type', …); the check's name; 'reference'; 'unique'; or the attachment policy key
   contract?: string;     // the declared contract whose branch or check failed
   sheet?: string;        // the sheet of the record the issue is about
   record?: string;       // that record's path
   target?: string;       // reference issues: the sheet referred to
   targetSource?: string; // reference issues: the target's source, for a reference into a named source
-  value?: string;        // reference issues: the unresolved value
+  value?: string;        // reference issues: the unresolved value; a duplicate: the shared value
+  records?: string[];    // a duplicate in a unique field: every record that holds it
   change?: number;       // a write's issues: the index in `changes` of the change it belongs to
 }
 ```
@@ -895,7 +896,7 @@ interface ValidationIssue {
 
 | Code | Status | From |
 | --- | ---: | --- |
-| `validation_failed` | 422 | a record fails its schema, a [check](../behaviors/checks.md) or a contract on write, or the accept check finds a new schema issue |
+| `validation_failed` | 422 | a record fails its schema, a [check](../behaviors/checks.md) or a contract on write, or the accept check finds a new schema issue or a new duplicate in a [unique field](../behaviors/unique-fields.md) |
 | `reference_unresolved` | 422 | the commit-time reference pass, or the accept check finds a new reference issue |
 | `record_not_found` | 404 | a read, patch or delete at a path with no record; a missing attachment |
 | `ref_not_found` | 404 | `?ref=` or `/v0/refs/{ref}` does not resolve; a read at an unborn target |

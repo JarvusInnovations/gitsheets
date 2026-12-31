@@ -11,6 +11,9 @@ Indices supplement the path template (the *primary* index, which determines reco
 - [api/sheet.md](../api/sheet.md) — `defineIndex`, `findByIndex`
 - [api/repository.md](../api/repository.md) — Sheet instances obtained via `repo.openSheet` and `repo.openSheets`
 - [api/store.md](../api/store.md) — Store-wrapped sheets get indices defined the same way
+- [behaviors/unique-fields.md](unique-fields.md) — a field the sheet declares unique, and `defineUniqueIndexes`
+
+An index is defined in the application, never in the sheet's config: it serves one way of reading, and another application's writes should not pay for it. Why: [decision 0002](../decisions/0002-facts-in-the-sheet-indexes-in-the-application.md).
 
 ## Declaration
 
@@ -72,11 +75,9 @@ sheet.defineIndex('byLegacyId', { unique: true, eager: true }, (r) => r.legacyId
 
 ### On `Sheet.upsert(record)` / `Sheet.delete(record)` (same instance)
 
-Indices update synchronously after the mutation succeeds. The record's old keys (computed from the *previous* on-disk state, when available) are removed from each index; the new keys are added.
+**A transaction-bound sheet.** `findByIndex` reads the transaction's tree again on each call, so it always sees what the transaction has staged. A built unique index is also kept in step with every upsert, delete and clear made through that handle, with no read of the sheet: the record's old key is removed and its new key added. The [pre-write check](#unique-conflicts) uses that.
 
-Without a pre-mutation read (e.g., a brand-new upsert), there's no old key to remove — straightforward addition.
-
-For updates where the record changed identity-fields (the key from `keyFn` differs from before), the old key is removed and the new key is added in one synchronous step.
+**A standing sheet.** Its write commits, and the commit rebinds the snapshot (below).
 
 ### On read-snapshot rebind (ref movement)
 
@@ -85,11 +86,25 @@ If the sheet's read snapshot is rebound — automatically after this repository'
 Next `findByIndex(name, ...)` call:
 
 1. Detects the dirty state (by comparing the current snapshot's tree hash against the hash captured at last build)
-2. Discards the existing index for that name
-3. Re-runs the build pipeline
-4. Serves the lookup
+2. [Refreshes](#refreshing-by-partition) the index for that name
+3. Serves the lookup
 
 Other indices on the same sheet don't rebuild until accessed.
+
+### Refreshing by partition
+
+A **partition** is a directory that holds record files directly: everything in the path template before its last component, date buckets included. For `${{ account }}/${{ created: YYYY/MM }}/${{ id }}` it is one account's month. For a template with one component, or one recursive component, the whole sheet is the only partition.
+
+A standing sheet's index remembers each partition's tree hash, and the key and record of each entry it got there. A refresh walks the directories, reads and parses only the partitions whose hash differs, drops those that are gone, and puts the index together again. The result is the same as a full build. So:
+
+- a commit that touches nothing in the sheet reads no record;
+- a commit to one partition reads that partition;
+- on a sheet with one partition, any change to the sheet reads all of it, as a first build does;
+- a change to the sheet's root, path template or format reads everything.
+
+`keyFn` runs only for the records read, so it must depend on the record alone. A record from a partition that did not change is the same object as before the refresh: treat the records `findByIndex` returns as read-only.
+
+The index of a transaction-bound sheet, and of a [rollup sheet](rollups.md), is always built by a full read.
 
 ### Across multiple `Sheet` instances
 
@@ -103,7 +118,17 @@ When `opts.unique: true`:
 
 - **Lazy build:** the conflict throws on first `findByIndex` call (or any `upsert`/`delete` that triggers a build). `IndexError` (`index_unique_conflict`) names both conflicting paths.
 - **Eager build:** the conflict throws from the `defineIndex` Promise.
-- **Mutation that would create a conflict:** `Sheet.upsert(record)` throws `IndexError` (`index_unique_conflict`) before writing to the tree. The mutation is aborted; the tree is unchanged. (This is the *only* index-related validation that affects writes — non-unique indices never block a write.)
+- **Mutation that would create a conflict:** `Sheet.upsert(record)` throws `IndexError` (`index_unique_conflict`) before writing to the tree. The mutation is aborted; the tree is unchanged. (This is the *only* index-related validation that affects writes — non-unique indices never block a write.) A record that moves to a new path does not conflict with its own old path. `willChange` runs the same check.
+
+### What a unique index guards
+
+A unique index guards writes made **through the handle it is defined on**, from its first successful build. A write with no built unique index does no scan.
+
+- **A standing sheet's own `upsert` and `patch`**, each of which commits by itself. Before each one the index is brought up to the commit the write lands on, so a record another process committed is seen too. The cost is a [refresh](#refreshing-by-partition): nothing when the sheet has not changed since, else a read of the partitions that did.
+- **A transaction-bound sheet's `upsert` and `patch`**, when the index is defined and built on that `tx.sheet(name)` handle. That build is one full read of the sheet per transaction. Keep the handle: each `tx.sheet(name)` call returns a new one, with no indices.
+- **Not guarded:** a write inside `repo.transact` through a handle without the index, even when a standing sheet has one, and a standing sheet's write called inside `repo.transact`; another process; `repo.merge`; plain git. A field [declared unique](unique-fields.md) is verified by the whole-sheet check for these.
+
+When a duplicate is committed past the index, `findByIndex` throws `index_unique_conflict` until it is repaired. Writes are not blocked by it: only a write whose own key another record holds is refused, so the write that repairs the duplicate goes through.
 
 ## Memory + performance
 
@@ -137,4 +162,5 @@ There's no `findManyByIndex` for non-unique indices because `findByIndex` alread
 - [api/sheet.md](../api/sheet.md)
 - [api/errors.md](../api/errors.md)
 - [behaviors/path-templates.md](path-templates.md)
+- [behaviors/unique-fields.md](unique-fields.md)
 - [GitHub #134](https://github.com/JarvusInnovations/gitsheets/issues/134) — implementation issue

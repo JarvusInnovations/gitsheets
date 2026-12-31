@@ -200,7 +200,7 @@ Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or
 
 #### `check`
 
-`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) over every **committed** record of the sheet: schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>`.
+`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) over every **committed** record of the sheet: schema validity, [checks](../behaviors/checks.md), [references](../behaviors/references.md) and duplicates in [unique fields](../behaviors/unique-fields.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>`.
 
 `check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it with [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord) (effective schema and [checks](../behaviors/checks.md)), and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
 

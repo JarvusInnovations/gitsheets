@@ -48,6 +48,7 @@ specs/
 │   ├── validation.md
 │   ├── checks.md
 │   ├── generated-ids.md
+│   ├── unique-fields.md
 │   ├── normalization.md
 │   ├── transactions.md
 │   ├── freshness.md

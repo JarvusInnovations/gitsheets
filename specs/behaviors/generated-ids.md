@@ -77,7 +77,7 @@ The same error is raised when:
 - a record filled by `generateFields` finds its path taken when it is written
 - the clock is outside the range a `microid` can encode, or the system gives no randomness
 
-The check is on the **path**. A generated field the path does not use is not compared with other records; declare a [unique index](indexing.md) if it must be.
+The check is on the **path**. A generated field the path does not use is not compared with other records; declare it [unique](unique-fields.md) if no two may match.
 
 **Across branches a clash is a merge conflict**, never an overwrite. Two branches that each created a record at the same path are an add/add conflict on that path in plain `git merge`. In [`repo.merge`](merge.md#the-merge) both sides are field-merged against an empty base, so every field they hold with different values is a conflict and nothing is written under the default policy. (Two records that disagree on no field they share merge into one record holding the fields of both, as any two added records do.) Use `ulid` where branches create records independently and at volume.
 

@@ -186,10 +186,10 @@ Honors the same transaction flags as `upsert`.
 
 With a file: verify a record file in the working tree is parseable, valid, and in canonical form. Valid means [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord): the sheet's effective schema, contracts included, and its [checks](../behaviors/checks.md). Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
 
-Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md), [references](../behaviors/references.md) and duplicates in [unique fields](../behaviors/unique-fields.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>` (a duplicate is one line, under its first record, and its message names them all), and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
 
 ```bash
-git sheet check datasets                          # every committed dataset: schema + checks + references
+git sheet check datasets                          # every committed dataset: schema, checks, references, unique fields
 ```
 
 ```bash
