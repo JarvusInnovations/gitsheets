@@ -13,7 +13,7 @@
       
       
       
-        <link rel="prev" href="../production-push-daemon/">
+        <link rel="prev" href="../mirrors-and-backloading/">
       
       
         <link rel="next" href="../markdown-cms/">
@@ -825,6 +825,8 @@
       
         
       
+        
+      
     
     
     
@@ -1000,6 +1002,34 @@
     
   
     Production push daemon
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mirrors-and-backloading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
   
 
     
@@ -1795,8 +1825,7 @@ git<span class="w"> </span>sheet<span class="w"> </span>query<span class="w"> </
 Plain <code>git submodule update --init</code> works too, but it checks the records out
 and leaves <code>HEAD</code> detached. On a detached <code>HEAD</code>, gitsheets advances <code>HEAD</code>
 itself, so the pointer still moves, but <code>sync</code>, <code>fetch</code>, and the push daemon
-need a branch and refuse until <code>HEAD</code> is on one. <code>git sheet submodule init
-data</code> puts it back on the <code>.gitmodules</code> branch, fast-forwarding the branch
+need a branch and refuse until <code>HEAD</code> is on one. <code>git sheet submodule init data</code> puts it back on the <code>.gitmodules</code> branch, fast-forwarding the branch
 over any writes made on the detached <code>HEAD</code> first. If the branch has moved on
 separately, it refuses and names both commits rather than drop either.</p>
 <div class="admonition warning">

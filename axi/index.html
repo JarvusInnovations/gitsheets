@@ -991,6 +991,8 @@
       
         
       
+        
+      
     
     
     
@@ -1163,6 +1165,34 @@
     
   
     Production push daemon
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/mirrors-and-backloading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
   
 
     
@@ -1680,8 +1710,7 @@ empty <code>GITSHEETS_SUBMODULE=</code> counts as unset, so the flag is the opt-
   (<code>--no-stage-pointer</code> turns it off; else <code>GITSHEETS_STAGE_POINTER</code>, else
   the superproject&rsquo;s <code>gitsheets.stagePointer</code>, else off).</li>
 <li><code>--at &lt;superproject-ref&gt;</code> (else <code>GITSHEETS_AT</code>) reads the data snapshot
-  that superproject ref pins (<code>gitsheets-axi query users --submodule data
-  --at v1.2.0</code>); writes are refused. It is a per-run pin, so it has no git
+  that superproject ref pins (<code>gitsheets-axi query users --submodule data --at v1.2.0</code>); writes are refused. It is a per-run pin, so it has no git
   config.</li>
 </ul>
 <p>A malformed global flag (<code>--branch</code> with no value, <code>--stage-pointer=yes</code>,
@@ -1723,8 +1752,7 @@ picked records. A clause on a markdown sheet&rsquo;s body field is a
 under <code>min</code>/<code>max</code>/<code>distinct</code> fails with <code>AGGREGATION_FAILED</code>.</p>
 <p><code>rollup &lt;sheet&gt; [--check] [--prefix p] [--message m]</code> maintains a
 <a href="../recipes/rollups/">rollup sheet</a>. Without <code>--check</code> it recomputes every
-stale or missing rollup record and deletes orphans in one commit (<code>result:
-no-op</code>, no commit, when everything is fresh), listing each partition as
+stale or missing rollup record and deletes orphans in one commit (<code>result: no-op</code>, no commit, when everything is fresh), listing each partition as
 <code>recomputed</code> or <code>deleted</code>. With <code>--check</code> it writes nothing and fails with
 <code>ROLLUP_STALE</code> (exit 1), naming each <code>stale</code> / <code>missing</code> / <code>orphaned</code>
 partition. A write to a rollup sheet fails with <code>SHEET_DERIVED</code>; a

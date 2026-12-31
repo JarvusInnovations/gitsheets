@@ -825,6 +825,8 @@
       
         
       
+        
+      
     
     
     
@@ -1124,6 +1126,34 @@
     
   
     Production push daemon
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mirrors-and-backloading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
   
 
     
@@ -1446,8 +1476,7 @@ partition the rollup rides on.</p>
 <li><code>postedAt</code> is the <strong>key field</strong>: the first day of the period, as a TOML
   local date. A plain-field partition (<code>${{ domain }}</code>) carries the field&rsquo;s
   value instead.</li>
-<li><code>sourceTree</code> and <code>configTree</code> are the stamp — <code>git rev-parse
-  HEAD:transactions/2026/03</code> and <code>git rev-parse HEAD:.gitsheets</code>. A record is
+<li><code>sourceTree</code> and <code>configTree</code> are the stamp — <code>git rev-parse HEAD:transactions/2026/03</code> and <code>git rev-parse HEAD:.gitsheets</code>. A record is
   fresh only while both match, so editing any sheet config makes reads
   recompute until the next gitsheets commit (which regenerates every rollup)
   or <code>git sheet rollup</code>.</li>

@@ -1,0 +1,1764 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A git-backed document store for low-volume, high-touch, human-scale data">
+      
+      
+        <meta name="author" content="Jarvus Innovations">
+      
+      
+      
+        <link rel="prev" href="../production-push-daemon/">
+      
+      
+        <link rel="next" href="../headless-data/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Mirrors and writing back - gitsheets</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="orange" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#mirroring-an-outside-system-and-writing-back-to-it" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="gitsheets" class="md-header__button md-logo" aria-label="gitsheets" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            gitsheets
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Mirrors and writing back
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/JarvusInnovations/gitsheets" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../quick-start/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Quick start
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../concepts/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Concepts
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../path-templates/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../typed-sheet-with-zod/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Recipes
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../migration-guide/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Migration guide
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="gitsheets" class="md-nav__button md-logo" aria-label="gitsheets" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    gitsheets
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/JarvusInnovations/gitsheets" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../path-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../generated-ids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated ids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../geometry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Geometry and GeoJSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../axi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gitsheets-axi (agent CLI)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Recipes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-sheet-with-zod/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed sheet with Zod
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../request-bound-transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Request-bound transactions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../secondary-indices/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secondary indices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rollups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rollups (stored aggregates)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../production-push-daemon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Production push daemon
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#three-kinds-of-branch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Three kinds of branch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mirror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The mirror
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The mirror">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#partition-by-facts-that-cannot-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Partition by facts that cannot change
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-outside-id-should-be-unique-across-the-sheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The outside id should be unique across the sheet
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#into-your-own-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Into your own records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#writing-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing back
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Writing back">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-cut-a-change-branch-from-the-mirror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Cut a change branch from the mirror
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-edit-in-the-mirrors-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Edit in the mirror&rsquo;s shape
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-compute-the-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Compute the plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-get-the-exact-commit-approved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Get the exact commit approved
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-apply-pull-again-and-close" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Apply, pull again, and close
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-change-that-starts-in-your-own-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A change that starts in your own records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-to-watch-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What to watch for
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../headless-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Headless data (records off the checked-out branch)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../markdown-cms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Markdown CMS pattern
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migrating-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrating a fields config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migration guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#three-kinds-of-branch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Three kinds of branch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mirror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The mirror
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The mirror">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#partition-by-facts-that-cannot-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Partition by facts that cannot change
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-outside-id-should-be-unique-across-the-sheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The outside id should be unique across the sheet
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#into-your-own-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Into your own records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#writing-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing back
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Writing back">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-cut-a-change-branch-from-the-mirror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Cut a change branch from the mirror
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-edit-in-the-mirrors-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Edit in the mirror&rsquo;s shape
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-compute-the-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Compute the plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-get-the-exact-commit-approved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Get the exact commit approved
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-apply-pull-again-and-close" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Apply, pull again, and close
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-change-that-starts-in-your-own-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A change that starts in your own records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-to-watch-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What to watch for
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/JarvusInnovations/gitsheets/edit/develop/docs/recipes/mirrors-and-backloading.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="mirroring-an-outside-system-and-writing-back-to-it">Mirroring an outside system, and writing back to it<a class="headerlink" href="#mirroring-an-outside-system-and-writing-back-to-it" title="Permanent link"> ¶</a></h1>
+<p>Many repositories hold data that also lives somewhere else: an accounting package, a bank, a time tracker, a CRM. This recipe is a pattern for keeping a faithful copy of such a system in the repository, turning it into your own records, and sending changes back to it. One branch serves all three jobs without the jobs getting in each other&rsquo;s way.</p>
+<p>It builds on <a href="../../references/">named sources and reconcile commits</a>. gitsheets provides those. The sync, plan and apply steps below are code you write for your system; gitsheets does not call any outside service.</p>
+<h2 id="three-kinds-of-branch">Three kinds of branch<a class="headerlink" href="#three-kinds-of-branch" title="Permanent link"> ¶</a></h2>
+<table>
+<thead>
+<tr>
+<th>Branch</th>
+<th>Holds</th>
+<th>Who writes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mirror/&lt;system&gt;</code></td>
+<td>Only what the outside system said, at each pull</td>
+<td>Your sync code, and nothing else</td>
+</tr>
+<tr>
+<td><code>change/&lt;system&gt;/&lt;name&gt;</code></td>
+<td>One proposed change to that system, in the mirror&rsquo;s own shape</td>
+<td>A person or an agent</td>
+</tr>
+<tr>
+<td>The working branch</td>
+<td>Your own records</td>
+<td>People and applications</td>
+</tr>
+</tbody>
+</table>
+<p>The rule that holds it together: <strong>the mirror is never a staging area.</strong> A proposed edit lives only on a change branch. The working branch reconciles from the mirror alone, so it can never take in a change that has not happened yet.</p>
+<h2 id="the-mirror">The mirror<a class="headerlink" href="#the-mirror" title="Permanent link"> ¶</a></h2>
+<p>A mirror is a gitsheets tree of its own, with its own <code>.gitsheets/</code> and no history shared with the working branch.</p>
+<ul>
+<li><strong>Keep it raw.</strong> One sheet per kind of record on the outside system&rsquo;s side, in that system&rsquo;s own shape. Generate each sheet&rsquo;s schema from the system&rsquo;s published one when there is one. Your own rules about what a record should look like belong on the working branch.</li>
+<li><strong>Write it directly.</strong> Have the sync write records into the mirror as it reads them. A dump to another format with a conversion step afterwards is a second thing to keep correct.</li>
+<li><strong>Only the sync writes.</strong> No hand edits and no clean-up commits. Its history is then a straight line of pulls, and a mistake is undone by the next pull.</li>
+<li><strong>One writer.</strong> Run the sync from one place. Two clones that both commit pulls will fork the branch.</li>
+<li><strong>Commit nothing when nothing changed.</strong> A pull that finds no difference should leave no commit.</li>
+</ul>
+<h3 id="partition-by-facts-that-cannot-change">Partition by facts that cannot change<a class="headerlink" href="#partition-by-facts-that-cannot-change" title="Permanent link"> ¶</a></h3>
+<p>A record&rsquo;s key is its path. A reference to the record stores that key, which is what lets gitsheets go straight to the file with no scan. So a partition taken from a field someone can edit upstream moves the record and breaks every reference to it.</p>
+<p>Partition only by facts the outside system fixes when it creates the record:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># mirror branch: .gitsheets/transactions.toml</span>
+<span class="k">[gitsheet]</span>
+<span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'transactions'</span>
+<span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'${{ account }}/${{ created: YYYY/MM }}/${{ id }}'</span>
+</code></pre></div>
+<ul>
+<li><strong>Use the creation time</strong>, not a business date. A posting date, a due date or a document date can be corrected later. The time the outside system created the record cannot.</li>
+<li><strong>Leave dates out of small lists.</strong> Vendors, customers and accounts go at <code>${{ id }}</code> alone.</li>
+<li><strong>A frozen archive may use any date.</strong> When a system has been retired and its mirror will never be pulled again, nothing can move.</li>
+</ul>
+<p>If a mirror must be repartitioned later, do it in one commit that moves the files, and rewrite the references to it in the reconcile that follows.</p>
+<h3 id="the-outside-id-should-be-unique-across-the-sheet">The outside id should be unique across the sheet<a class="headerlink" href="#the-outside-id-should-be-unique-across-the-sheet" title="Permanent link"> ¶</a></h3>
+<p>The path is unique. The outside system&rsquo;s id is not guaranteed to be: a faulty pull could file one id under two partitions. Have the sync check for that after each pull, and refuse to commit a pull that fails.</p>
+<h2 id="into-your-own-records">Into your own records<a class="headerlink" href="#into-your-own-records" title="Permanent link"> ¶</a></h2>
+<p>Declare the mirror as a source on the working branch, and bring each new mirror commit in with a reconcile:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># working branch: .gitsheets/sources/bank.toml</span>
+<span class="k">[source]</span>
+<span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"The bank's transactions, pulled daily"</span>
+<span class="n">ref</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"refs/heads/mirror/bank"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>sheet<span class="w"> </span>reconcile<span class="w"> </span>bank
+</code></pre></div>
+<p>The reconcile commit takes the mirror commit as an additional parent and carries a <code>Reconciled: bank=&lt;commit&gt;</code> trailer. Its tree is the working branch&rsquo;s own: no mirror file enters it. Put the record changes that the new mirror commit calls for in that same commit.</p>
+<p>Records on the working branch point at the mirror records they stand for with <a href="../../references/">references</a> that name the source:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># working branch: .gitsheets/payments.toml</span>
+<span class="k">[gitsheet.fields.origin]</span>
+<span class="n">reference</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">source</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s1">'bank'</span><span class="p">,</span><span class="w"> </span><span class="n">sheet</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s1">'transactions'</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<p><code>git sheet usage bank:transactions</code> then lists every mirror record that is referenced by none of your records, or by more than one. A sync uses that to prove it has accounted for everything it pulled.</p>
+<p><code>git log --first-parent</code> on the working branch shows your own line of work and the reconciles, without the mirror&rsquo;s pulls.</p>
+<h2 id="writing-back">Writing back<a class="headerlink" href="#writing-back" title="Permanent link"> ¶</a></h2>
+<p>A change to the outside system goes through five steps. None of them needs judgment at run time: one script can do all of it.</p>
+<h3 id="1-cut-a-change-branch-from-the-mirror">1. Cut a change branch from the mirror<a class="headerlink" href="#1-cut-a-change-branch-from-the-mirror" title="Permanent link"> ¶</a></h3>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>switch<span class="w"> </span>-c<span class="w"> </span>change/bank/fix-vendor-names<span class="w"> </span>mirror/bank
+</code></pre></div>
+<h3 id="2-edit-in-the-mirrors-shape">2. Edit in the mirror&rsquo;s shape<a class="headerlink" href="#2-edit-in-the-mirrors-shape" title="Permanent link"> ¶</a></h3>
+<p>Change fields on existing records. Add a new object as a record with a placeholder id, such as <code>new-vendor-a</code>, and let other records in the same change refer to it by that placeholder. Fields the outside system accepts but never returns may appear here and nowhere else.</p>
+<h3 id="3-compute-the-plan">3. Compute the plan<a class="headerlink" href="#3-compute-the-plan" title="Permanent link"> ¶</a></h3>
+<p>Do not write the plan down as a file. Compute it:</p>
+<ol>
+<li>Take the change branch&rsquo;s diff from its merge base with the mirror.</li>
+<li>Pull the outside system afresh, onto a scratch branch.</li>
+<li>Compare each changed field three ways: the base, the change, and what the system says now.</li>
+<li>If the system moved under any field the change touches, refuse the whole plan.</li>
+<li>Otherwise turn the diff into an ordered list of calls, and take a hash over that list.</li>
+</ol>
+<h3 id="4-get-the-exact-commit-approved">4. Get the exact commit approved<a class="headerlink" href="#4-get-the-exact-commit-approved" title="Permanent link"> ¶</a></h3>
+<p>Open a pull request from the change branch into the mirror. Title it so nobody merges it by hand. Show the list of calls and the hash. The approval that counts is a named person&rsquo;s review of that exact head commit.</p>
+<p>Run the apply where the write credential lives, started by that approval. A continuous integration job with the credential as a secret is a good fit. The person or agent who wrote the change never needs the credential.</p>
+<h3 id="5-apply-pull-again-and-close">5. Apply, pull again, and close<a class="headerlink" href="#5-apply-pull-again-and-close" title="Permanent link"> ¶</a></h3>
+<ol>
+<li>Pull, compute the plan again, and require the same hash.</li>
+<li>Send each call once. Stop at the first failure.</li>
+<li>Pull again.</li>
+<li>Sort every record that moved between the two pulls into three groups: <strong>planned</strong>, compared field by field with what was proposed; <strong>expected</strong>, the side effects the system always makes, such as its own ledger rows and balances; and <strong>review</strong>, anything else.</li>
+<li>Write one closing commit on the mirror.</li>
+</ol>
+<p>The closing commit is where the two jobs of the mirror meet:</p>
+<ul>
+<li><strong>Its tree is the second pull.</strong> What the outside system now says, never what you hoped it would say.</li>
+<li><strong>Its second parent is the change branch&rsquo;s head</strong>, and only when every call landed. The change&rsquo;s own files never enter the mirror&rsquo;s tree. The pull request then shows as merged.</li>
+<li><strong>Its trailers</strong> carry the plan&rsquo;s hash, who approved and who applied, how many calls were sent and how many failed, and each placeholder id with the real id it became.</li>
+</ul>
+<div class="highlight"><pre><span></span><code>Apply fix-vendor-names
+
+Sync-Plan: 9c1e0b7a4d2f6e83
+Sync-Sent: 12
+Sync-Failed: 0
+Sync-Review: 0
+Sync-Created: new-vendor-a=48213
+Approved-By: Sam Rivera &lt;sam@example.com&gt;
+</code></pre></div>
+<p>Make that commit with <code>git commit-tree</code>, or with a transaction that names the change head as an additional parent.</p>
+<p><strong>Predict nothing.</strong> It is tempting to work out in advance what side effects a write will have, and to write them into the mirror. Pulling again and classifying what moved is simpler, and it is right by construction.</p>
+<p><strong>A change that lands only in part</strong> gets a closing commit with no second parent, and its pull request stays open. Compute the next plan afresh. It will have a new hash and need a new approval.</p>
+<p><strong>Never send the same thing twice.</strong> Give each object you create a key of your own, stored on the outside system in a memo or a custom field, and have the mirror read it back. Before creating, look for the key.</p>
+<h2 id="a-change-that-starts-in-your-own-records">A change that starts in your own records<a class="headerlink" href="#a-change-that-starts-in-your-own-records" title="Permanent link"> ¶</a></h2>
+<p>Often the change begins on the working branch: someone creates an invoice there, and it has to exist in the accounting package too. Map that record back into the mirror&rsquo;s shape and build the change branch from it. The rest is the same five steps.</p>
+<p>After the apply and the next reconcile, fill in the record&rsquo;s reference to the mirror from the placeholder map in the closing commit. The record&rsquo;s own id never changes.</p>
+<p>The commit graph then tells the whole story. The working branch&rsquo;s reconcile has the mirror&rsquo;s closing commit as a parent, and that commit has the change as a parent. From any record you can walk back to the approved change that produced it.</p>
+<h2 id="what-to-watch-for">What to watch for<a class="headerlink" href="#what-to-watch-for" title="Permanent link"> ¶</a></h2>
+<ul>
+<li><strong>Push the mirror before cutting a change branch.</strong> A change cut from a mirror that is behind will be refused at plan time, because the outside system will look as if it moved.</li>
+<li><strong>Take a lock</strong> if a scheduled sync and an apply can run at the same moment.</li>
+<li><strong>Protect the mirror branch</strong> from force pushes and deletion. A rewritten mirror can no longer be reconciled: gitsheets refuses to merge two branches that stood at different versions of it.</li>
+<li><strong>Do not sync a reconciling branch by replay.</strong> A replay follows first parents only and would drop the link to the mirror. Push the branch or merge it.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Apache-2.0 — Jarvus Innovations
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://unpkg.com/mermaid@8.5.0/dist/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>

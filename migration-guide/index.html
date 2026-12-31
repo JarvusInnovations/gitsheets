@@ -821,6 +821,8 @@
       
         
       
+        
+      
     
     
     
@@ -993,6 +995,34 @@
     
   
     Production push daemon
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/mirrors-and-backloading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mirrors and writing back
   
 
     
@@ -2465,8 +2495,7 @@ it to a record — is the built-in blob primitive plus the attachment API:</p>
 <p>TOML has no <code>null</code>, so a cleared optional field and a never-set field are the
 same on-disk state: an absent key. 1.x (<code>@iarna/toml</code>) enforced this by
 silently dropping null-valued keys at serialize time. <strong>The initial 2.x
-releases instead threw on marshal</strong> (<code>cannot marshal JS value of type
-Null/Undefined to a TOML value</code>) — breaking the standard consumer pattern of
+releases instead threw on marshal</strong> (<code>cannot marshal JS value of type Null/Undefined to a TOML value</code>) — breaking the standard consumer pattern of
 <code>.nullable().optional()</code> schemas with <code>?? null</code> normalization on write.</p>
 <p><strong>Fixed in this release</strong>: the 1.x drop semantics are restored and now
 specced (<a href="https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/normalization.md#null--undefined-handling"><code>specs/behaviors/normalization.md</code></a>).
