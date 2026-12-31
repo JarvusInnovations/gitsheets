@@ -128,7 +128,9 @@ function actorFrom(trailers: ReadonlyArray<{ key: string; value: string }>): Act
 function issueKey(i: ValidationIssue, sheet: string): string {
   // A check issue's path is always empty: its contract and name tell it apart.
   const check = i.source === 'check' ? [i.contract ?? '', i.code ?? ''] : [];
-  return [i.record ?? '', i.sheet ?? sheet, i.path.join('/'), i.value ?? '', ...check].join('\u0000');
+  // A duplicate is one issue per value: which record comes first is not part of it.
+  const record = i.source === 'unique' && i.records !== undefined ? '' : (i.record ?? '');
+  return [record, i.sheet ?? sheet, i.path.join('/'), i.value ?? '', ...check].join('\u0000');
 }
 
 export interface SubmissionStore {

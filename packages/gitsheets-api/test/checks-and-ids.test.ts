@@ -148,3 +148,29 @@ describe('generated ids over HTTP', () => {
     expect(await fx.git('show', `main:submission-ledger/${change.path}.toml`)).toContain(`id = "${change.path}"`);
   });
 });
+
+describe('unique fields over HTTP', () => {
+  it('a submission that makes a duplicate is refused at accept; one the target already holds does not block', async () => {
+    const config = (await fx.repo.readFile('.gitsheets/submission-ledger.toml'))!.toString();
+    await fx.repo.transact({ message: 'unique ref' }, async (tx) => {
+      tx.writeFile('.gitsheets/submission-ledger.toml', `${config}\n[gitsheet.fields.ref]\nunique = true\n`);
+    });
+    const entry = (id: string, ref: string) => ({ id, ref, debit: 1, credit: 1 });
+    await fx.repo.transact({ message: 'seed' }, async (tx) => {
+      for (const [id, ref] of [['a', 'r1'], ['b', 'r2'], ['c', 'r2']] as const) await tx.sheet('submission-ledger').upsert(entry(id, ref));
+    });
+    const submit = async (record: object) => json(await post('/v0/submissions', { changes: [upsert('submission-ledger', record)] })).submission.id as string;
+
+    const dup = await submit(entry('z', 'r1'));
+    const want = [expect.objectContaining({ source: 'unique', code: 'unique', path: ['ref'], value: 'r1', records: ['a', 'z'], sheet: 'submission-ledger' })];
+    expect(json(await get(`/v0/submissions/${dup}`)).check).toMatchObject({ ok: false, issues: want });
+    const refused = await post(`/v0/submissions/${dup}/accept`, {});
+    expect(refused.statusCode, refused.body).toBe(422);
+    expect(json(refused)).toMatchObject({ code: 'validation_failed', issues: want });
+
+    for (const record of [entry('d', 'r3'), entry('0', 'r2')]) {
+      const res = await post(`/v0/submissions/${await submit(record)}/accept`, {});
+      expect(res.statusCode, res.body).toBe(200);
+    }
+  });
+});

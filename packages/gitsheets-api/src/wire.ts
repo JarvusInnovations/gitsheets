@@ -259,7 +259,7 @@ export interface ValidationIssue {
   path: string[];
   /** Human-readable. Never parse it. */
   message: string;
-  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment';
+  source: 'json-schema' | 'check' | 'standard-schema' | 'reference' | 'attachment' | 'unique';
   /** `json-schema`: the failing keyword's location in the schema (`#/required`). */
   schemaPath?: string;
   /** `json-schema`: the keyword (`required`, `type`, …); `reference`; or the attachment policy key. */
@@ -274,8 +274,10 @@ export interface ValidationIssue {
   target?: string;
   /** Reference issues: the target's source, for a reference into a named source. */
   targetSource?: string;
-  /** Reference issues: the unresolved value, as a string. */
+  /** Reference issues: the unresolved value, as a string. A duplicate: the shared value. */
   value?: string;
+  /** A duplicate in a unique field: the paths of every record that holds `value`. */
+  records?: readonly string[];
   /** A write's issues: the index in `changes` of the change the issue belongs to. */
   change?: number;
 }
