@@ -920,6 +920,8 @@ async function runMigrateConfig(argv: MigrateConfigArgs): Promise<void> {
     if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
     // So is a generated id (behaviors/generated-ids.md).
     if (cfg['generate'] !== undefined) remainingField['generate'] = cfg['generate'];
+    // And a unique field (behaviors/unique-fields.md).
+    if (cfg['unique'] !== undefined) remainingField['unique'] = cfg['unique'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       process.stderr.write(
         `gitsheets: warning — ${name}.trueValues/falseValues moved out of validation (use a CSV-ingest helper)\n`,
@@ -1234,7 +1236,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
 
 /**
  * `gitsheets check <sheet>` (no file) — every committed record of the sheet
- * (at `--ref` when given) against its schema, checks and references, through
+ * (at `--ref` when given) against its schema, checks, references and unique fields, through
  * `sheet.checkRecords()`. One line per issue on stdout; exit 22 when any.
  * See specs/api/cli.md and specs/behaviors/references.md.
  */
@@ -1244,7 +1246,7 @@ async function runCheckSheet(name: string, sheet: Sheet): Promise<void> {
     process.stdout.write(`${i.record ?? '<sheet>'}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
   }
   if (issues.length > 0) {
-    const records = new Set(issues.map((i) => i.record)).size;
+    const records = new Set(issues.flatMap((i) => [...(i.records ?? [i.record])])).size;
     throw new ValidationError(
       'validation_failed',
       `check: ${issues.length} issue(s) in ${records} record(s) of ${name}`,

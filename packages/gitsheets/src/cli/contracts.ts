@@ -382,7 +382,8 @@ async function runContractsVerify(argv: VerifyArgs): Promise<void> {
     if (loadFailed) continue;
 
     // 2) every record validates against the effective schema and checks.
-    const issues = await sheet.checkRecords({ references: false });
+    // (A unique field is the sheet's own rule, not the contract's.)
+    const issues = (await sheet.checkRecords({ references: false })).filter((i) => i.source !== 'unique');
     if (streamIssues(sheetName, issues, 'contracts verify')) hardFailure = true;
 
     // 3) advisory: a closed local schema can silently reject conforming

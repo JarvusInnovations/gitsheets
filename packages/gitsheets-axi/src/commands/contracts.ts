@@ -251,7 +251,8 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
     // composed by the core exactly as a write composes them.
     let recordIssues;
     try {
-      recordIssues = await sheet.checkRecords({ references: false });
+      // (A unique field is the sheet's own rule, not the contract's.)
+      recordIssues = (await sheet.checkRecords({ references: false })).filter((i) => i.source !== 'unique');
     } catch (error) {
       throw translateError(error);
     }

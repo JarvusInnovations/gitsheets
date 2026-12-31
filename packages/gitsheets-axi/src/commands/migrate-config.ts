@@ -131,6 +131,8 @@ export async function migrateConfigCommand(
     if (cfg['reference'] !== undefined) remainingField['reference'] = cfg['reference'];
     // So is a generated id (behaviors/generated-ids.md).
     if (cfg['generate'] !== undefined) remainingField['generate'] = cfg['generate'];
+    // And a unique field (behaviors/unique-fields.md).
+    if (cfg['unique'] !== undefined) remainingField['unique'] = cfg['unique'];
     if (cfg['trueValues'] !== undefined || cfg['falseValues'] !== undefined) {
       warnings.push(`${name}.trueValues/falseValues dropped (moved to CSV ingest)`);
     }

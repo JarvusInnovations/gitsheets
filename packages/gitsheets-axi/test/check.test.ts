@@ -255,4 +255,27 @@ describe('check <sheet> (no file) — committed records, schema + references', (
     expect(stdout).toContain('VALIDATION_FAILED');
     expect(stdout).toContain('matches no orgs record (by title)');
   });
+
+  it('the whole-sheet check reports a duplicate in a unique field', async () => {
+    const fixture = await testRepo({ withInitialCommit: true });
+    handles.push(fixture);
+    const files: Record<string, string> = {
+      '.gitsheets/items.toml': "[gitsheet]\nroot = 'items'\npath = '${{ slug }}'\n\n[gitsheet.fields.code]\nunique = true\n",
+      'items/a.toml': 'code = 7\nslug = "a"\n',
+      'items/b.toml': 'code = 7\nslug = "b"\n',
+      'items/c.toml': 'code = "7"\nslug = "c"\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(join(fixture.path, path, '..'), { recursive: true });
+      await writeFile(join(fixture.path, path), text);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'seed');
+
+    const res = await runCli(['check', 'items'], fixture.path);
+    expect(res.exitCode).toBe(1);
+    expect(res.stdout).toContain('VALIDATION_FAILED');
+    expect(res.stdout).toContain('1 issue(s) in 2 of 3 record(s) of items');
+    expect(res.stdout).toContain('a: code: 7 is held by 2 records: a, b');
+  });
 });

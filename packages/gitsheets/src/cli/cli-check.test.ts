@@ -255,6 +255,28 @@ describe('CLI check <sheet> (no file) — committed records, schema + references
     expect(stderr).toContain('check: 1 issue(s) in 1 record(s) of datasets');
   });
 
+  it('reports a duplicate in a unique field, at the default branch and at --ref', async () => {
+    const fixture = await seedReferences();
+    await fixture.git('tag', 'before');
+    await writeFile(
+      join(fixture.path, '.gitsheets', 'orgs.toml'),
+      "[gitsheet]\nroot = 'orgs'\npath = '${{ slug }}'\n\n[gitsheet.fields.title]\nunique = true\n",
+    );
+    await writeFile(join(fixture.path, 'orgs', 'city2.toml'), 'slug = "city2"\ntitle = "City"\n');
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'duplicate');
+
+    let cap = captureStreams();
+    expect(await main(['--git-dir', fixture.gitDir, 'check', 'orgs'])).toBe(22);
+    const { stdout, stderr } = cap.restore();
+    expect(stdout).toBe('city: title: "City" is held by 2 records: city, city2\n');
+    expect(stderr).toContain('check: 1 issue(s) in 2 record(s) of orgs');
+
+    cap = captureStreams();
+    expect(await main(['--git-dir', fixture.gitDir, '--ref', 'before', 'check', 'orgs'])).toBe(0);
+    cap.restore();
+  });
+
   it('exits 0 with no output on a clean sheet', async () => {
     const fixture = await seedReferences();
     const cap = captureStreams();

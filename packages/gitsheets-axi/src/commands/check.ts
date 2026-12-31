@@ -15,7 +15,7 @@ flags[2]:
 examples:
   gitsheets-axi check users users/jane.toml
   gitsheets-axi check users users/jane.toml --fix
-  gitsheets-axi check datasets          # every committed record: schema + references
+  gitsheets-axi check datasets          # every committed record: schema, references, unique fields
 exit codes:
   0   File is canonical (or rewritten if --fix)
   1   Not canonical without --fix (NOT_CANONICAL), fails the sheet's schema
@@ -28,7 +28,8 @@ behavior:
   to land in canonical form; run without to verify pre-commit. References
   are not resolved for a file.
   With no file: checks every committed record of the sheet against its
-  schema and its references (sheet.checkRecords), writes nothing, and fails
+  schema and its references, and the sheet's unique fields for duplicates
+  (sheet.checkRecords), writes nothing, and fails
   with VALIDATION_FAILED listing every issue in help.
 `;
 
@@ -193,7 +194,7 @@ export async function checkCommand(
 
 /**
  * The whole-sheet check: every committed record against the schema, the
- * checks and its references (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
+ * checks and its references, and the unique fields (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
  */
 async function checkSheet(name: string, sheet: Sheet): Promise<string> {
   let issues;
@@ -207,7 +208,7 @@ async function checkSheet(name: string, sheet: Sheet): Promise<string> {
   if (issues.length === 0) {
     return renderObject({ result: 'ok', sheet: name, records: total });
   }
-  const records = new Set(issues.map((i) => i.record)).size;
+  const records = new Set(issues.flatMap((i) => [...(i.records ?? [i.record])])).size;
   throw new AxiError(
     `${issues.length} issue(s) in ${records} of ${total} record(s) of ${name}`,
     'VALIDATION_FAILED',
