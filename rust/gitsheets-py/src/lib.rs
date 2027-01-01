@@ -124,7 +124,9 @@ fn raise_core_error(py: Python<'_>, err: &gitsheets_core::Error) -> PyErr {
             let _ = d.set_item("code", issue.code.clone());
             let _ = d.set_item("contract", issue.contract.clone());
             let _ = d.set_item("record", issue.record.clone());
-            let _ = d.set_item("title", issue.title.clone());
+            if let Some(t) = &issue.title {
+                let _ = d.set_item("title", t);
+            }
             if let Some(r) = &issue.reference {
                 let _ = d.set_item("sheet", r.sheet.clone());
                 let _ = d.set_item("target", r.target.clone());
@@ -652,7 +654,9 @@ fn verify_sheet_contract<'py>(
                 id.set_item("code", issue.code)?;
                 id.set_item("contract", issue.contract)?;
                 id.set_item("record", issue.record)?;
-                id.set_item("title", issue.title)?;
+                if let Some(t) = issue.title {
+                    id.set_item("title", t)?;
+                }
                 issues.append(id)?;
             }
             d.set_item("issues", issues)?;
@@ -898,7 +902,9 @@ fn issue_to_py<'py>(
     d.set_item("code", issue.code)?;
     d.set_item("contract", issue.contract)?;
     d.set_item("record", issue.record)?;
-    d.set_item("title", issue.title)?;
+    if let Some(t) = issue.title {
+        d.set_item("title", t)?;
+    }
     if let Some(r) = issue.reference {
         d.set_item("sheet", r.sheet)?;
         d.set_item("target", r.target)?;
@@ -965,7 +971,9 @@ fn merge_sheets<'py>(
     for c in r.conflicts {
         let cd = PyDict::new(py);
         cd.set_item("path", c.path)?;
-        cd.set_item("title", c.title)?;
+        if let Some(t) = c.title {
+            cd.set_item("title", t)?;
+        }
         cd.set_item("kind", c.kind)?;
         cd.set_item("field", c.field)?;
         cd.set_item("ours", c.ours)?;
@@ -1586,23 +1594,7 @@ fn check_records<'py>(
         .map_err(|e| raise_core_error(py, &e))?;
     let out = PyList::empty(py);
     for issue in issues {
-        let d = PyDict::new(py);
-        d.set_item("path", issue.path)?;
-        d.set_item("message", issue.message)?;
-        d.set_item("source", issue.source.as_str())?;
-        d.set_item("schema_path", issue.schema_path)?;
-        d.set_item("code", issue.code)?;
-        d.set_item("contract", issue.contract)?;
-        d.set_item("record", issue.record)?;
-        if let Some(r) = issue.reference {
-            d.set_item("sheet", r.sheet)?;
-            d.set_item("target", r.target)?;
-            if let Some(src) = r.target_source {
-                d.set_item("target_source", src)?;
-            }
-            d.set_item("value", r.value)?;
-        }
-        out.append(d)?;
+        out.append(issue_to_py(py, issue)?)?;
     }
     Ok(out)
 }

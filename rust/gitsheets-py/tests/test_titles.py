@@ -11,12 +11,12 @@ STAFF = (
     "[gitsheet]\nroot = 'staff'\npath = '${{ slug }}'\n"
     "title = '${{ last.toUpperCase() }}, ${{ first }}'\n"
     "[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n"
-    "[gitsheet.schema.properties.phone]\ntype = 'string'\n"
+    "[gitsheet.schema.properties]\nfirst = {}\nlast = {}\nphone = { type = 'string' }\n"
 )
 FILES = {
     ".gitsheets/staff.toml": STAFF,
     "staff/ines.toml": 'first = "Ines"\nlast = "Hollowbrook"\nphone = 5\nslug = "ines"\n',
-    "staff/temp.toml": 'slug = "temp"\n',
+    "staff/temp.toml": 'phone = 6\nslug = "temp"\n',
     ".gitsheets/notes.toml": (
         "[gitsheet]\nroot = 'notes'\npath = '${{ slug }}'\n[gitsheet.format]\ntype = 'markdown'\nbody = 'body'\n"
     ),
@@ -49,5 +49,6 @@ def test_sheet_titles_gives_each_title_and_its_source(tree):
 
 
 def test_an_issue_carries_the_title_of_its_record(tree):
-    (issue,) = gitsheets.check_records(*tree, "staff")
-    assert (issue["record"], issue["title"]) == ("ines", "HOLLOWBROOK, Ines")
+    ines, temp = gitsheets.check_records(*tree, "staff")
+    assert (ines["record"], ines["title"]) == ("ines", "HOLLOWBROOK, Ines")
+    assert temp["record"] == "temp" and "title" not in temp

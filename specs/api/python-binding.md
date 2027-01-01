@@ -47,7 +47,7 @@ The 0.x releases are honestly scoped as a **transactional writer with parity-pro
 
 **Geometry** ([behaviors/geometry.md](../behaviors/geometry.md)) — the core reads the geometry marks (`x-` annotations, which change no validation result), so Python and Node open, refuse and validate the same sheets byte-identically. `sheet_geometry(git_dir, tree_ref, sheet, open_root='.', prefix='')` returns the sheet's effective geometry as a dict (`{"form": "field", "field", "format"?}` or `{"form": "pair", "latitude", "longitude"}`) or `None`, the module-level twin of Node's `sheet.geometry()`. The GeoJSON encoder is Node-only for now ([deferred.md](../deferred.md#geojson-in-the-python-binding)).
 
-**Titles** ([behaviors/titles.md](../behaviors/titles.md)) — `sheet_titles(git_dir, tree_ref, sheet, open_root='.', prefix='')` returns every record's title by key, `{key: {"title", "source"}}`, as Node's `sheet.titles()` does (each call reads the sheet; there is no standing index). Issue dicts carry `title` beside `record`, and `merge_sheets` conflicts carry `title`, `None` when the record has only its key.
+**Titles** ([behaviors/titles.md](../behaviors/titles.md)) — `sheet_titles(git_dir, tree_ref, sheet, open_root='.', prefix='')` returns every record's title by key, `{key: {"title", "source"}}`, as Node's `sheet.titles()` does (each call reads the sheet; there is no standing index). Issue dicts carry `title` beside `record`, and so do `merge_sheets` conflicts; the key is left out when the record has no title besides its key.
 
 **Ref, blob and merge primitives** — the rest of the exported batch surface, each a module-level function over a `git_dir`:
 
