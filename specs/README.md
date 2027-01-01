@@ -45,6 +45,7 @@ specs/
 │   └── python-binding.md
 ├── behaviors/            # Cross-cutting rules referenced from multiple APIs
 │   ├── path-templates.md
+│   ├── titles.md
 │   ├── validation.md
 │   ├── checks.md
 │   ├── generated-ids.md

@@ -21,6 +21,7 @@ Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and 
 - **[API reference](api.md)** — public exports + pointers into the per-symbol spec.
 - **[`gitsheets-axi`](axi.md)** — the agent-facing companion CLI (TOON output, idempotent mutations, session hooks).
 - **[Path templates](path-templates.md)** — syntax, recursive fields, query pruning, invalid-char handling.
+- **[Record titles](titles.md)** — what to call a record when showing it to a person, and titling one in a browser.
 - **[Validation](validation.md)** — JSON Schema in `.gitsheets/<sheet>.toml`, optional Standard Schema layering.
 - **[Record checks](checks.md)** — rules over the fields of one record that a JSON Schema cannot express.
 - **[Generated ids](generated-ids.md)** — a `ulid` or a short `microid` filled when a record is created.

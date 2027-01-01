@@ -9,6 +9,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./title": {
+      "types": "./dist/title/index.d.ts",
+      "browser": "./dist/title/index.js",
+      "node": "./dist/title/node.js",
+      "default": "./dist/title/index.js"
     }
   },
   "bin": {
@@ -50,6 +56,7 @@
   "devDependencies": {
     "@types/node": "^25.8.0",
     "@types/yargs": "^17.0.35",
+    "playwright-core": "^1.66.1",
     "tmp": "^0.2.5",
     "typescript": "^6.0.3",
     "vitest": "^4.1.11",

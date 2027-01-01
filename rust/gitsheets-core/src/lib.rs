@@ -43,6 +43,7 @@ pub mod sheet;
 pub mod source;
 pub mod store;
 pub mod sync;
+pub mod title;
 pub mod transaction;
 pub mod validation;
 pub mod value;
@@ -63,7 +64,7 @@ pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, Validati
 pub use generate::{GenerateKind, IdSource};
 pub use index::{MultiIndex, UniqueIndex};
 pub use merge::{merge_record_texts, merge_sheets, merge_values, MergeConflict, MergeOptions, MergeOutcome, MergeResult, Prefer, RecordMergeOutcome};
-pub use query::{matches as query_matches, query_candidate_paths, query_records, Filter, FilterPred};
+pub use query::{record_titles, TitleEntry, matches as query_matches, query_candidate_paths, query_records, Filter, FilterPred};
 pub use record::{
     list_tree, set_tag, TreeListEntry,
     write_blob, write_blob_at_dir, DeleteOutcome, RecordChange, RecordDiff, RecordStatus,
@@ -72,6 +73,7 @@ pub use record::{
 pub use sheet::{Sheet, SortPlan, StageOutcome, StoredAttachment, UpsertCandidate, WillChange};
 pub use sync::{is_ancestor, sync_branch, ConflictPolicy, SyncOptions, SyncOutcome, SyncResult};
 pub use transaction::{Author, Transaction, TransactionOptions, TransactionResult};
+pub use title::{opening_heading, Title, TitleSource, Titler};
 pub use value::{null_array_element_msg, null_value_msg, Datetime, DatetimeKind, Value};
 
 /// Identity over a batch of records — the minimal exercise of the value type
@@ -102,6 +104,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("pattern".into()),
                 contract: None,
                 record: None,
+                title: None,
                 reference: None,
             }],
         },
@@ -115,6 +118,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("reference".into()),
                 contract: None,
                 record: Some("zip-codes".into()),
+                title: None,
                 reference: Some(ReferenceIssue {
                     sheet: "datasets".into(),
                     target: "organizations".into(),
@@ -135,6 +139,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("types".into()),
                 contract: None,
                 record: Some("jane".into()),
+                title: None,
                 reference: None,
             };
             match code {
@@ -205,6 +210,7 @@ pub fn example_error(code: &str) -> Option<Error> {
                 code: Some("pattern".into()),
                 contract: Some("example.com/contracts/v1".into()),
                 record: Some("people/jane".into()),
+                title: None,
                 reference: None,
             }],
         },
@@ -280,3 +286,6 @@ mod geometry_tests;
 
 #[cfg(test)]
 mod checks_and_ids_tests;
+
+#[cfg(test)]
+mod title_tests;

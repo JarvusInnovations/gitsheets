@@ -23,6 +23,11 @@ export interface ValidationIssue {
    * issue, or `sheet.checkRecords()`.
    */
   readonly record?: string;
+  /**
+   * The title of `record`, when it has one besides its key
+   * (specs/behaviors/titles.md).
+   */
+  readonly title?: string;
   /** Reference issues: the referring sheet (specs/behaviors/references.md). */
   readonly sheet?: string;
   /** Reference issues: the target sheet. */

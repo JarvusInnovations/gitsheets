@@ -59,6 +59,9 @@ pub struct ValidationIssue {
     /// structural validation — see `specs/behaviors/contracts.md` "Consumer
     /// verification"). `None` for a single-record write-time issue.
     pub record: Option<String>,
+    /// The title of the record `record` names, when it says more than the key
+    /// (`specs/behaviors/titles.md`).
+    pub title: Option<String>,
     /// For a reference issue (`source == Reference`): the referring sheet,
     /// the target sheet, and the unresolved value. Surfaced flat on the
     /// bindings as `sheet` / `target` / `value`.
@@ -490,6 +493,21 @@ impl Error {
         }
     }
 
+    /// A refused attachment, its issues carrying the title of the record it was
+    /// for. The message does not: a title is data (`specs/behaviors/titles.md`).
+    pub(crate) fn with_record_title(mut self, title: &str) -> Self {
+        if let Error::AttachmentTypeRefused { issues, .. }
+        | Error::AttachmentTooLarge { issues, .. }
+        | Error::AttachmentMalformed { issues, .. }
+        | Error::AttachmentCountExceeded { issues, .. } = &mut self
+        {
+            for issue in issues {
+                issue.title = Some(title.to_string());
+            }
+        }
+        self
+    }
+
     /// Conflicting paths, present only for [`Error::IndexUniqueConflict`].
     pub fn conflicting_paths(&self) -> &[String] {
         match self {
@@ -677,6 +695,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: None,
                 record: None,
+                title: None,
                 reference: None,
             }],
         };
@@ -707,6 +726,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: Some("example.com/c/v1".into()),
                 record: Some("people/jane".into()),
+                title: None,
                 reference: None,
             }],
         };

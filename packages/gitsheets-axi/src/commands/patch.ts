@@ -8,6 +8,7 @@ import { readStdin } from '../util/stdin.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
 import { parseRecordsInput, recordLabel } from '../util/parse-records.js';
 import { materializeHints } from '../util/hints.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 import { renderDryRun, type InvalidRow } from './upsert.js';
 
 const PATH_KEY = Symbol.for('gitsheets-path');
@@ -15,7 +16,7 @@ type OnMissing = 'abort' | 'skip' | 'insert';
 
 export const PATCH_HELP = `usage: gitsheets-axi patch <sheet> <query-json> [--patch <json>] [--prefix p] [--message m]
        gitsheets-axi patch <sheet> [--data <json>] [--on-missing m] [--delete-missing] [--dry-run]   # bulk
-flags[7]:
+flags[8]:
   --patch <json>       Single mode: RFC 7396 partial. If omitted, reads stdin.
   --data <json>        Bulk mode: JSON array / NDJSON of combined records.
   --on-missing <m>     Bulk: what to do when a record's query matches nothing —
@@ -25,6 +26,7 @@ flags[7]:
   --dry-run            Bulk: preview {will-change, no-op, missing, invalid,
                        delete} — no commit.
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
   --message <m>        Commit message (default: "<sheet> patch <path>")
 examples:
   gitsheets-axi patch users '{"slug":"jane"}' --patch '{"name":"Jane O. Doe"}'
@@ -57,6 +59,7 @@ interface PatchFlags {
   onMissing: OnMissing;
   deleteMissing: boolean;
   dryRun: boolean;
+  title: boolean;
 }
 
 function parsePatchFlags(args: string[]): PatchFlags {
@@ -70,6 +73,7 @@ function parsePatchFlags(args: string[]): PatchFlags {
     onMissing: 'abort',
     deleteMissing: false,
     dryRun: false,
+    title: false,
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -99,6 +103,9 @@ function parsePatchFlags(args: string[]): PatchFlags {
         break;
       case '--dry-run':
         flags.dryRun = true;
+        break;
+      case '--title':
+        flags.title = true;
         break;
       case '--prefix':
         if (!next) throw new AxiError('--prefix expects a path', 'VALIDATION_ERROR');
@@ -235,6 +242,7 @@ async function singlePatch(
       result: 'committed',
       sheet: flags.sheet,
       path: result.value.path,
+      ...(flags.title ? { title: await titleFor(sheet, result.value.record, result.value.path) } : {}),
       hash: result.value.blob.hash,
       commit: result.commitHash,
     });

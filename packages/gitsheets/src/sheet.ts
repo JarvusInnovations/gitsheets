@@ -34,6 +34,7 @@ import {
 import { mergePatch } from './patch.js';
 import { Template, type RecordLike } from './path-template/index.js';
 import type { Repository } from './repository.js';
+import type { RecordTitle } from './title/types.js';
 import {
   EMPTY_TREE_HASH,
   makeBlobHandle,
@@ -101,6 +102,11 @@ export interface SheetFieldConfig {
 export interface SheetConfig {
   readonly root: string;
   readonly path: string;
+  /**
+   * `gitsheet.title`: what to call a record when showing it to a person, in
+   * `path`'s grammar. See specs/behaviors/titles.md.
+   */
+  readonly title?: string;
   readonly fields: Readonly<Record<string, SheetFieldConfig>>;
   /** JSON Schema for record validation; null if no [gitsheet.schema] block. */
   readonly schema: JSONSchema | null;
@@ -513,9 +519,12 @@ function parseConfigEntry(
       `${configPath}: missing [gitsheet] table`,
     );
   }
-  const { root = '.', path, fields } = gitsheet as RecordLike;
+  const { root = '.', path, title, fields } = gitsheet as RecordLike;
   if (typeof path !== 'string' || path.length === 0) {
     throw new ConfigError('config_invalid', `${configPath}: gitsheet.path must be a non-empty string`);
+  }
+  if (title !== undefined && (typeof title !== 'string' || title.length === 0)) {
+    throw new ConfigError('config_invalid', `${configPath}: gitsheet.title must be a non-empty string`);
   }
   if (typeof root !== 'string') {
     throw new ConfigError('config_invalid', `${configPath}: gitsheet.root must be a string`);
@@ -608,6 +617,7 @@ function parseConfigEntry(
   coreCheck();
 
   const config: SheetConfig = { root, path, fields: fieldsClean, schema, format };
+  if (title !== undefined) Object.assign(config, { title });
   const rollupRaw = (gitsheet as RecordLike)['rollup'];
   if (rollupRaw !== null && typeof rollupRaw === 'object' && typeof (rollupRaw as RecordLike)['from'] === 'string') {
     Object.assign(config, { rollup: { from: (rollupRaw as RecordLike)['from'] as string } });
@@ -1114,6 +1124,24 @@ function indexKeyOf<T extends RecordLike>(state: IndexState<T>, record: T): stri
   return key === undefined || key === null ? undefined : String(key);
 }
 
+// --- Titles ---
+
+type CompiledTitle = InstanceType<typeof addon.CompiledTitle>;
+
+/** A sheet's title index (specs/behaviors/titles.md "The title index"). */
+interface TitleIndex {
+  /** What the titles were made with: the config object is one per config blob. */
+  readonly config: SheetConfig;
+  /** The read tree listed; `null` for a transaction's, which moves. */
+  readonly tree: string | null;
+  readonly titles: ReadonlyMap<string, RecordTitle>;
+  /**
+   * The title each listed record blob's content gives, `null` when it gives
+   * none and the key stands in. Blobs that leave the sheet leave this map.
+   */
+  readonly byBlob: ReadonlyMap<string, RecordTitle | null>;
+}
+
 // --- Sheet class ---
 
 export interface SheetConstructorOptions<T extends RecordLike = RecordLike> {
@@ -1173,6 +1201,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   // The core sort plan compiled for this sheet's current config — its own
   // engine, never shared with another Sheet (or repository).
   #sortPlan: { config: SheetConfig; plan: CompiledSortPlan } | undefined;
+  #titler: { config: SheetConfig; compiled: CompiledTitle } | undefined;
+  #titleIndex: TitleIndex | undefined;
   #configPromise: Promise<SheetConfig> | undefined;
   /** Set by {@link verifyContract} on a successful `openSheet({ contract })`. */
   #contractVerification: ConformanceReport | undefined;
@@ -2006,6 +2036,111 @@ export class Sheet<T extends RecordLike = RecordLike> {
   async pathForRecord(record: T): Promise<string> {
     const config = await this.readConfig();
     return Template.fromString(config.path).render(record as RecordLike);
+  }
+
+  /**
+   * What to call `record` when showing it to a person, and which source said
+   * so: the sheet's `title` template, else the level-one heading a markdown
+   * body opens with, else the record's key. The record need not be stored. A
+   * markdown record read without its body has the body read when its title
+   * may depend on it. See specs/behaviors/titles.md.
+   */
+  async titleOf(record: T): Promise<RecordTitle> {
+    const config = await this.readConfig();
+    const key = recordPathOf(record);
+    const title = this.#titleSync(config, record as RecordLike, key);
+    const body = config.format.body;
+    if (title.source !== 'key' || body === undefined || key === undefined || body in record) return title;
+    // A file that cannot be read gives no heading; the key stands.
+    const whole = await this.get(key).catch(() => undefined);
+    return whole === undefined ? title : this.#titleSync(config, whole as RecordLike, key);
+  }
+
+  /**
+   * The fields the sheet's `title` template names, in template order; empty
+   * when it declares none. Inside an expression this is a scan for
+   * identifiers, which may list a word that is no field.
+   */
+  async titleFields(): Promise<string[]> {
+    return this.#compiledTitle(await this.readConfig()).fieldNames();
+  }
+
+  /**
+   * The title index: every record's title by key, in key order. Kept like the
+   * sheet's other indexes, in memory and for the tree it was read from; when
+   * the tree moves, only records whose bytes changed are read again.
+   * See specs/behaviors/titles.md "The title index".
+   */
+  async titles(): Promise<ReadonlyMap<string, RecordTitle>> {
+    // Taken before the await, with the config of this same tree.
+    const readRef = this.#readRef ?? EMPTY_TREE_HASH;
+    const tree = this.#transaction === undefined ? readRef : null;
+    const config = await this.readConfig();
+    const last = this.#titleIndex?.config === config ? this.#titleIndex : undefined;
+    if (last !== undefined && tree !== null && last.tree === tree) return last.titles;
+
+    const titles = new Map<string, RecordTitle>();
+    if (config.rollup !== undefined) {
+      // Read through the source: a record here may be no stored blob.
+      for await (const record of this.query()) {
+        const key = recordPathOf(record)!;
+        titles.set(key, this.#titleSync(config, record as RecordLike, key));
+      }
+      return titles;
+    }
+
+    const known = [...(last?.byBlob.keys() ?? [])];
+    const entries = callCore(() => {
+      if (this.#transaction !== undefined) {
+        this.#ensureCoreSheetOpened();
+        return this.#transaction.coreTx.titles(this.#name, known);
+      }
+      return addon.recordTitles(
+        this.#gitDir,
+        readRef,
+        joinTreePath(this.#dataBase, this.#effectiveRoot(config)),
+        config.path,
+        config.title ?? null,
+        this.#getFormat(config).extension,
+        config.format.body ?? null,
+        config.format.title ?? null,
+        known,
+      );
+    });
+    const byBlob = new Map<string, RecordTitle | null>();
+    for (const { path, blob, title } of entries) {
+      const made = (title as RecordTitle | null | undefined) ?? last?.byBlob.get(blob) ?? null;
+      const own = made === null || made.source === 'key' ? null : made;
+      byBlob.set(blob, own);
+      titles.set(path, own ?? { title: path, source: 'key' });
+    }
+    this.#titleIndex = { config, tree, titles, byBlob };
+    return titles;
+  }
+
+  #compiledTitle(config: SheetConfig): CompiledTitle {
+    if (this.#titler?.config !== config) {
+      this.#titler = {
+        config,
+        compiled: callCore(
+          () => new addon.CompiledTitle(config.path, config.title ?? null, config.format.body ?? null),
+        ),
+      };
+    }
+    return this.#titler.compiled;
+  }
+
+  #titleSync(config: SheetConfig, record: RecordLike, key: string | undefined): RecordTitle {
+    const compiled = this.#compiledTitle(config);
+    try {
+      return callCore(() => compiled.titleOf(record, key)) as RecordTitle;
+    } catch (err) {
+      if (err instanceof Error && !(err instanceof GitsheetsError)) {
+        // A value the core cannot marshal: no record can hold it.
+        throw new PathTemplateError('path_render_failed', `cannot title the record: ${err.message}`, { cause: err });
+      }
+      throw err;
+    }
   }
 
   /**

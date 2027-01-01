@@ -51,6 +51,7 @@ use holo_tree::{Context, Child, MutableTree, ObjectId};
 use crate::engine::{Engine, SnippetError, SnippetHandle};
 use crate::error::{Error, Result};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use crate::path_template::{
     datetime_instant, is_range_table, iso_instant, Bounds, QueryComponentPlan, Template,
@@ -59,6 +60,7 @@ use crate::path_template::{
 use crate::codec;
 use crate::config::FormatConfig;
 use crate::record::{base_arg, map_ht, read_blob_text, read_blob_value};
+use crate::title::{title_of, Title, TitleSource};
 use crate::value::Value;
 
 /// One field's filter predicate. The declarative cases ([`Equals`] /
@@ -474,6 +476,61 @@ fn query_records_with(
         if matches(filter, &record, engine)? {
             out.push((path, record));
         }
+    }
+    Ok(out)
+}
+
+/// One record of [`record_titles`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleEntry {
+    /// The record's key.
+    pub path: String,
+    /// The record blob's id: a title the content gives depends on nothing
+    /// else but the sheet config. Empty for a rollup record.
+    pub blob: String,
+    /// `None`: the blob was in `known`, so it was not read.
+    pub title: Option<Title>,
+}
+
+/// The title of every record under `base`, in sorted path order
+/// (`specs/behaviors/titles.md`). A blob in `known` is listed without being
+/// read, so a caller that keeps titles by blob id reads only what changed. A
+/// sheet whose content cannot give a title reads no record at all.
+#[allow(clippy::too_many_arguments)]
+pub fn record_titles(
+    ctx: &Context<'_>,
+    tree: &mut MutableTree,
+    base: &str,
+    template: &Template,
+    title: Option<&Template>,
+    format: &FormatConfig,
+    known: &HashSet<String>,
+    engine: &mut Engine,
+) -> Result<Vec<TitleEntry>> {
+    let plan = template.plan_query(&Value::Table(indexmap::IndexMap::new()), engine)?;
+    let mut candidates: Vec<(String, ObjectId)> = Vec::new();
+    if let Some(subtree) = tree.get_subtree(ctx, &base_arg(base)).map_err(map_ht)? {
+        walk_query(ctx, subtree, &plan, 0, "", format.extension(), &mut candidates)?;
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut out = Vec::with_capacity(candidates.len());
+    for (path, hash) in candidates {
+        let blob = hash.to_string();
+        let title = if known.contains(&blob) {
+            None
+        } else if title.is_none() && format.body.is_none() {
+            Some(Title { text: path.clone(), source: TitleSource::Key })
+        } else {
+            // A record that cannot be read has its key for a title: one bad
+            // file must not take every other title away.
+            let record = read_blob_text(ctx.repo, hash).and_then(|text| codec::parse(&text, format));
+            Some(match record {
+                Ok(record) => title_of(title, format.body.as_deref(), &record, &path, engine),
+                Err(_) => Title { text: path.clone(), source: TitleSource::Key },
+            })
+        };
+        out.push(TitleEntry { path, blob, title });
     }
     Ok(out)
 }

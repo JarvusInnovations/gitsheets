@@ -2,7 +2,8 @@
 
 import { GitsheetsError } from 'gitsheets';
 
-import type { Problem } from './wire.js';
+import type { Problem, ValidationIssue } from './wire.js';
+import { wireIssue } from './write/issues.js';
 
 export type { Problem };
 
@@ -152,7 +153,7 @@ export function toProblem(err: unknown): { status: number; body: Problem; header
   if (err instanceof GitsheetsError) {
     const extra: Record<string, unknown> = {};
     const { issues, conflicts } = err as { issues?: unknown; conflicts?: unknown };
-    if (Array.isArray(issues)) extra['issues'] = issues;
+    if (Array.isArray(issues)) extra['issues'] = (issues as ValidationIssue[]).map(wireIssue);
     if (Array.isArray(conflicts)) extra['conflicts'] = conflicts;
     return { status: err.status, body: problem(err.code, err.status, err.message, extra), headers: {}, unexpected: false };
   }

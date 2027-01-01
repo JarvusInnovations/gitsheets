@@ -21,12 +21,15 @@ These apply to every command unless noted otherwise:
 | `--at <superproject-ref>` | none | `GITSHEETS_AT` env var |
 | `--ref <ref>` | the resolved default branch (the pinned commit under `--at`) | `GITSHEETS_REF` env var |
 | `--commit-to <ref>` | derived from `--ref` (if ref is a branch) | none |
+| `--title` | off | none |
 
 `--ref` selects which commit/branch to read from or transact against. Read commands (`query`, `read`, `aggregate`, `rollup --check`, `check`'s sheet config) open the sheet **pinned at `--ref`** (`openSheet(name, { ref })`, [api/repository.md](repository.md)) and read nothing else. Write commands transact with `parent: --ref`, and a write command that reads first — `normalize`, `upsert --delete-missing` / `--patch`, `edit`, `infer`, `rollup` — does that read at the same `--ref` it then commits onto, never at the default branch.
 
 `--branch` and `--submodule` select the repository's binding (branch mode / submodule mode: flag → `GITSHEETS_BRANCH` / `GITSHEETS_SUBMODULE` → `gitsheets.branch` / `gitsheets.submodule` git config → `HEAD`'s branch); `--ref`'s default is the resolved default branch, so a project that exports `GITSHEETS_BRANCH=data` or `GITSHEETS_SUBMODULE=data`, or a clone with the matching git config set, needs no flags ([behaviors/default-branch.md](../behaviors/default-branch.md)). `--no-submodule` and `--no-branch` opt out of an inherited binding for one run: `--no-submodule` reads and writes the superproject itself, `--no-branch` binds to the branch `HEAD` points at, and neither reads the environment variable or git config for its knob (`openRepo({ submodule: null })` / `openRepo({ branch: null })`). An empty `GITSHEETS_SUBMODULE=` / `GITSHEETS_BRANCH=` is unset — it falls through to git config — so the flag is the way to opt out. `--stage-pointer` (submodule mode) also stages the moved gitlink in the superproject's index after each commit (`openRepo({ stagePointer })`; flag → env → git config, git boolean values). `--at` (submodule mode) binds read-only to the commit the superproject's `<superproject-ref>` gitlinks (`openRepo({ at })`): reads see that snapshot, and every write command fails with `TransactionError` (`transaction_required`). `--at` is a per-invocation pin — like `--ref`, it has no git config tier ([principles.md](../principles.md#behave-like-a-first-party-git-extension)). `--commit-to` overrides which branch a write-transaction advances.
 
 Every global flag applies to every command, `rollup` and `submodule init` included (`submodule init` uses `--git-dir` and `--branch` only: it operates on the superproject; `--no-branch` there is the same as no `--branch`).
+
+`--title` shows record [titles](../behaviors/titles.md#where-titles-show): `query` and `read` add a field, and every command's lines that name a record (`check`, `contracts`, `merge`'s conflicts, `reconcile`'s unresolved references, the report of an error) give `<key> (<title>)`. Without it no output holds a title. A command that names no record ignores it.
 
 A `--working` flag — read/write the working tree state instead of a committed tree — is documented but not yet implemented; it's tracked at [#165](https://github.com/JarvusInnovations/gitsheets/issues/165) and listed in [`deferred.md`](../deferred.md).
 
@@ -139,6 +142,7 @@ Flags:
 - `--format <json|csv|tsv|toml|geojson>` (default: `json`). `geojson` writes one RFC 7946 `FeatureCollection` ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)), streamed, ending in a newline: one `Feature` per record, `geometry` from the sheet's geometry marks. `--fields` projects each feature's `properties`; `--limit` caps the features. A sheet that marks no geometry is `ConfigError` (`geometry_undeclared`, exit 64) before any output. When some records hold geometry fields that do not make a geometry, they are written with `"geometry": null` and one line on stderr counts them: `` gitsheets: <n> record(s) with invalid geometry written with null geometry; run `git sheet check <sheet>` ``.
 - `--headers` (CSV/TSV only; default: true)
 - `--no-body` — for content-typed (markdown/mdx) sheets, suppress the body field in the output. No effect on TOML sheets. See [behaviors/content-types.md](../behaviors/content-types.md#lazy-body-loading).
+- `--title` — add each record's [title](../behaviors/titles.md) as `_title`, after its fields (and after `--fields`). A record with a field of that name keeps it, and stderr says how many did. Not taken with `--format=geojson` (exit 2).
 
 ### `git sheet aggregate <sheet>`
 
@@ -171,6 +175,7 @@ git sheet read users users/janedoe --format=toml
 Flags:
 
 - `--format <json|toml|csv|tsv>` — output format. Default: pretty-printed JSON.
+- `--title` — add the record's [title](../behaviors/titles.md) as `_title`, unless it has a field of that name (stderr says so).
 
 ### `git sheet edit <sheet> <path>`
 
@@ -186,7 +191,7 @@ Honors the same transaction flags as `upsert`.
 
 With a file: verify a record file in the working tree is parseable, valid, and in canonical form. Valid means [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord): the sheet's effective schema, contracts included, and its [checks](../behaviors/checks.md). Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
 
-Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, where `<record>` is the key (with `--title`, `<key> (<title>)`), and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
 
 ```bash
 git sheet check datasets                          # every committed dataset: schema + checks + references

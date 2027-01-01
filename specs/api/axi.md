@@ -101,14 +101,14 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 #### `sheets`
 
 - `sheets` / `sheets list` — every configured sheet, as in the home view.
-- `sheets view <name>` — one sheet's `name`, `root`, `format`, `path` template, `path_fields`, record count, and `body_field` (content-typed sheets), plus its schema properties with types, formats, enums, and required markers.
+- `sheets view <name>` — one sheet's `name`, `root`, `format`, `path` template, `path_fields`, record count, `title` and `title_fields` (sheets with a [title](../behaviors/titles.md) template), and `body_field` (content-typed sheets), plus its schema properties with types, formats, enums, and required markers.
 
 #### `query`
 
 `query <sheet> [--filter expr …] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--prefix p] [export flags]`
 
 - Lists matching records as a `records` table, `count: <shown> of <matched> total`, plus each record's `path`.
-- Default columns are format-aware: on TOML sheets the path-template fields plus the first scalar fields (capped at 4); on markdown sheets the path fields, the title field, and `body_size`. `--fields` appends columns.
+- Default columns are format-aware: on TOML sheets the path-template fields plus the first scalar fields (capped at 4); on markdown sheets the path fields, the title field, and `body_size`. `--fields` appends columns. `--title` adds a `_title` column after `path`, each record's [title](../behaviors/titles.md); a record with a field of that name shows the field, and a hint says so.
 - `--sort` orders by a field (missing values last); `--desc` reverses.
 - `--limit` caps the stdout preview (default 100, clamped to 1–10000). Rows hidden by the limit are reported in a hint.
 - `--group-by <field>` replaces the record list with `{value,count}` facets over the whole matched set, biggest first. It is computed host-side, not through `aggregate`: any value kind groups (datetimes by ISO string), and records missing the field count under the empty value.
@@ -129,7 +129,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 #### `read`
 
-`read <sheet> <path> [--full] [--prefix p]` — one record by its rendered path (a trailing `.toml` / `.md` / `.mdx` is stripped), as a single blob read through `sheet.get` with no scan. All fields are shown; on a content-typed sheet the body is truncated to about 500 characters unless `--full`. No record at the path is `NOT_FOUND`.
+`read <sheet> <path> [--full] [--title] [--prefix p]` — one record by its rendered path (a trailing `.toml` / `.md` / `.mdx` is stripped), as a single blob read through `sheet.get` with no scan. All fields are shown, then `_path`, `_sheet`, and with `--title` the record's [title](../behaviors/titles.md) as `_title`, unless it has a field of that name; on a content-typed sheet the body is truncated to about 500 characters unless `--full`. No record at the path is `NOT_FOUND`.
 
 #### `upsert`
 
@@ -142,6 +142,8 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 - `--delete-missing` also deletes existing records not in the input set, in the same commit (an exact re-sync).
 - **Generated ids.** On a sheet that declares [`generate`](../behaviors/generated-ids.md), a record that lacks the field is a create. The preflight fills it with [`sheet.generateFields`](sheet.md#sheetgeneratefieldsrecords), so the path and the outcome it reports are the ones written. A single upsert adds `generated` (each field and its value) to its output; a batch adds a `generated` table (`row`, `path`, and the values), one row per record that got one. `--dry-run` counts such rows as `will-change` and shows no ids, since the real run draws its own.
 - `--allow-missing-body` maps to `upsert`'s `allowMissingBody` ([api/sheet.md](sheet.md#sheetupsertrecord-opts)).
+
+`--title` adds the record's [title](../behaviors/titles.md) to a single committed result, as it does to `patch`'s and `delete`'s.
 
 #### `patch`
 
@@ -159,7 +161,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 #### `diff`
 
-`diff <sheet> [<src-ref>] [--patches] [--limit n] [--prefix p]` — `sheet.diffFrom(<src-ref>)` as a table of `status` (`added` / `modified` / `deleted` / `renamed`), `path`, `srcHash`, `dstHash`; `--patches` adds RFC 6902 ops per change. `<src-ref>` defaults to the empty tree (every record `added`). `--limit` defaults to 1000. An unresolvable ref is `REF_ERROR`.
+`diff <sheet> [<src-ref>] [--patches] [--title] [--limit n] [--prefix p]` — `sheet.diffFrom(<src-ref>)` as a table of `status` (`added` / `modified` / `deleted` / `renamed`), `path`, `src_hash`, `dst_hash`; `--title` adds `title`, from the new version of each row shown (a deleted record's last version; the key when it does not parse); `--patches` adds RFC 6902 ops per change. `<src-ref>` defaults to the empty tree (every record `added`). `--limit` defaults to 1000. An unresolvable ref is `REF_ERROR`.
 
 #### `normalize`
 
@@ -195,18 +197,18 @@ See [behaviors/attachments.md](../behaviors/attachments.md).
 Read-only views of [contracts](../behaviors/contracts.md); adopting, syncing, or pruning vendored contracts stays with the human `git sheet contracts` CLI.
 
 - `contracts` / `contracts list` — every vendored contract under `.gitsheets/contracts/` (name, canonical hash, declaring sheets) and every sheet's `implements`.
-- `contracts verify [<sheet>…]` — the offline producer gate: for each sheet declaring `implements` (default: every sheet), resolve every named contract and validate every record against it and the sheet's own schema and [checks](../behaviors/checks.md). Per-sheet outcome `ok` / `warning` / `failed` / `skipped`; any `failed` is `CONTRACT_UNSATISFIED` (exit `1`).
+- `contracts verify [<sheet>…]` — the offline producer gate: for each sheet declaring `implements` (default: every sheet), resolve every named contract and validate every record against it and the sheet's own schema and [checks](../behaviors/checks.md). Per-sheet outcome `ok` / `warning` / `failed` / `skipped`; any `failed` is `CONTRACT_UNSATISFIED` (exit `1`). `--title` gives each record named its [title](../behaviors/titles.md) after the key.
 - `contracts test <sheet> --against <file-or-name>` — rung-2 (structural) consumer verification of every record against a JSON / TOML schema file or a vendored contract name, whether or not the sheet declares it. Conforming is `result: conforms`; failure is `CONTRACT_UNSATISFIED`.
 
 #### `check`
 
-`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) over every **committed** record of the sheet: schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>`.
+`check <sheet>` (no file) runs [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) over every **committed** record of the sheet: schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Clean is `result: ok` with the record count; otherwise `VALIDATION_FAILED` (exit `1`) whose message counts the issues and whose `help` lists every one as `<record>: <field path>: <message>` (with `--title`, `<record> (<title>): …`).
 
 `check <sheet> <file> [--fix] [--prefix p]` verifies a **working-tree** record file (references are not resolved in this mode): parse it with the sheet's format, validate it with [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord) (effective schema and [checks](../behaviors/checks.md)), and compare it with its canonical serialization. Canonical is `result: ok`; with `--fix` a non-canonical file is rewritten in place (`result: fixed`); without it, `NOT_CANONICAL`. Never commits. Built as a post-edit hook for agents that wrote a record file directly. A file that fails to parse is `CONFIG_INVALID`; a schema failure is `VALIDATION_FAILED`; an unreadable file is `NOT_FOUND`; a failed rewrite is `WRITE_ERROR`.
 
 #### `reconcile`
 
-`reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the default branch (`--branch`), with the commit-shape flags. A bare `<source>` moves to what its declared ref names now; `=<commit-ish>` to a commit that ref reaches, or declares an undeclared source with that full ref. Output: `result: reconciled` with `commit` and one `sources` row per source moved (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved`; without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad reconcile is `RECONCILE_INVALID`.
+`reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--title] [--message m]` makes a [reconcile commit](../behaviors/sources.md#reconciling) through `repo.reconcile` on the default branch (`--branch`), with the commit-shape flags. A bare `<source>` moves to what its declared ref names now; `=<commit-ish>` to a commit that ref reaches, or declares an undeclared source with that full ref. Output: `result: reconciled` with `commit` and one `sources` row per source moved (`name`, `commit`), or `result: unchanged`. With `--allow-unresolved`, a reconcile that loses referenced records commits and lists the tolerated issues under `unresolved` (`--title` adds a `title` column); without it, it is `VALIDATION_FAILED` with every issue in `help`. A bad reconcile is `RECONCILE_INVALID`.
 
 #### `sources`
 

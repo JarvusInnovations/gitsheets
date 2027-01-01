@@ -91,6 +91,8 @@ export {
 } from './format/index.js';
 export type { Format, FormatConfig } from './format/index.js';
 
+export type { RecordTitle } from './title/types.js';
+
 export { mergePatch } from './patch.js';
 
 export type { BlobHandle } from './working-tree.js';

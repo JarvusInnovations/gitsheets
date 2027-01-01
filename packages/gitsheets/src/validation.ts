@@ -122,6 +122,7 @@ export interface CoreValidationIssue {
   code?: string | null | undefined;
   contract?: string | null | undefined;
   record?: string | null | undefined;
+  title?: string | null | undefined;
   sheet?: string | null | undefined;
   target?: string | null | undefined;
   targetSource?: string | null | undefined;
@@ -188,7 +189,7 @@ export function coreIssueToIssue(issue: CoreValidationIssue): ValidationIssue {
     message: issue.message,
     source: ISSUE_SOURCES.has(issue.source) ? (issue.source as ValidationIssue['source']) : 'json-schema',
   };
-  for (const key of ['schemaPath', 'code', 'contract', 'record', 'sheet', 'target', 'targetSource', 'value'] as const) {
+  for (const key of ['schemaPath', 'code', 'contract', 'record', 'title', 'sheet', 'target', 'targetSource', 'value'] as const) {
     const v = issue[key];
     if (v !== undefined && v !== null) Object.assign(out, { [key]: v });
   }

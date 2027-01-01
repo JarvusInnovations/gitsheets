@@ -139,6 +139,7 @@ follow = _source_read_defaults(_core.follow)
 read_reference = _source_read_defaults(_core.read_reference)
 reference_usage = _source_read_defaults(_core.reference_usage)
 sheet_geometry = _tree_ref_defaults(_core.sheet_geometry)
+sheet_titles = _tree_ref_defaults(_core.sheet_titles)
 verify_sheet_contract = _tree_ref_defaults(_core.verify_sheet_contract)
 record_index_unique = _tree_ref_defaults(_core.record_index_unique)
 record_index_multi = _tree_ref_defaults(_core.record_index_multi)
@@ -238,6 +239,7 @@ __all__ = [
     "read_reference",
     "reference_usage",
     "sheet_geometry",
+    "sheet_titles",
     "tree_read_blob",
     "tree_entry_hash",
     "blob_read",

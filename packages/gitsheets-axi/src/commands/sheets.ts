@@ -125,6 +125,13 @@ async function sheetsView(
     },
   };
 
+  if (config.title !== undefined) {
+    Object.assign(output['sheet'] as Record<string, unknown>, {
+      title: config.title,
+      title_fields: (await sheet.titleFields()).join(', ') || '(none)',
+    });
+  }
+
   if (config.format.body) {
     (output['sheet'] as Record<string, unknown>)['body_field'] = config.format.body;
   }

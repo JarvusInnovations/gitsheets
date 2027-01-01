@@ -14,6 +14,7 @@
 use crate::checks::{parse_checks, CheckDef};
 use crate::error::{Error, Result};
 use crate::generate::GenerateKind;
+use crate::title::Titler;
 use crate::value::Value;
 use indexmap::IndexMap;
 
@@ -167,6 +168,10 @@ pub struct SheetConfig {
     pub root: String,
     /// The path-template source (`gitsheet.path`).
     pub path: String,
+    /// The title-template source (`gitsheet.title`), when declared
+    /// (`specs/behaviors/titles.md`). Not `[gitsheet.format].title`, which
+    /// names the field a markdown body's heading is copied to.
+    pub title: Option<String>,
     /// Per-field config, keyed by field name.
     pub fields: IndexMap<String, FieldConfig>,
     /// The `[gitsheet.schema]` JSON Schema, if present.
@@ -189,6 +194,22 @@ pub struct SheetConfig {
     /// `[[gitsheet.checks]]`, in declared order (`specs/behaviors/checks.md`).
     /// Compiled at sheet-open.
     pub checks: Vec<CheckDef>,
+}
+
+impl SheetConfig {
+    /// This sheet's title rule on its own (`specs/behaviors/titles.md`).
+    pub fn titler(&self) -> Result<Titler> {
+        Titler::compile(&self.path, self.title.as_deref(), self.format.body.as_deref())
+    }
+
+    /// [`Titler::title_beside`], compiling the rule each time: for reporting a
+    /// problem, not for a listing.
+    pub(crate) fn title_beside(&self, record: &Value, key: &str) -> Option<String> {
+        if self.title.is_none() && self.format.body.is_none() {
+            return None;
+        }
+        self.titler().ok()?.title_beside(record, key)
+    }
 }
 
 /// An attachment type the policy can allow: its MIME type, the name
@@ -350,6 +371,17 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
         })?
         .to_string();
 
+    // title (optional, non-empty)
+    let title = match gitsheet.get("title") {
+        None => None,
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(_) => {
+            return Err(Error::ConfigInvalid {
+                message: format!("{source}: gitsheet.title must be a non-empty string"),
+            })
+        }
+    };
+
     // root (default ".")
     let root = match gitsheet.get("root") {
         None => ".".to_string(),
@@ -481,6 +513,7 @@ pub fn parse_config(raw: &Value, source: &str) -> Result<SheetConfig> {
     Ok(SheetConfig {
         root,
         path,
+        title,
         fields,
         schema,
         format,

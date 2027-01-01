@@ -23,6 +23,7 @@ nav:
   - Concepts: concepts.md
   - Guides:
       - Path templates: path-templates.md
+      - Record titles: titles.md
       - Validation: validation.md
       - Record checks: checks.md
       - Generated ids: generated-ids.md

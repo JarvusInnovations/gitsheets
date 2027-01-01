@@ -45,7 +45,8 @@ Owns everything bytes-determining or consistency-critical:
   the core — the Node package no longer depends on `@hologit/holo-tree`).
 - **TOML parse + serialize** (`toml` / `toml_edit`).
 - **Normalization** — key sorting, byte-stable canonical form.
-- **Path-template rendering** (record → path), including partition derivations.
+- **Path-template rendering** (record → path), including partition derivations,
+  and [record titles](behaviors/titles.md), which the same evaluator renders.
 - **Persisted-shape validation** (JSON Schema).
 - **Record checks** — named expressions over one record
   ([behaviors/checks.md](behaviors/checks.md)), run in the embedded engine.

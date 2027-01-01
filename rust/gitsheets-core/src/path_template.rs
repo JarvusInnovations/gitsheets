@@ -73,6 +73,22 @@ enum Part {
     },
 }
 
+/// What a component is rendered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// A record's path: a bucket field that is not a date is an error.
+    Path,
+    /// Query planning: what cannot render widens the walk.
+    Query,
+    /// A label: what cannot render, a blank field included, is missing.
+    Label,
+}
+
+/// Whether `text` shows a person nothing.
+pub(crate) fn is_blank(text: &str) -> bool {
+    text.chars().all(|c| c.is_whitespace() || c.is_control())
+}
+
 /// One path segment's date-bucket unit. `YYYY` in a `YYYY/WW` bucket is the
 /// ISO week-based year ([`BucketUnit::IsoWeekYear`]), a *different* value from
 /// the calendar year near year boundaries — see the spec's ISO-week rule.
@@ -238,7 +254,7 @@ impl Template {
     pub fn render(&self, record: &Value, engine: &mut Engine) -> Result<String> {
         let mut segments = Vec::with_capacity(self.components.len());
         for (i, component) in self.components.iter().enumerate() {
-            let rendered = self.render_component(component, record, engine, true)?;
+            let rendered = self.render_component(component, record, engine, Mode::Path)?;
             let Some(rendered) = rendered else {
                 return Err(Error::PathRenderFailed {
                     message: format!(
@@ -253,11 +269,25 @@ impl Template {
         Ok(segments.join("/"))
     }
 
+    /// Render the template against a record as a *label* — a record's title
+    /// (`specs/behaviors/titles.md`) — instead of a path. The components are
+    /// the same and join the same way, but a label names no file, so no
+    /// character is refused, and it must never fail a read: a component that
+    /// cannot render, an expression that throws included, is `None`. So is one
+    /// that names a blank field: to a person, an empty name is a missing one.
+    pub fn render_label(&self, record: &Value, engine: &mut Engine) -> Option<String> {
+        let mut segments = Vec::with_capacity(self.components.len());
+        for component in &self.components {
+            segments.push(self.render_component(component, record, engine, Mode::Label).ok().flatten()?);
+        }
+        Some(segments.join("/"))
+    }
+
     /// Render a single component to `Some(text)` or `None` (un-renderable).
     /// Returns `Err` for a genuine engine failure (a non-reference JS
-    /// exception while evaluating an expression) — and, in `strict` mode
+    /// exception while evaluating an expression) — and, in [`Mode::Path`]
     /// (full-record `render`), for a date-bucket field holding a value that
-    /// isn't a date (wrong type / unparseable string). In non-strict mode
+    /// isn't a date (wrong type / unparseable string). In [`Mode::Query`]
     /// (query planning) a bad bucket value degrades to un-renderable so the
     /// walk widens instead of erroring — matching how opaque filter values
     /// widen the walk today (spec: "Query traversal semantics").
@@ -266,17 +296,18 @@ impl Template {
         component: &Component,
         record: &Value,
         engine: &mut Engine,
-        strict: bool,
+        mode: Mode,
     ) -> Result<Option<String>> {
         let mut out = String::new();
         for part in &component.parts {
             let piece = match part {
                 Part::Literal(text) => Some(text.clone()),
-                Part::Field { name, .. } => field_to_string(record, name),
+                Part::Field { name, .. } => field_to_string(record, name)
+                    .filter(|text| mode != Mode::Label || !is_blank(text)),
                 Part::Bucket { field, unit, .. } => match bucket_date(record, field) {
                     Ok(Some(date)) => Some(render_bucket_unit(&date, *unit)),
                     Ok(None) => None,
-                    Err(detail) if strict => {
+                    Err(detail) if mode == Mode::Path => {
                         return Err(Error::PathRenderFailed {
                             message: format!(
                                 "date-bucket reference in \"{}\": {detail}",
@@ -337,7 +368,7 @@ impl Template {
                 self.components.len()
             ),
         })?;
-        self.render_component(component, query, engine, false)
+        self.render_component(component, query, engine, Mode::Query)
     }
 
     /// Whether component `index` is the recursive (`field/**`) component.
@@ -359,6 +390,16 @@ impl Template {
     ///
     /// Insertion-ordered and de-duplicated, matching the host's `Set` spread.
     pub fn get_field_names(&self) -> Vec<String> {
+        self.scan_field_names(extract_identifiers)
+    }
+
+    /// [`Self::get_field_names`] for a title, whose expressions often hold
+    /// text: words inside a string or a template literal are not taken for fields.
+    pub fn label_field_names(&self) -> Vec<String> {
+        self.scan_field_names(|source| extract_identifiers(&blank_text(source)))
+    }
+
+    fn scan_field_names(&self, identifiers: impl Fn(&str) -> Vec<String>) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for c in &self.components {
@@ -379,7 +420,7 @@ impl Template {
                         }
                     }
                     Part::Expression { source, .. } => {
-                        for id in extract_identifiers(source) {
+                        for id in identifiers(source) {
                             if seen.insert(id.clone()) {
                                 out.push(id);
                             }
@@ -444,7 +485,7 @@ impl Template {
                 });
                 continue;
             }
-            let rendered = self.render_component(c, query, engine, false)?;
+            let rendered = self.render_component(c, query, engine, Mode::Query)?;
             out.push(QueryComponentPlan {
                 rendered,
                 recursive: c.recursive,
@@ -502,6 +543,77 @@ fn extract_identifiers(source: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// `source` with the text of each string and template literal replaced by a
+/// space, leaving the code inside `${…}`. A literal that never closes is taken
+/// for something else, such as a quote in a regular expression, and left.
+fn blank_text(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match blank_literal(&chars, i) {
+            Some((code, next)) => {
+                out.push_str(&code);
+                i = next;
+            }
+            None => {
+                out.push(chars[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The literal opening at `start`, blanked, and where the source goes on;
+/// `None` when none opens there or it never closes.
+fn blank_literal(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let quote = chars[start];
+    if !matches!(quote, '\'' | '"' | '`') {
+        return None;
+    }
+    let mut out = String::from(" ");
+    let mut i = start + 1;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            c if c == quote => return Some((out, i + 1)),
+            '$' if quote == '`' && chars.get(i + 1) == Some(&'{') => {
+                let (code, next) = blank_placeholder(chars, i + 2)?;
+                out.push_str(&code);
+                out.push(' ');
+                i = next;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The code of a `${…}` from just after its opening brace, its own literals
+/// blanked, and where the template literal goes on.
+fn blank_placeholder(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let mut out = String::new();
+    let mut depth = 0;
+    let mut i = start;
+    while i < chars.len() {
+        if let Some((code, next)) = blank_literal(chars, i) {
+            out.push_str(&code);
+            i = next;
+            continue;
+        }
+        match chars[i] {
+            '}' if depth == 0 => return Some((out, i + 1)),
+            '}' => depth -= 1,
+            '{' => depth += 1,
+            _ => {}
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    None
 }
 
 /// Native stringification of a field value for a path segment

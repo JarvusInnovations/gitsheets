@@ -64,6 +64,7 @@ That lands on disk as `users/jane.toml` with deep-sorted keys for byte-stable di
 - **JSON Schema validation** layered with optional consumer Standard Schema validators. Both run on every write.
 - **Canonical normalization** on write — deep-sorted keys, per-field array sort rules — so byte-equality means logical-equality and git diffs are meaningful.
 - **Path templates** with `${{ field }}` and `${{ expression }}` syntax, recursive `${{ field/** }}`, multi-variable per-segment.
+- **Record titles.** An optional `title` template in the same syntax says what to call a record when showing it to a person; `gitsheets/title` gives the same titles in a browser.
 - **Content-typed sheets.** Opt into `[gitsheet.format] type = 'markdown'` for records as `.md` files with TOML frontmatter and a designated body field. Lazy body loading; bodies normalized on write by the core's markdown formatter.
 - **Secondary indices.** `sheet.defineIndex(name, fn)` — in-memory, lazy, auto-rebuilt on tree-hash change.
 - **Push daemon.** Optional library-side background task that pushes new commits with retry/backoff. Push-only (single-writer model).

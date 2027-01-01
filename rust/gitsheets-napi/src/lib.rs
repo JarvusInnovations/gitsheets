@@ -36,7 +36,8 @@ use gitsheets_core::index::{MultiIndex, UniqueIndex};
 use gitsheets_core::path_template::Template;
 use gitsheets_core::checks::CompiledChecks;
 use gitsheets_core::sheet::SortPlan;
-use gitsheets_core::query::{self, Filter, FilterPred};
+use gitsheets_core::query::{self, Filter, FilterPred, TitleEntry};
+use gitsheets_core::title::{self, Title, Titler};
 use gitsheets_core::validation::CompiledSchema;
 use gitsheets_core::{record, Datetime, Value};
 use gitsheets_core::record::{Context, TreeCache};
@@ -361,6 +362,9 @@ pub struct JsValidationIssue {
     /// report (`ContractError.issues` from consumer-side contract
     /// verification — specs/behaviors/contracts.md "Consumer verification").
     pub record: Option<String>,
+    /// The title of `record`, when it has one besides its key
+    /// (specs/behaviors/titles.md).
+    pub title: Option<String>,
     /// Reference issues (`source: 'reference'`, specs/behaviors/references.md):
     /// the referring sheet, the target sheet, and the unresolved value.
     pub sheet: Option<String>,
@@ -382,6 +386,7 @@ fn issue_to_js(issue: gitsheets_core::ValidationIssue) -> JsValidationIssue {
         code: issue.code,
         contract: issue.contract,
         record: issue.record,
+        title: issue.title,
         sheet: issue.reference.as_ref().map(|r| r.sheet.clone()),
         target: issue.reference.as_ref().map(|r| r.target.clone()),
         target_source: issue.reference.as_ref().and_then(|r| r.target_source.clone()),
@@ -1009,6 +1014,101 @@ impl CompiledDefinition {
     pub fn static_field_names(&self) -> Vec<String> {
         self.template.static_field_names()
     }
+}
+
+// ── record titles (spec: behaviors/titles.md) ────────────────────────────────
+
+/// A record's title. `source` is `template`, `heading` or `key`.
+#[napi(object)]
+pub struct JsTitle {
+    pub title: String,
+    pub source: String,
+}
+
+fn title_to_js(title: Title) -> JsTitle {
+    JsTitle { title: title.text, source: title.source.as_str().to_string() }
+}
+
+/// One record of a title listing. `title` is absent for a blob the caller
+/// said it knows.
+#[napi(object)]
+pub struct JsTitleEntry {
+    pub path: String,
+    pub blob: String,
+    pub title: Option<JsTitle>,
+}
+
+fn title_entries_to_js(entries: Vec<TitleEntry>) -> Vec<JsTitleEntry> {
+    entries
+        .into_iter()
+        .map(|e| JsTitleEntry { path: e.path, blob: e.blob, title: e.title.map(title_to_js) })
+        .collect()
+}
+
+/// A sheet's title rule, compiled once: its `path` and `title` templates and
+/// its body field. Holds a `!Send` engine, so it lives on its owning thread.
+#[napi]
+pub struct CompiledTitle {
+    titler: Titler,
+}
+
+#[napi]
+impl CompiledTitle {
+    #[napi(constructor)]
+    pub fn new(env: Env, path: String, title: Option<String>, body_field: Option<String>) -> Result<Self> {
+        Titler::compile(&path, title.as_deref(), body_field.as_deref())
+            .map(|titler| CompiledTitle { titler })
+            .map_err(|err| raise_core_error(&env, &err))
+    }
+
+    /// The title of `record`, stored at `key`; without a key, one that needs
+    /// it renders `path`.
+    #[napi]
+    pub fn title_of(&mut self, env: Env, record: JsValue, key: Option<String>) -> Result<JsTitle> {
+        self.titler
+            .title_of(&record.0, key.as_deref())
+            .map(title_to_js)
+            .map_err(|err| raise_core_error(&env, &err))
+    }
+
+    /// The fields the title template names, in template order.
+    #[napi]
+    pub fn field_names(&self) -> Vec<String> {
+        self.titler.field_names()
+    }
+}
+
+/// The title of every record under `base` in `treeRef`, in one call. Blobs in
+/// `known` are listed without being read (`query::record_titles`).
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn record_titles(
+    env: Env,
+    git_dir: String,
+    tree_ref: String,
+    base: String,
+    template: String,
+    title: Option<String>,
+    extension: String,
+    body_field: Option<String>,
+    title_field: Option<String>,
+    known: Vec<String>,
+) -> Result<Vec<JsTitleEntry>> {
+    let run = || -> gitsheets_core::Result<Vec<TitleEntry>> {
+        let repo = record::open_repo(&git_dir)?;
+        let ctx = Context::new(&repo, tree_cache());
+        let mut tree = record::resolve_tree(&repo, &tree_ref)?;
+        let mut engine = Engine::new()?;
+        let path = Template::compile(&template, &mut engine)?;
+        let title = title.as_deref().map(|t| title::compile_title(t, &mut engine)).transpose()?;
+        let format = match body_field {
+            Some(body) => content_format(&extension, body, title_field),
+            None => FormatConfig { kind: FormatKind::Toml, body: None, title: None, normalize: true },
+        };
+        let known = known.into_iter().collect();
+        query::record_titles(&ctx, &mut tree, &base, &path, title.as_ref(), &format, &known, &mut engine)
+    };
+    run().map(title_entries_to_js).map_err(|err| raise_core_error(&env, &err))
 }
 
 /// A sheet definition's array-field sort plan compiled from its config TOML —
@@ -1998,6 +2098,9 @@ fn throw_structured_error(env: &Env, err: &gitsheets_core::Error) -> Result<()> 
             if let Some(r) = &issue.record {
                 io.set_named_property("record", env.create_string(r)?)?;
             }
+            if let Some(t) = &issue.title {
+                io.set_named_property("title", env.create_string(t)?)?;
+            }
             if let Some(r) = &issue.reference {
                 io.set_named_property("sheet", env.create_string(&r.sheet)?)?;
                 io.set_named_property("target", env.create_string(&r.target)?)?;
@@ -2768,6 +2871,23 @@ impl CoreTransaction {
                 .collect()),
             Err(err) => Err(raise_core_error(&env, &err)),
         }
+    }
+
+    /// `recordTitles` over the transaction's private tree. Read-only.
+    #[napi]
+    pub fn titles(&mut self, env: Env, name: String, known: Vec<String>) -> Result<Vec<JsTitleEntry>> {
+        let Self { inner, sheets, .. } = self;
+        let tx = inner.as_mut().ok_or_else(|| {
+            Error::new(Status::GenericFailure, "transaction is already finalized")
+        })?;
+        let (ctx, tree) = tx.split();
+        let sheet = sheets
+            .get_mut(&name)
+            .ok_or_else(|| Error::new(Status::InvalidArg, format!("sheet {name:?} not opened")))?;
+        sheet
+            .titles(&ctx, tree, &known.into_iter().collect())
+            .map(title_entries_to_js)
+            .map_err(|err| raise_core_error(&env, &err))
     }
 
     /// Ad-hoc aggregation over the sheet's records in the transaction's
@@ -3606,6 +3726,8 @@ pub struct JsMergeOptions {
 #[napi(object)]
 pub struct JsMergeConflict {
     pub path: String,
+    /// The record's title, when it has one besides its key.
+    pub title: Option<String>,
     pub kind: String,
     pub field: Option<String>,
     pub ours: Option<String>,
@@ -3672,7 +3794,7 @@ pub fn merge_sheets(env: Env, git_dir: String, opts: JsMergeOptions) -> Result<J
             conflicts: r
                 .conflicts
                 .into_iter()
-                .map(|c| JsMergeConflict { path: c.path, kind: c.kind, field: c.field, ours: c.ours, theirs: c.theirs })
+                .map(|c| JsMergeConflict { path: c.path, title: c.title, kind: c.kind, field: c.field, ours: c.ours, theirs: c.theirs })
                 .collect(),
             issues: r.issues.into_iter().map(issue_to_js).collect(),
         }),

@@ -176,6 +176,7 @@ impl CompiledChecks {
                 code: Some(check.def.name.clone()),
                 contract: check.contract.clone(),
                 record: None,
+                title: None,
                 reference: None,
             });
         }
