@@ -23,7 +23,7 @@ import {
 import { readTreeBlobText, mergeRecordTexts,
 } from '../core.js';
 import { assertNotRemoteOnly, openRepo } from '../repository.js';
-import type { AggregateSpec, Sheet, UpsertResult } from '../sheet.js';
+import { recordLabel, type AggregateSpec, type Sheet, type UpsertResult } from '../sheet.js';
 import type { RecordLike } from '../path-template/index.js';
 import { parseToml, stringifyRecord } from '../toml.js';
 import {
@@ -61,6 +61,7 @@ interface QueryArgs extends GlobalArgs {
   format?: string;
   headers?: boolean;
   body?: boolean;
+  title?: boolean;
 }
 
 interface AggregateArgs extends GlobalArgs {
@@ -118,6 +119,7 @@ interface ReadArgs extends GlobalArgs {
   sheet: string;
   path: string;
   format?: string;
+  title?: boolean;
 }
 
 interface NormalizeArgs extends GlobalArgs {
@@ -200,7 +202,7 @@ function reportError(err: unknown): void {
         out.write(
           `  issue:  ${i.path.join('.') || '<root>'}: ${i.message} (${i.source})` +
             `${i.contract ? ` [${i.contract}]` : ''}` +
-            `${i.source === 'reference' ? ` [${i.sheet}/${i.record}]` : ''}\n`,
+            `${i.source === 'reference' ? ` [${i.sheet}/${recordLabel(i.record ?? '', i.title)}]` : ''}\n`,
         );
       }
     }
@@ -498,13 +500,23 @@ export function parseCliFilters(raw: string[] | string): RecordLike {
   return out;
 }
 
+/** The key `--title` adds to each record it prints. */
+const TITLE_KEY = '_title';
+
+async function withTitle(sheet: Sheet, record: RecordLike): Promise<RecordLike> {
+  return { ...record, [TITLE_KEY]: (await sheet.titleOf(record)).title };
+}
+
 async function runQuery(argv: QueryArgs): Promise<void> {
   const { sheet } = await loadRepoAndSheet(argv);
   const filter = (argv.filter as RecordLike | undefined) ?? {};
-  if (argv.format === 'geojson') return runQueryGeoJSON(argv, sheet, filter);
+  if (argv.format === 'geojson') {
+    if (argv.title) throw new CliUsageError('--title does not apply to --format=geojson');
+    return runQueryGeoJSON(argv, sheet, filter);
+  }
   const format: OutputFormat = validateOutputFormat(argv.format) ?? 'json';
   const headers = argv.headers ?? true;
-  const fields = argv.fields;
+  const fields = argv.title && argv.fields ? [...argv.fields, TITLE_KEY] : argv.fields;
   // `--body` defaults to true; `--no-body` flips it off via yargs' implicit
   // boolean negation. No effect on TOML sheets.
   const withBody = argv.body ?? true;
@@ -513,7 +525,8 @@ async function runQuery(argv: QueryArgs): Promise<void> {
   let headerWritten = false;
   const allRecords: RecordLike[] = []; // only used for TOML output
 
-  for await (const record of sheet.query(filter, { withBody })) {
+  for await (const found of sheet.query(filter, { withBody })) {
+    const record = argv.title ? await withTitle(sheet, found) : found;
     if (format === 'csv' || format === 'tsv') {
       if (!headerWritten) {
         // Header columns come from --fields, otherwise from the first record.
@@ -658,10 +671,11 @@ async function runRead(argv: ReadArgs): Promise<void> {
   // .toml extension. For the simple `${{ slug }}` case this is just the slug.
   const target = argv.path.endsWith('.toml') ? argv.path.slice(0, -5) : argv.path;
   // One blob read by rendered path — no sheet scan (specs/api/sheet.md#sheetget).
-  const found: RecordLike | undefined = await sheet.get(target);
+  let found: RecordLike | undefined = await sheet.get(target);
   if (!found) {
     throw new NotFoundError('record_not_found', `${argv.sheet}: no record at ${target}`);
   }
+  if (argv.title) found = await withTitle(sheet, found);
   if (format === 'json') {
     // Pretty-print for human reads — JSON.stringify(_, null, 2) matches v1.0 behavior
     const cleaned = { ...found };
@@ -1051,7 +1065,7 @@ async function runMerge(argv: MergeArgs): Promise<void> {
     case 'conflict':
       for (const c of r.conflicts) {
         const detail = c.kind === 'field' ? `field ${c.field}` : c.kind;
-        process.stderr.write(`gitsheets: merge conflict: ${c.path} (${detail})\n`);
+        process.stderr.write(`gitsheets: merge conflict: ${recordLabel(c.path, c.title)} (${detail})\n`);
       }
       throw new Error(`merge: ${r.conflicts.length} conflict(s) — nothing written; pass --prefer ours|theirs to resolve`);
     case 'dry-run':
@@ -1241,7 +1255,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
 async function runCheckSheet(name: string, sheet: Sheet): Promise<void> {
   const issues = await sheet.checkRecords();
   for (const i of issues) {
-    process.stdout.write(`${i.record ?? '<sheet>'}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
+    process.stdout.write(`${i.record === undefined ? '<sheet>' : recordLabel(i.record, i.title)}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
   }
   if (issues.length > 0) {
     const records = new Set(issues.map((i) => i.record)).size;
@@ -1385,7 +1399,7 @@ async function runReconcile(argv: ReconcileArgs): Promise<void> {
   };
   const result = await repo.reconcile(sources, opts);
   for (const i of result.issues) {
-    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${i.record}: ${i.path.join('.')}: ${i.message}\n`);
+    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${recordLabel(i.record ?? '', i.title)}: ${i.path.join('.')}: ${i.message}\n`);
   }
   for (const r of result.reconciled) process.stderr.write(`gitsheets reconcile: ${r.source} ${r.commit}\n`);
   process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
@@ -1670,6 +1684,11 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
             default: true,
             describe:
               'For content-typed (markdown) sheets, include the body field. Pass --no-body for header-only reads. No effect on TOML sheets.',
+          })
+          .option('title', {
+            type: 'boolean',
+            default: false,
+            describe: "Add each record's title as _title (not with --format=geojson)",
           }),
       runQuery,
     )
@@ -1730,7 +1749,8 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
             type: 'string',
             choices: ['json', 'toml', 'csv', 'tsv'] as const,
             describe: 'Output format (default: pretty json)',
-          }),
+          })
+          .option('title', { type: 'boolean', default: false, describe: "Add the record's title as _title" }),
       runRead,
     )
     .command<EditArgs>(

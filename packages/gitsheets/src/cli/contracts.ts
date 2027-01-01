@@ -26,6 +26,7 @@ import { ConfigError, ContractError } from '../errors.js';
 import type { ValidationIssue } from '../errors.js';
 import { openRepo } from '../repository.js';
 import type { RecordLike } from '../path-template/index.js';
+import { recordLabel } from '../sheet.js';
 import { parseToml, stringifyRecord } from '../toml.js';
 import { coreIssueToIssue, type JSONSchema } from '../validation.js';
 import { buildTxOpts, openCliRepo, readRef, type GlobalArgs } from './shared.js';
@@ -234,7 +235,7 @@ function schemaHasClosedAdditionalProperties(schema: unknown): boolean {
 function streamIssues(sheetName: string, issues: readonly ValidationIssue[], prefix: string): boolean {
   for (const issue of issues) {
     process.stderr.write(
-      `gitsheets: ${prefix}: ${sheetName} ${issue.record ?? '<sheet>'}: ${issue.path.join('.') || '<root>'}: ` +
+      `gitsheets: ${prefix}: ${sheetName} ${issue.record === undefined ? '<sheet>' : recordLabel(issue.record, issue.title)}: ${issue.path.join('.') || '<root>'}: ` +
         `${issue.message}${issue.contract ? ` [${issue.contract}]` : ''}\n`,
     );
   }
@@ -426,19 +427,20 @@ async function runContractsTest(argv: TestArgs): Promise<void> {
 
   const issuesPerRecord = callCore(() => addon.validateContractBatch(document, records)) as ValidationIssue[][];
   let failed = false;
-  issuesPerRecord.forEach((issues, i) => {
-    const label = recordPathOf(records[i]!) ?? `#${i}`;
+  for (const [i, issues] of issuesPerRecord.entries()) {
+    const key = recordPathOf(records[i]!) ?? `#${i}`;
     if (issues.length === 0) {
-      process.stdout.write(`ok ${label}\n`);
-      return;
+      process.stdout.write(`ok ${key}\n`);
+      continue;
     }
     failed = true;
+    const label = recordLabel(key, (await sheet.titleOf(records[i]!)).title);
     for (const issue of issues) {
       process.stderr.write(
         `gitsheets: contracts test: ${label}: ${issue.path.join('.') || '<root>'}: ${issue.message}\n`,
       );
     }
-  });
+  }
 
   if (failed) {
     throw new ContractError(
