@@ -10,7 +10,7 @@ A title is a **label, never a key**. Two records may share one, no lookup takes 
 
 - `.gitsheets/<sheet>.toml`: `[gitsheet].title`
 - [api/sheet.md](../api/sheet.md): `titleOf`, `titleFields`, `titles`
-- [api/errors.md](../api/errors.md): `ValidationIssue.title`, and messages that name a record
+- [api/errors.md](../api/errors.md): `ValidationIssue.title`
 - [api/cli.md](../api/cli.md) and [api/axi.md](../api/axi.md)
 - the `gitsheets/title` entry of the npm package
 
@@ -40,22 +40,24 @@ Each is `ConfigError` (`config_invalid`) when the sheet is opened, naming the co
 The first of these that gives text:
 
 1. **`template`**: the `title` template, when the sheet declares one.
-2. **`heading`**: on a [content-typed](content-types.md) sheet, the level-one heading the body *opens* with: its first line that is not blank, when that is `# <text>`. A heading further down is a section, not the record's name.
+2. **`heading`**: on a [content-typed](content-types.md) sheet, the level-one heading the body *opens* with: its first line that is not blank, when that is `# <text>` from the first column. A closing run of `#` is dropped (`# Notes ##` is `Notes`); other markup stays as written. A heading further down is a section, not the record's name. Any other opening line leaves the record to its key, even where a Markdown renderer would show a heading: one that is indented, has a tab after the `#`, or is underlined (`===`), and one that comes after an HTML comment or an MDX `import`.
 3. **`key`**: the record's key, which is its path as `path` renders it.
 
 A title always says which of the three gave it.
 
-**The template gives no text** when it renders to nothing but white space, or does not render at all: a field it names is absent or has no text form, or an expression throws. All of these fall to the next source, where `path` would fail the write. A title must never be the reason a record cannot be read or listed. One missing field is enough: `${{ last_name }}, ${{ first_name }}` on a record with no `first_name` gives no title, rather than one that ends in a comma. A template that should cope says so in an expression: `${{ typeof first_name === 'string' ? last_name + ', ' + first_name : last_name }}`.
+**The template gives no text** when it renders to nothing but white space, or does not render at all: a plain field it names is absent, has no text form, or holds only white space, or an expression throws. All of these fall to the next source, where `path` would fail the write. A title must never be the reason a record cannot be read or listed. One missing field is enough: `${{ last_name }}, ${{ first_name }}` on a record whose `first_name` is absent or `""` gives no title, rather than one that ends in a comma. (In `path` an empty value stays what it was: this rule is the title's alone.) A template that should cope says so in an expression: `${{ typeof first_name === 'string' ? last_name + ', ' + first_name : last_name }}`.
 
-**The text** is trimmed, and a line break inside it, with the blanks around it, becomes one space: a title is one line. No character is refused. A title may hold the `:` or `?` that [no path may](path-templates.md#invalid-characters), and a field whose value holds a `/` is fine.
+**The text** is trimmed, and each run of control characters inside it (line breaks, tabs, terminal escapes), and of the separators U+2028 and U+2029, becomes one space with the blanks around it: a title is one line and safe to print. It is not shortened. No character is refused. A title may hold the `:` or `?` that [no path may](path-templates.md#invalid-characters), and a field whose value holds a `/` is fine.
 
-A title is a **pure function of the record and the sheet's config**. It consults no other record, and the same inputs give the same title on every host and in every binding.
+A title is a **pure function of the record and the sheet's config**. It consults no other record, and the same inputs give the same title on every host and in every binding, but for [two edges in a browser](#in-a-browser).
+
+**Expressions are not limited.** As in `path`, one that loops forever hangs the process. A `path` expression runs on writes; a `title` expression also runs on every listing and report that shows titles, so whoever can commit a sheet's config can stall its readers. A service that opens sheets it does not trust has to bound that itself.
 
 ## The fields a title names
 
 The library lists the record fields the `title` template names, in template order and without repeats, so that an editor can keep those columns in view. It is empty for a sheet with no `title`.
 
-Field and bucket references are exact. Inside an expression the list is a scan for identifiers, as it is for `path`, except that words inside quoted strings are left out, since titles are where expressions quote text. It may still list a name that is no field, such as an arrow function's parameter; a consumer keeps the ones that are columns it has.
+Field and bucket references are exact. Inside an expression the list is a scan for identifiers, as it is for `path`, except that the text of strings and template literals is left out (the code inside a `${…}` is not), since titles are where expressions quote text. It may still list a name that is no field, such as an arrow function's parameter; a consumer keeps the ones that are columns it has.
 
 ## The title index
 
@@ -65,29 +67,36 @@ Field and bucket references are exact. Inside an expression the list is a scan f
 - **When the tree moves** (the handle's own commit, or a [refresh](freshness.md)), the next call lists the sheet again, but reads only the record blobs it has not seen. Titles are kept by **blob hash**, so a commit that changes one record costs one record read. This is the one respect in which it does better than a `defineIndex` index, whose opaque key function forces a full rebuild.
 - **When the config changes**, everything is made again. The config's own blob hash decides this, so a change to any part of it counts.
 - **On a transaction-bound sheet** the tree moves with every write, so every call lists the sheet again, and blobs already seen are still not read.
-- **On a rollup sheet** records are read through their source and may be no stored blob, so nothing is kept.
+- **On a rollup sheet** records are read through their source and may be no stored blob, so nothing is kept. A source that stops the sheet being read at all stops this too.
+- **A record that does not parse** has its key for a title. It never stops the others.
 - A sheet with neither a `title` nor a body can only have keys for titles, and no record is read.
 
 It is not stored in the repository, for the reasons [no index is](indexing.md#persisted-indices). Since a title depends only on two blobs, a stored one would be simple: a map from record blob hash to title under the config's blob hash, where nothing is ever invalid and only what the sheet no longer holds needs dropping. It would need a place that is not the data tree, such as a file under the git directory, and a rule for pruning.
 
-## In messages
+## On issues and conflicts
 
-A message that names a record gives its title after its key, when the title is not just the key again: `staff/ihollow (Hollowbrook, Ines): phone: must match pattern`. The key always comes first and as before, so what took the key from a message still can.
+An error or a report that names a record carries its title as **data**, in a field of its own beside the key:
 
-- **Validation issues** carry it as data: `title` beside `record` ([api/errors.md](../api/errors.md#validationissue)), absent when the key is all there is. This covers `checkRecords`, unresolved references, refused attachments and contract conformance reports.
-- **Merge conflicts** in a record carry `title` too: our version's, or theirs where ours is deleted.
-- **A unique-index conflict** names the record that holds the key with its title. `conflictingPaths` stays paths.
+- **Validation issues**: `title` beside `record` ([api/errors.md](../api/errors.md#validationissue)), absent when the key is all there is. This covers `checkRecords`, unresolved references, refused attachments and contract conformance reports.
+- **Merge conflicts** in a record: `title`, our version's, or theirs where ours is deleted.
 
-An issue from a single write names no record, since the caller holds it, and so has no title.
+**A title is never in a message.** `message` names a record by its key alone and reads the same on a sheet with titles as on one without, so what took the key from a message still can. A title is the record's content: a message is logged, and sent to people who may not read the record, by code that cannot tell a title is in it. A consumer that shows titles reads the field; one that must not leaves the field out, as [`gitsheets-api`](../api/http.md#validation-issues) does.
 
-Making a title for a message never replaces the error: if it cannot be made, the message has the key alone.
+An issue from a single write names no record, since the caller holds it, and so has no title. A unique-index conflict carries paths only.
+
+Making a title never replaces the error being reported: if it cannot be made, the field is absent.
 
 ## Where titles show
 
-Output that a program reads gains a field or needs a flag; no existing field changes.
+The CLIs show a title only when asked, with `--title`. Without it no output changes, whether or not the sheet declares a `title`, and in particular not because a markdown body opens with a heading.
 
-- **`git sheet`**: `query --title` and `read --title` add `_title` to each record. It is a flag because their output feeds back into `upsert`.
-- **`gitsheets-axi`**: `query` adds a `_title` column, `read` a `_title` field, `diff` a `title` column, and the single-record results of `upsert`, `patch` and `delete` a `title`, each only where some record shown has a title besides its key. Exports stay verbatim. `sheets view` shows the template and its fields.
+- **Records.** `git sheet query` and `read`, and `gitsheets-axi query` and `read`, add `_title`. A record that has a field named `_title` keeps it, and the command says so (on stderr, or as a hint). Exports stay verbatim.
+- **Results and tables.** `gitsheets-axi diff` and `reconcile` add a `title` column, and the single-record results of `upsert`, `patch` and `delete` a `title`. `record` and `path` stay the key.
+- **Lines of text** that name a record give the title after the key, when it is more than the key again: `ihollow (Hollowbrook, Ines): phone: …`. A title over 120 characters is cut there, and only there. This covers `check`, `contracts`, `merge`, `reconcile` and the report of an error in `git sheet`, and `check` and `contracts verify` in `gitsheets-axi`.
+
+`gitsheets-axi sheets view` shows a declared template and its fields, which are config.
+
+**A title never makes a command fail.** A record that cannot be read, or whose title cannot be made, is shown by its key. `diff` reads only the records it shows, and only with `--title`.
 
 ## In a browser
 
@@ -108,6 +117,8 @@ titler.titleOf({ slug: 'ihollow', last_name: 'Hollowbrook', first_name: 'Ines' }
 
 The evaluator is the core itself, compiled to WebAssembly from `gitsheets-core` without its repository half (the `gitsheets-wasm` crate), so there is no second implementation of the template language to drift from the first. The price is the size of a JavaScript engine: about 3 MB, or under 1 MB compressed. The module asks nothing of the page, neither clock nor randomness. By default it is fetched from beside the entry's own file with `new URL('./gitsheets-title.wasm', import.meta.url)`, which bundlers recognise. `wasm` passes the bytes or a compiled module instead, for a host that loads it another way, and for Node, whose `fetch` reads no files.
 
+Two edges differ from Node, where the record crosses a different boundary: a record nested about 200 levels deep or more, which one side may refuse and the other take, and a string holding half of a surrogate pair, which may not come through alike. Neither can be a stored record's ordinary text.
+
 The npm package's `.` entry still needs Node.
 
 ## Not here
@@ -123,6 +134,7 @@ The npm package's `.` entry still needs Node.
 
 **Local:**
 
+- **A title is data, never text.** It has its own field, so each consumer decides who sees it.
 - **A label never fails a read.** `path` decides where bytes go, so it must refuse what it cannot render. A title only names a record to a person, so it always has something to fall back on.
 
 ## Coordinates with

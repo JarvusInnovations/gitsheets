@@ -139,10 +139,11 @@ title = '${{ last_name }}, ${{ first_name }}'   # → "Hollowbrook, Ines"
 ```
 
 - Same grammar and expressions as `path`. A label, **not a key**: never unique-checked, never used to find a record.
-- A record's title is the first that gives text: the `title` template; on a markdown sheet, the `# heading` the body *opens* with; the record's key. A blank or un-renderable template (one missing field is enough) falls through — it never errors on a record.
+- A record's title is the first that gives text: the `title` template; on a markdown sheet, the `# heading` the body *opens* with; the record's key. A blank or un-renderable template (one missing or empty field is enough) falls through — it never errors on a record.
 - Don't set `title = '${{ slug }}'` or repeat the H1: the fallbacks already do that.
 - With a schema, a plain `${{ field }}` must be declared (`properties` or `required`); it need not be required. An undeclared one is `ConfigError` at open. Expressions are exempt.
 - A bare date field has no text form: use a bucket (alone between `/`s) or an expression.
+- Issues and merge conflicts carry it as `title`, beside the key; `message` never holds it.
 - Not `[gitsheet.format].title`, which copies a markdown body's first H1 into a record field.
 - Read with `sheet.titleOf(record)`, `sheet.titles()`, `sheet.titleFields()`; `git sheet query|read --title`; in a browser, `createTitler` from `gitsheets/title`.
 

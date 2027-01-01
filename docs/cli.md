@@ -166,7 +166,7 @@ Flags:
 - `--format <json|csv|tsv|toml|geojson>` — output format. Default `json` (newline-delimited).
 - `--headers` / `--no-headers` — emit a header row for CSV/TSV. Default `true`.
 - `--body` / `--no-body` — for content-typed (markdown/mdx) sheets, include or suppress the body field in the output. Default `true`. Use `--no-body` for bulk metadata pipelines on large bodies. No effect on TOML sheets.
-- `--title` — add each record's [title](titles.md) as `_title`. `read` takes it too. Not with `--format=geojson`.
+- `--title` — add each record's [title](titles.md) as `_title`. `read` takes it too. Not with `--format=geojson`. On other commands it adds the title after the key in lines that name a record, as in `check staff --title`.
 
 TOML output emits a `[[records]]` array of tables, round-trippable through `upsert --format=toml`.
 

@@ -19,8 +19,8 @@ pr: 447
 
 A sheet can say where a record lives but not what to call it. Add
 `[gitsheet].title`, the rule for a record's title with its fallbacks, the
-library functions that read titles, and titles in the CLIs and in messages that
-name a record. Make the same rule run in a browser.
+library functions that read titles, titles on issues and conflicts, and
+`--title` in the CLIs. Make the same rule run in a browser.
 
 Out of scope: layout of any kind, and showing a reference by the title of the
 record it names.
@@ -31,7 +31,7 @@ record it names.
 - `specs/behaviors/distribution.md`: the WebAssembly module ships in the npm
   package.
 - The `api/` specs: `titleOf`, `titleFields`, `titles`, `ValidationIssue.title`,
-  `--title`, the axi columns, `sheet_titles` in Python.
+  `--title` in both CLIs, `sheet_titles` in Python.
 
 ## Approach
 
@@ -41,7 +41,8 @@ record it names.
 2. **Index.** The core lists every record with its blob id, and reads only the
    blobs the caller does not already have a title for. The Node `Sheet` keeps
    the titles by blob id, for one config.
-3. **Messages.** A title is made only when there is a problem to report.
+3. **Issues.** A title is made only when there is a problem to report. It is a
+   field of the issue, never part of its message.
 4. **Browser.** The core's repository half goes behind a default `repo` feature.
    `gitsheets-wasm` builds the rest, with no imports, and `gitsheets/title`
    wraps it.
@@ -62,8 +63,9 @@ record it names.
       (`title-browser.test.ts`).
 - [x] CLI output without `--title` is byte for byte what it was
       (`cli-titles.test.ts`).
-- [x] axi output for a sheet whose records have only keys is unchanged
+- [x] axi output without `--title` holds no title, with a template or a heading
       (`titles.test.ts`).
+- [x] No API response holds a title (`issue-titles.test.ts`, by route).
 - [x] The full suites, type checks and clippy pass, in CI too.
 
 ## Risks / unknowns
@@ -81,7 +83,10 @@ record it names.
   need a store outside the data tree and a pruning rule; the spec says what it
   would hold.
 - Adding `title` to an issue reached the HTTP API, where an issue may name a
-  record the caller cannot read. `gitsheets-api` leaves it out.
+  record the caller cannot read. `gitsheets-api` leaves it out. Review found
+  that titles in `message` text reached the API's `detail` all the same, and
+  changed CLI output for markdown sheets that had asked for nothing, so titles
+  are data only and the CLIs show them on request.
 - The publish workflow's new steps run for the first time at the next `v*` tag.
 
 ## Follow-ups

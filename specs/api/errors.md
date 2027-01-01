@@ -124,7 +124,7 @@ interface ValidationIssue {
 
 The `source` field identifies which layer raised the issue: one of the three per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`. A check issue's `path` is `[]`: it is about the whole record ([behaviors/checks.md § Issues](../behaviors/checks.md#issues)).
 
-A message that names a record gives its title after its key, as in `staff/ihollow (Hollowbrook, Ines): …` ([behaviors/titles.md § In messages](../behaviors/titles.md#in-messages)).
+`title` is the record's content, kept apart from `message`, which never holds it ([behaviors/titles.md § On issues and conflicts](../behaviors/titles.md#on-issues-and-conflicts)).
 
 ## Why typed errors
 
