@@ -1105,10 +1105,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#partition-by-facts-that-cannot-change" class="md-nav__link">
+  <a href="#partition-by-the-transactions-date" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Partition by facts that cannot change
+        Partition by the transaction&rsquo;s date
       
     </span>
   </a>
@@ -1413,10 +1413,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#partition-by-facts-that-cannot-change" class="md-nav__link">
+  <a href="#partition-by-the-transactions-date" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Partition by facts that cannot change
+        Partition by the transaction&rsquo;s date
       
     </span>
   </a>
@@ -1609,22 +1609,22 @@
 <li><strong>One writer.</strong> Run the sync from one place. Two clones that both commit pulls will fork the branch.</li>
 <li><strong>Commit nothing when nothing changed.</strong> A pull that finds no difference should leave no commit.</li>
 </ul>
-<h3 id="partition-by-facts-that-cannot-change">Partition by facts that cannot change<a class="headerlink" href="#partition-by-facts-that-cannot-change" title="Permanent link"> ¶</a></h3>
-<p>A record&rsquo;s key is its path. A reference to the record stores that key, which is what lets gitsheets go straight to the file with no scan. So a partition taken from a field someone can edit upstream moves the record and breaks every reference to it.</p>
-<p>Partition only by facts the outside system fixes when it creates the record:</p>
+<h3 id="partition-by-the-transactions-date">Partition by the transaction&rsquo;s date<a class="headerlink" href="#partition-by-the-transactions-date" title="Permanent link"> ¶</a></h3>
+<p>A record&rsquo;s key is its path. A reference to the record stores that key, which is what lets gitsheets go straight to the file with no scan. So a change to a field the path is built from moves the record, and references to its old key must be rewritten.</p>
+<p>That is a cost to weigh, not a reason to avoid dates. For transactions, partition by the date the transaction takes effect, by year and month:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># mirror branch: .gitsheets/transactions.toml</span>
 <span class="k">[gitsheet]</span>
 <span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'transactions'</span>
-<span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'${{ account }}/${{ created: YYYY/MM }}/${{ id }}'</span>
+<span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'${{ date: YYYY/MM }}/${{ id }}'</span>
 </code></pre></div>
 <ul>
-<li><strong>Use the creation time</strong>, not a business date. A posting date, a due date or a document date can be corrected later. The time the outside system created the record cannot.</li>
+<li><strong>The effective date is the useful one.</strong> It is how people look for a transaction, and in an archive it is what makes a tree readable. It can be edited upstream, but it rarely is.</li>
+<li><strong>When it is edited, the record moves.</strong> The next pull shows the move. The reconcile that follows rewrites the references to it, in the same commit as the move comes in.</li>
 <li><strong>Leave dates out of small lists.</strong> Vendors, customers and accounts go at <code>${{ id }}</code> alone.</li>
-<li><strong>A frozen archive may use any date.</strong> When a system has been retired and its mirror will never be pulled again, nothing can move.</li>
+<li><strong>Avoid fields that change often.</strong> A status, an amount or an assignee in the path would move records all the time.</li>
 </ul>
-<p>If a mirror must be repartitioned later, do it in one commit that moves the files, and rewrite the references to it in the reconcile that follows.</p>
 <h3 id="the-outside-id-should-be-unique-across-the-sheet">The outside id should be unique across the sheet<a class="headerlink" href="#the-outside-id-should-be-unique-across-the-sheet" title="Permanent link"> ¶</a></h3>
-<p>The path is unique. The outside system&rsquo;s id is not guaranteed to be: a faulty pull could file one id under two partitions. Have the sync check for that after each pull, and refuse to commit a pull that fails.</p>
+<p>The path is unique. The outside system&rsquo;s id is not guaranteed to be: a faulty pull, or a moved record that left its old copy behind, could file one id under two partitions. Have the sync check for that after each pull, and refuse to commit a pull that fails.</p>
 <h2 id="into-your-own-records">Into your own records<a class="headerlink" href="#into-your-own-records" title="Permanent link"> ¶</a></h2>
 <p>Declare the mirror as a source on the working branch, and bring each new mirror commit in with a reconcile:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># working branch: .gitsheets/sources/bank.toml</span>
