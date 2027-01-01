@@ -268,6 +268,7 @@ const open = await sheet.findByIndex('byProjectStatus', 'p1:open');  // T[] (non
 - `keyFn` returns `undefined`/`null` → exclude from index
 - `eager: true` builds at definition time (returns Promise); `false` (default) builds lazily on first `findByIndex`
 - Indexes rebuild when the underlying tree hash changes
+- A built unique index refuses a duplicate `upsert`/`patch` (`IndexError` `index_unique_conflict`) made through the handle it is defined on. In a transaction, define it on one `tx.sheet(name)` handle and keep that handle; each call returns a new one without indexes
 - **For markdown sheets**: index builds always use body-less reads. A `keyFn` referencing `record.body` sees `undefined`. Don't index on body content; index on frontmatter fields. `findByIndex` returns body-less records — `sheet.loadBody(record)` to hydrate.
 
 ### Diff

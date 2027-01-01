@@ -331,7 +331,7 @@ sheet.defineIndex(
 - `opts.eager?: boolean` — default `false` (lazy)
 - `keyFn(record): string | undefined` — return `undefined` to exclude a record from the index
 
-See [behaviors/indexing.md](../behaviors/indexing.md) for build, invalidation, and conflict semantics.
+Once built, a unique index refuses a conflicting `upsert` or `patch` through this handle with `IndexError` (`index_unique_conflict`), before anything is staged ([what it guards](../behaviors/indexing.md#what-a-unique-index-guards)). See [behaviors/indexing.md](../behaviors/indexing.md) for build, invalidation, and conflict semantics.
 
 ### `sheet.findByIndex(name, key)`
 

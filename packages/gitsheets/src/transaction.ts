@@ -219,6 +219,9 @@ export class Transaction {
   ) => Sheet<T>;
   /** Sheet names already opened in the core transaction (open-once per name). */
   readonly #openedSheets = new Set<string>();
+  /** Writes staged per sheet, and raw-file writes, which may land in any sheet. */
+  readonly #sheetWrites = new Map<string, number>();
+  #rawWrites = 0;
   #closed = false;
 
   /**
@@ -272,6 +275,16 @@ export class Transaction {
     this.#openedSheets.add(name);
   }
 
+  /** @internal — grows whenever the named sheet's records may have changed in this transaction. */
+  sheetRevision(name: string): number {
+    return (this.#sheetWrites.get(name) ?? 0) + this.#rawWrites;
+  }
+
+  /** @internal — a Sheet staged a change to the named sheet's records. */
+  touchSheet(name: string): void {
+    this.#sheetWrites.set(name, (this.#sheetWrites.get(name) ?? 0) + 1);
+  }
+
   /**
    * Returns a Sheet whose writes route through this transaction's private tree.
    *
@@ -312,6 +325,7 @@ export class Transaction {
     }
     const payload = typeof content === 'string' ? content : Buffer.from(content);
     const hash = callCore(() => this.#coreTx.writeFile(path, payload));
+    this.#rawWrites++;
     return makeBlobHandle(this.#gitDir, hash, '100644');
   }
 
@@ -328,7 +342,9 @@ export class Transaction {
         'transaction is already closed — obtain a fresh Transaction via repo.transact',
       );
     }
-    return callCore(() => this.#coreTx.deleteFile(path));
+    const deleted = callCore(() => this.#coreTx.deleteFile(path));
+    if (deleted) this.#rawWrites++;
+    return deleted;
   }
 
   /**

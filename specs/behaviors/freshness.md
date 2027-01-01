@@ -53,7 +53,9 @@ downstream of it:
   comparison and lazily rebuilt on its next `findByIndex` (the "out-of-band
   ref movement" path in [indexing.md](indexing.md#invalidation)). Note the
   cost: a rebuild is a full body-less scan of the sheet, per index, per
-  rebind that actually changed the tree.
+  rebind that actually changed the tree. A built unique index also
+  [guards writes](indexing.md#what-a-unique-index-guards): that check reads
+  the sheet again only when something other than this handle changed it.
 
 ### Rebind semantics
 

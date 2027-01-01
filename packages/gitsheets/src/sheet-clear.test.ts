@@ -134,7 +134,7 @@ describe('Sheet.clear', () => {
     // simulate an external mutation; the per-instance handle's index
     // wouldn't auto-invalidate, but the clear() inside the transaction
     // does invalidate the in-tx sheet's indexes. The behavior under test
-    // is that clear() invokes #invalidateIndexes() (added with the fix).
+    // is that findByIndex reads the cleared tree, and not the earlier build.
     await repo.transact({ message: 'clear' }, async (tx) => {
       const txSheet = tx.sheet('users');
       txSheet.defineIndex(
