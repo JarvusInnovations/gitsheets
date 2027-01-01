@@ -72,11 +72,12 @@ sheet.defineIndex('byLegacyId', { unique: true, eager: true }, (r) => r.legacyId
 
 ### On `Sheet.upsert(record)` / `Sheet.delete(record)` (same instance)
 
-Indices update synchronously after the mutation succeeds. The record's old keys (computed from the *previous* on-disk state, when available) are removed from each index; the new keys are added.
+The next `findByIndex` sees the write, by building the index again:
 
-Without a pre-mutation read (e.g., a brand-new upsert), there's no old key to remove — straightforward addition.
+- **A standing sheet's** write commits, and the commit rebinds the snapshot (below).
+- **A transaction-bound sheet** reads the transaction's tree again on every `findByIndex`.
 
-For updates where the record changed identity-fields (the key from `keyFn` differs from before), the old key is removed and the new key is added in one synchronous step.
+The keys that the [pre-write check](#what-a-unique-index-guards) of a built unique index consults are kept apart from the lookup, and do follow each write with no read of the sheet: the record's old key is removed and its new key is added.
 
 ### On read-snapshot rebind (ref movement)
 
@@ -101,9 +102,23 @@ This is a deliberate simplification — coordinating indices across instances wo
 
 When `opts.unique: true`:
 
-- **Lazy build:** the conflict throws on first `findByIndex` call (or any `upsert`/`delete` that triggers a build). `IndexError` (`index_unique_conflict`) names both conflicting paths.
+- **Lazy build:** the conflict throws on first `findByIndex` call. `IndexError` (`index_unique_conflict`) names both conflicting paths.
 - **Eager build:** the conflict throws from the `defineIndex` Promise.
-- **Mutation that would create a conflict:** `Sheet.upsert(record)` throws `IndexError` (`index_unique_conflict`) before writing to the tree. The mutation is aborted; the tree is unchanged. (This is the *only* index-related validation that affects writes — non-unique indices never block a write.)
+- **Mutation that would create a conflict:** `Sheet.upsert(record)` throws `IndexError` (`index_unique_conflict`) before writing to the tree. The mutation is aborted; the tree is unchanged. (This is the *only* index-related validation that affects writes — non-unique indices never block a write.) A record that moves to a new path does not conflict with its own old path. `willChange` runs the same check.
+
+### What a unique index guards
+
+A unique index guards the writes made **through the handle it is defined on**, every one of them, from its first successful build. Before that (a lazy index no lookup has built yet) it refuses nothing, and a write does not build it.
+
+- **A standing sheet's own `upsert` and `patch`.** The check runs against the commit the write lands on, so a record committed by another handle or process is seen too.
+- **The same calls made inside `repo.transact`.** They are checked against the transaction's tree, writes staged earlier in it included.
+- **A transaction-bound sheet's `upsert` and `patch`**, when the index is defined and built on that `tx.sheet(name)` handle. The check covers what the transaction has staged, through any handle. Each `tx.sheet(name)` call returns a new handle with no indices, so define the index once and keep the handle.
+
+Not guarded: a write through a handle without the index, even when another handle has one; `repo.merge`; another process; plain git.
+
+The check costs nothing while only this handle writes to the sheet. When something else has changed the sheet, the next write first reads it once, body-less, as a build does. A standing sheet also reads it once in each `repo.transact` it upserts in.
+
+When a duplicate is committed past the index, `findByIndex` throws `index_unique_conflict` until it is repaired. Writes are not blocked by it: an upsert is refused only when another record holds its own key, so the write that repairs the duplicate goes through.
 
 ## Memory + performance
 
