@@ -151,9 +151,8 @@ describe('generated ids over HTTP', () => {
 
 describe('unique fields over HTTP', () => {
   it('a submission that makes a duplicate is refused at accept; one the target already holds does not block', async () => {
-    const config = (await fx.repo.readFile('.gitsheets/submission-ledger.toml'))!.toString();
     await fx.repo.transact({ message: 'unique ref' }, async (tx) => {
-      tx.writeFile('.gitsheets/submission-ledger.toml', `${config}\n[gitsheet.fields.ref]\nunique = true\n`);
+      tx.writeFile('.gitsheets/submission-ledger.toml', `${CHECKED('submission')}\n[gitsheet.fields.ref]\nunique = true\n`);
     });
     const entry = (id: string, ref: string) => ({ id, ref, debit: 1, credit: 1 });
     await fx.repo.transact({ message: 'seed' }, async (tx) => {
