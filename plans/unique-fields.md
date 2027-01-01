@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [record-checks-and-generated-ids]
 specs:
   - specs/behaviors/unique-fields.md
@@ -16,6 +16,7 @@ specs:
   - specs/api/http.md
   - specs/concepts.md
 issues: []
+pr: 443
 ---
 
 # Plan: unique fields
