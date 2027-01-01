@@ -141,6 +141,7 @@ For the upcoming markdown-format sheets ([#158](https://github.com/JarvusInnovat
 - **Memory:** ~1 entry per record per index. For a sheet of 10,000 records, three indices ≈ 30k Map entries. Trivial.
 - **Build:** one walk of the sheet — same cost as `queryAll`. Pays once per ref-change.
 - **Lookup:** `Map.get` — constant time.
+- **Write through a handle with a built unique index:** no read while only that handle writes to the sheet; one walk when something else has changed it since. A standing sheet also walks once in each `repo.transact` it upserts in.
 
 For sheets with > ~100k records, consider whether to keep all records in a single sheet vs splitting by path template segment. Indices stay efficient at that scale, but `queryAll` (the build trigger) doesn't.
 
@@ -180,7 +181,19 @@ try {
 }
 ```
 
-So an index isn't just a read accelerator — it's also an enforced uniqueness constraint at write time.
+So a built unique index isn't just a read accelerator — it also refuses a duplicate at write time, for every write made **through the handle it is defined on**. A record that moves to a new path does not conflict with itself. An index that has not been built yet refuses nothing, so use `eager: true` (or look something up first) when you rely on it.
+
+Inside a transaction, define the index on the handle you write with, and keep that handle, since each `tx.sheet(...)` call returns a new one:
+
+```typescript
+await repo.transact({ message: 'import users' }, async (tx) => {
+  const users = tx.sheet('users');
+  await users.defineIndex('byEmail', { unique: true, eager: true }, (r) => r.email.toLowerCase());
+  for (const row of rows) await users.upsert(row);   // checked against the sheet and the rows before it
+});
+```
+
+Writes through other handles, another process, a merge and plain git are not guarded. If one of those commits a duplicate, `findByIndex` throws until it is repaired, and the write that repairs it is allowed.
 
 ## See also
 
