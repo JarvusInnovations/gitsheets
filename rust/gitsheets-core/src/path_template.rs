@@ -253,6 +253,19 @@ impl Template {
         Ok(segments.join("/"))
     }
 
+    /// Render the template against a record as a *label* — a record's title
+    /// (`specs/behaviors/titles.md`) — instead of a path. The components are
+    /// the same and join the same way, but a label names no file, so no
+    /// character is refused, and it must never fail a read: a component that
+    /// cannot render, an expression that throws included, is `None`.
+    pub fn render_label(&self, record: &Value, engine: &mut Engine) -> Option<String> {
+        let mut segments = Vec::with_capacity(self.components.len());
+        for component in &self.components {
+            segments.push(self.render_component(component, record, engine, false).ok().flatten()?);
+        }
+        Some(segments.join("/"))
+    }
+
     /// Render a single component to `Some(text)` or `None` (un-renderable).
     /// Returns `Err` for a genuine engine failure (a non-reference JS
     /// exception while evaluating an expression) — and, in `strict` mode
@@ -359,6 +372,16 @@ impl Template {
     ///
     /// Insertion-ordered and de-duplicated, matching the host's `Set` spread.
     pub fn get_field_names(&self) -> Vec<String> {
+        self.scan_field_names(extract_identifiers)
+    }
+
+    /// [`Self::get_field_names`] for a title, whose expressions often hold
+    /// text: words inside a quoted string are not taken for fields.
+    pub fn label_field_names(&self) -> Vec<String> {
+        self.scan_field_names(|source| extract_identifiers(&blank_quoted(source)))
+    }
+
+    fn scan_field_names(&self, identifiers: impl Fn(&str) -> Vec<String>) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for c in &self.components {
@@ -379,7 +402,7 @@ impl Template {
                         }
                     }
                     Part::Expression { source, .. } => {
-                        for id in extract_identifiers(source) {
+                        for id in identifiers(source) {
                             if seen.insert(id.clone()) {
                                 out.push(id);
                             }
@@ -501,6 +524,36 @@ fn extract_identifiers(source: &str) -> Vec<String> {
             i += 1;
         }
     }
+    out
+}
+
+/// `source` with each `'…'` and `"…"` string literal replaced by a space. A
+/// quote that never closes is left as it is.
+fn blank_quoted(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find(['\'', '"']) {
+        let quote = rest[start..].chars().next().expect("found");
+        out.push_str(&rest[..start]);
+        let inner = &rest[start + 1..];
+        let mut escaped = false;
+        let end = inner.char_indices().find_map(|(i, c)| {
+            let closes = c == quote && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes.then_some(i)
+        });
+        match end {
+            Some(i) => {
+                out.push(' ');
+                rest = &inner[i + 1..];
+            }
+            None => {
+                out.push(quote);
+                rest = inner;
+            }
+        }
+    }
+    out.push_str(rest);
     out
 }
 

@@ -12,6 +12,8 @@
 //! variant's identity (and its `code`/`status`/`class`) survives the crossing,
 //! so a binding branches on cause without parsing prose.
 
+use crate::title::record_label;
+
 /// Which validation layer raised a [`ValidationIssue`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssueSource {
@@ -59,6 +61,9 @@ pub struct ValidationIssue {
     /// structural validation — see `specs/behaviors/contracts.md` "Consumer
     /// verification"). `None` for a single-record write-time issue.
     pub record: Option<String>,
+    /// The title of the record `record` names, when it says more than the key
+    /// (`specs/behaviors/titles.md`).
+    pub title: Option<String>,
     /// For a reference issue (`source == Reference`): the referring sheet,
     /// the target sheet, and the unresolved value. Surfaced flat on the
     /// bindings as `sheet` / `target` / `value`.
@@ -490,6 +495,24 @@ impl Error {
         }
     }
 
+    /// A refused attachment, with the title of the record of `sheet` it was
+    /// for. Any other error is returned as it is.
+    pub(crate) fn with_record_title(mut self, sheet: &str, title: &str) -> Self {
+        if let Error::AttachmentTypeRefused { message, issues }
+        | Error::AttachmentTooLarge { message, issues }
+        | Error::AttachmentMalformed { message, issues }
+        | Error::AttachmentCountExceeded { message, issues } = &mut self
+        {
+            for issue in issues.iter_mut() {
+                issue.title = Some(title.to_string());
+            }
+            if let Some(ValidationIssue { record: Some(key), message: why, .. }) = issues.first() {
+                *message = format!("{sheet}/{}: {why}", record_label(key, Some(title)));
+            }
+        }
+        self
+    }
+
     /// Conflicting paths, present only for [`Error::IndexUniqueConflict`].
     pub fn conflicting_paths(&self) -> &[String] {
         match self {
@@ -677,6 +700,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: None,
                 record: None,
+                title: None,
                 reference: None,
             }],
         };
@@ -707,6 +731,7 @@ mod tests {
                 code: Some("pattern".into()),
                 contract: Some("example.com/c/v1".into()),
                 record: Some("people/jane".into()),
+                title: None,
                 reference: None,
             }],
         };

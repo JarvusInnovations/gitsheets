@@ -909,6 +909,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitsheets-wasm"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "gitsheets-core",
+ "indexmap",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "gix"
 version = "0.83.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

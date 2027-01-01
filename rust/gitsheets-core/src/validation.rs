@@ -167,6 +167,7 @@ impl CompiledSchema {
                 contract,
                 // Single-record write-time validation — no multi-record report.
                 record: None,
+                title: None,
                 reference: None,
             });
         }

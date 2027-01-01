@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::canonical;
 use crate::checks::{self, CheckDef, CompiledChecks};
+use crate::config::SheetConfig;
 use crate::engine::Engine;
 use crate::error::{Error, Result, ValidationIssue};
 use crate::geometry::{self, Declaration};
@@ -32,6 +33,7 @@ use crate::path_template::is_windows_invalid;
 use crate::record;
 use crate::schema_refs::{self, SchemaFiles};
 use crate::sheet::{join_path, Sheet};
+use crate::title::Titler;
 use crate::validation::{self, CompiledSchema};
 use crate::value::{self, Value};
 
@@ -772,7 +774,7 @@ pub fn verify_sheet_contract(
     // composed with the sheet's own schema/contracts) and validate every
     // current record against it.
     let mut rules = DocumentRules::compile(&value)?;
-    let issues = tag_records(sheet.list(ctx, tree, true)?, |record| rules.validate(record))
+    let issues = tag_records(sheet.config(), sheet.list(ctx, tree, true)?, |record| rules.validate(record))
         .map(|mut issue| {
             issue.contract = Some(name.clone());
             issue
@@ -843,14 +845,28 @@ impl DocumentRules {
     }
 }
 
-/// The issues `validate` finds in each record, marked with its path.
+/// The issues `validate` finds in each record of a sheet configured by
+/// `config`, marked with the record's path and title.
 fn tag_records(
+    config: &SheetConfig,
     records: Vec<(String, Value)>,
     mut validate: impl FnMut(&Value) -> Vec<ValidationIssue>,
 ) -> impl Iterator<Item = ValidationIssue> {
+    // Compiled at the first bad record; a good sheet never needs it.
+    let mut titler: Option<Titler> = None;
+    let config = config.clone();
     records.into_iter().flat_map(move |(path, record)| {
-        validate(&record).into_iter().map(move |mut issue| {
+        let issues = validate(&record);
+        if !issues.is_empty() && titler.is_none() {
+            titler = config.titler().ok();
+        }
+        let title = match &mut titler {
+            Some(t) if !issues.is_empty() => t.title_beside(&record, &path),
+            _ => None,
+        };
+        issues.into_iter().map(move |mut issue| {
             issue.record = Some(path.clone());
+            issue.title = title.clone();
             issue
         })
     })
@@ -887,7 +903,7 @@ pub fn adoption_issues(
         .add(&config.checks, None, &mut engine)
         .map_err(|why| Error::ConfigInvalid { message: format!("{config_path}: gitsheet.checks: {why}") })?;
     let records = sheet.list_records(ctx, tree, true)?;
-    Ok(tag_records(records, |record| {
+    Ok(tag_records(&config, records, |record| {
         let issues = effective.compiled.validate(record);
         if issues.is_empty() {
             effective_checks.run(record, &mut engine)
