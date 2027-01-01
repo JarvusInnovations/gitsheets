@@ -128,10 +128,7 @@ is built:
   field, and not otherwise.
 - Path templates say what a change to a partition field does: the record
   moves, its key changes, and references to it must be rewritten. They advise
-  a field that rarely changes. (Amended December 31, 2026, the day it was
-  accepted: the owner ruled that an editable date such as a transaction's
-  effective date is a fine partition, since it rarely changes and a change
-  only moves a record.)
+  a field that rarely changes.
 - The library gives applications a way to build and refresh their own indexes
   from the tree hash of each partition, so a rebuild reads only what changed.
 
