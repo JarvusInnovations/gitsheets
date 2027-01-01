@@ -7,7 +7,7 @@ Every sheet declares a **path template** that determines where each record's TOM
 ## Applies To
 
 - [api/sheet.md](../api/sheet.md) — `upsert`, `delete`, `query`, `queryFirst`, `queryAll`, `pathForRecord`
-- [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet].path` config
+- [`.gitsheets/<sheet>.toml`](../concepts.md#sheet) — `[gitsheet].path` config; the syntax and expression evaluation are also `[gitsheet].title`'s ([titles.md](titles.md))
 
 ## Syntax
 

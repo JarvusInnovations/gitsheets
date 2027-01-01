@@ -193,6 +193,8 @@ gitsheets query posts --filter status=published --no-body --format=csv
 
 ## Title from H1
 
+(Not to be confused with `[gitsheet].title`, the template for a record's [title](titles.md), which on a content-typed sheet falls back to the heading the body opens with, whether or not it is copied to a field.)
+
 When `[gitsheet.format].title` names a field, the format pipeline treats that field as a denormalization of the body's first H1.
 
 ### Invariant

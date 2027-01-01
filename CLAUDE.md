@@ -47,7 +47,7 @@ Start at [specs/README.md](specs/README.md). The spec index:
 - [specs/concepts.md](specs/concepts.md) — vocabulary: Repository, Sheet, Record, Transaction, Store, Index
 - [specs/deferred.md](specs/deferred.md) — features intentionally out of scope for v1.0 (do NOT silently implement these)
 - [specs/api/](specs/api/) — per-symbol API contracts (Repository, Sheet, Transaction, Store, Errors, CLI)
-- [specs/behaviors/](specs/behaviors/) — cross-cutting rules (path templates, validation, checks, generated ids, normalization, transactions, freshness, default branch / submodule mode, indexing, aggregation, rollups, merge, push sync, attachments, patch semantics, contracts, references, sources, geometry)
+- [specs/behaviors/](specs/behaviors/) — cross-cutting rules (path templates, record titles, validation, checks, generated ids, normalization, transactions, freshness, default branch / submodule mode, indexing, aggregation, rollups, merge, push sync, attachments, patch semantics, contracts, references, sources, geometry)
 - [specs/decisions/](specs/decisions/) — decision records: the options weighed for a choice and why the others lost (reasoning only; the specs say what is true). List them with `.claude/skills/specops/scripts/specops decisions`
 
 Plans live in [plans/](plans/) — see [plans/README.md](plans/README.md).
@@ -154,6 +154,7 @@ npm install
 npm run build         # tsc → packages/gitsheets/dist/
 npm test              # vitest
 npm run type-check
+npm run build:wasm -w gitsheets   # the browser title module (needs the wasm32-unknown-unknown Rust target)
 ```
 
 Single-workspace operations also work directly: `npm install -w gitsheets <pkg>`, `npm test -w gitsheets`.

@@ -139,6 +139,7 @@ Flags:
 - `--format <json|csv|tsv|toml|geojson>` (default: `json`). `geojson` writes one RFC 7946 `FeatureCollection` ([behaviors/geometry.md § GeoJSON](../behaviors/geometry.md#geojson)), streamed, ending in a newline: one `Feature` per record, `geometry` from the sheet's geometry marks. `--fields` projects each feature's `properties`; `--limit` caps the features. A sheet that marks no geometry is `ConfigError` (`geometry_undeclared`, exit 64) before any output. When some records hold geometry fields that do not make a geometry, they are written with `"geometry": null` and one line on stderr counts them: `` gitsheets: <n> record(s) with invalid geometry written with null geometry; run `git sheet check <sheet>` ``.
 - `--headers` (CSV/TSV only; default: true)
 - `--no-body` — for content-typed (markdown/mdx) sheets, suppress the body field in the output. No effect on TOML sheets. See [behaviors/content-types.md](../behaviors/content-types.md#lazy-body-loading).
+- `--title` — add each record's [title](../behaviors/titles.md) as `_title`, after its fields (and after `--fields`). Off by default: the output otherwise feeds back into `upsert`. Not taken with `--format=geojson` (exit 2).
 
 ### `git sheet aggregate <sheet>`
 
@@ -171,6 +172,7 @@ git sheet read users users/janedoe --format=toml
 Flags:
 
 - `--format <json|toml|csv|tsv>` — output format. Default: pretty-printed JSON.
+- `--title` — add the record's [title](../behaviors/titles.md) as `_title`.
 
 ### `git sheet edit <sheet> <path>`
 
@@ -186,7 +188,7 @@ Honors the same transaction flags as `upsert`.
 
 With a file: verify a record file in the working tree is parseable, valid, and in canonical form. Valid means [`sheet.validateRecord`](sheet.md#sheetvalidaterecordrecord): the sheet's effective schema, contracts included, and its [checks](../behaviors/checks.md). Doesn't commit — works against the working tree only. References are not resolved in this mode: the targets a working-tree file names may themselves be uncommitted files.
 
-Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
+Without a file: check every **committed** record of the sheet (at `--ref` when given, else the default branch) with [`sheet.checkRecords()`](sheet.md#sheetcheckrecordsopts) — schema validity, [checks](../behaviors/checks.md) and [references](../behaviors/references.md). Writes nothing. Prints one line per issue to stdout, `<record>: <field path>: <message>`, where `<record>` is the key, followed by ` (<title>)` when the record has a [title](../behaviors/titles.md#in-messages) besides it, and exits `22` when there are any, `0` when there are none. This is how a project finds dangling references, or records that fail a check, in data that predates the declaration.
 
 ```bash
 git sheet check datasets                          # every committed dataset: schema + checks + references

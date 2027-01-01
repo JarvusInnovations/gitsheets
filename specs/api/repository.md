@@ -293,7 +293,7 @@ interface MergeResult {
   tree: string | null;        // the merged tree (merged / dry-run)
   commit: string | null;      // the merge commit (merged) or the tip adopted (fast-forward / up-to-date)
   mergedRecords: string[];    // record paths re-done at the record level
-  conflicts: Array<{ path: string; kind: 'field' | 'delete-modify' | 'blob' | 'tree'; field?: string; ours?: string; theirs?: string }>;
+  conflicts: Array<{ path: string; kind: 'field' | 'delete-modify' | 'blob' | 'tree'; field?: string; ours?: string; theirs?: string; title?: string }>;  // title: the record's, when it has one besides its key (behaviors/titles.md)
   issues: ValidationIssue[];  // dry-run: what the reference pass found (a committing merge throws instead); [] otherwise
 }
 ```

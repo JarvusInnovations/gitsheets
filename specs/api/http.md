@@ -866,7 +866,7 @@ Every failure is a problem document (RFC 9457), `Content-Type: application/probl
 
 ### Validation issues
 
-An issue is the library's `ValidationIssue`, as JSON, plus `change`:
+An issue is the library's `ValidationIssue`, as JSON, plus `change` and without `title`. A [title](../behaviors/titles.md) is text from the record, and an issue may name a record the caller cannot read, such as the one a delete leaves dangling:
 
 ```typescript
 interface ValidationIssue {

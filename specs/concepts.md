@@ -52,6 +52,10 @@ Path templates serve two roles:
 
 See [behaviors/path-templates.md](behaviors/path-templates.md) for the syntax and traversal rules.
 
+## Title
+
+What to call a record when showing it to a person: the text of the sheet's optional `title` template (the path template's grammar), else the heading a markdown body opens with, else the record's key. A label, never a key: it is not unique and nothing finds a record by it. See [behaviors/titles.md](behaviors/titles.md).
+
 ## Attachment
 
 A binary blob colocated with a record. Stored at `<recordPath>/<attachmentName>` — e.g., a record at `users/jane.toml` may have an attachment at `users/jane/avatar.jpg`.

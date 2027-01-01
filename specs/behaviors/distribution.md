@@ -20,6 +20,12 @@ Every published gitsheets artifact ships from this repo on a prefix-namespaced g
 | `@gitsheets/core-napi` (+6 platform packages) | npm | `core-napi-v*` | **Tag-stamped at publish; never pre-committed.** Workspace manifests sync to the released version *after* publish |
 | `gitsheets` (Python) | PyPI | `py-v*` | **Committed in `rust/gitsheets-py/Cargo.toml`** (maturin reads it); the tag must match the committed version, and the workflow fails loudly on mismatch |
 
+### The WebAssembly module ships inside `gitsheets`
+
+`dist/title/gitsheets-title.wasm`, which the `gitsheets/title` entry loads ([titles.md § In a browser](titles.md#in-a-browser)), is not a package of its own. `publish-npm.yml` builds it from `rust/gitsheets-wasm` at the tagged commit, with the Rust toolchain's `wasm32-unknown-unknown` target, before the tests run, and the tests fail in CI without it. It is never committed. Because the [ordering rule](#release-sequencing-across-tracks) has a core change released as `@gitsheets/core-napi` first, the module and the addon a release depends on hold the same evaluator.
+
+`npm run build` does not build it, so that other work needs no wasm toolchain; `npm run build:wasm -w gitsheets` does.
+
 ### Pre-releases pin exactly
 
 A semver range admits a pre-release only when one of its comparators names a pre-release of the same `major.minor.patch`: `^2.19.0` does not match `2.19.0-rc.1`, and neither does `*`. So a pre-release of `gitsheets-axi` or `gitsheets-api` whose `gitsheets` range were `^<major.minor.patch>` would install a published `gitsheets` release beside it (or none, before the release exists), not the pre-release it was built and tested with. For a pre-release version (one with a `-` suffix) the workflow therefore pins `gitsheets` to that exact version; for a release, to `^<version>`. Pre-releases are published under the `next` dist-tag, releases under `latest`.

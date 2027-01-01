@@ -101,14 +101,14 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 #### `sheets`
 
 - `sheets` / `sheets list` — every configured sheet, as in the home view.
-- `sheets view <name>` — one sheet's `name`, `root`, `format`, `path` template, `path_fields`, record count, and `body_field` (content-typed sheets), plus its schema properties with types, formats, enums, and required markers.
+- `sheets view <name>` — one sheet's `name`, `root`, `format`, `path` template, `path_fields`, record count, `title` and `title_fields` (sheets with a [title](../behaviors/titles.md) template), and `body_field` (content-typed sheets), plus its schema properties with types, formats, enums, and required markers.
 
 #### `query`
 
 `query <sheet> [--filter expr …] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--prefix p] [export flags]`
 
 - Lists matching records as a `records` table, `count: <shown> of <matched> total`, plus each record's `path`.
-- Default columns are format-aware: on TOML sheets the path-template fields plus the first scalar fields (capped at 4); on markdown sheets the path fields, the title field, and `body_size`. `--fields` appends columns.
+- Default columns are format-aware: on TOML sheets the path-template fields plus the first scalar fields (capped at 4); on markdown sheets the path fields, the title field, and `body_size`. `--fields` appends columns. A `_title` column follows `path` when some listed record has a [title](../behaviors/titles.md) besides its key, except where the only titles are headings the sheet already copies to a field.
 - `--sort` orders by a field (missing values last); `--desc` reverses.
 - `--limit` caps the stdout preview (default 100, clamped to 1–10000). Rows hidden by the limit are reported in a hint.
 - `--group-by <field>` replaces the record list with `{value,count}` facets over the whole matched set, biggest first. It is computed host-side, not through `aggregate`: any value kind groups (datetimes by ISO string), and records missing the field count under the empty value.
@@ -129,7 +129,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 #### `read`
 
-`read <sheet> <path> [--full] [--prefix p]` — one record by its rendered path (a trailing `.toml` / `.md` / `.mdx` is stripped), as a single blob read through `sheet.get` with no scan. All fields are shown; on a content-typed sheet the body is truncated to about 500 characters unless `--full`. No record at the path is `NOT_FOUND`.
+`read <sheet> <path> [--full] [--prefix p]` — one record by its rendered path (a trailing `.toml` / `.md` / `.mdx` is stripped), as a single blob read through `sheet.get` with no scan. All fields are shown, then `_path`, `_sheet`, and `_title` when the record has a [title](../behaviors/titles.md) besides its key; on a content-typed sheet the body is truncated to about 500 characters unless `--full`. No record at the path is `NOT_FOUND`.
 
 #### `upsert`
 
@@ -142,6 +142,8 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 - `--delete-missing` also deletes existing records not in the input set, in the same commit (an exact re-sync).
 - **Generated ids.** On a sheet that declares [`generate`](../behaviors/generated-ids.md), a record that lacks the field is a create. The preflight fills it with [`sheet.generateFields`](sheet.md#sheetgeneratefieldsrecords), so the path and the outcome it reports are the ones written. A single upsert adds `generated` (each field and its value) to its output; a batch adds a `generated` table (`row`, `path`, and the values), one row per record that got one. `--dry-run` counts such rows as `will-change` and shows no ids, since the real run draws its own.
 - `--allow-missing-body` maps to `upsert`'s `allowMissingBody` ([api/sheet.md](sheet.md#sheetupsertrecord-opts)).
+
+A single result that names the record it wrote adds `title` when the record has one besides its key; so do `patch`'s and `delete`'s.
 
 #### `patch`
 
@@ -159,7 +161,7 @@ After a commit from `upsert`, `patch`, `delete`, or `rename`, the output carries
 
 #### `diff`
 
-`diff <sheet> [<src-ref>] [--patches] [--limit n] [--prefix p]` — `sheet.diffFrom(<src-ref>)` as a table of `status` (`added` / `modified` / `deleted` / `renamed`), `path`, `srcHash`, `dstHash`; `--patches` adds RFC 6902 ops per change. `<src-ref>` defaults to the empty tree (every record `added`). `--limit` defaults to 1000. An unresolvable ref is `REF_ERROR`.
+`diff <sheet> [<src-ref>] [--patches] [--limit n] [--prefix p]` — `sheet.diffFrom(<src-ref>)` as a table of `status` (`added` / `modified` / `deleted` / `renamed`), `path`, `src_hash`, `dst_hash`, then `title` when some listed record has one besides its key (the new version's; the last one of a deleted record); `--patches` adds RFC 6902 ops per change. `<src-ref>` defaults to the empty tree (every record `added`). `--limit` defaults to 1000. An unresolvable ref is `REF_ERROR`.
 
 #### `normalize`
 

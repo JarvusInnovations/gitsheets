@@ -120,6 +120,10 @@ The check costs nothing while only this handle writes to the sheet. When somethi
 
 When a duplicate is committed past the index, `findByIndex` throws `index_unique_conflict` until it is repaired. Writes are not blocked by it: an upsert is refused only when another record holds its own key, so the write that repairs the duplicate goes through.
 
+## The title index
+
+`sheet.titles()` is an index the library defines itself, from key to [record title](titles.md#the-title-index). It lives and is invalidated as the indexes here are, and because a title depends on nothing but the record and the config, it rebuilds from the changed records alone.
+
 ## Memory + performance
 
 - Each index entry costs roughly `key.length + 24` bytes plus a reference to the record (which is held by the sheet's in-memory record cache, not duplicated).
