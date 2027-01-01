@@ -99,6 +99,8 @@ List records.
 - **TOML sheets** — path-template fields + first scalar schema properties, capped at 4 columns.
 - **Markdown/MDX sheets** — path-template fields + `title` (if in schema) + `body_size` (byte count). Body content itself never appears in lists — that belongs in `read`. Reads are **body-less by default** on these sheets (`query` / `count` / `distinct` parse only frontmatter) unless a `--filter` targets the body field, `--fields` names it, or an export flag is set — so listing a few thousand markdown records is a sub-second read, not a scan of every body.
 
+A `_title` column follows `path` when a listed record has a [title](sheet-config.md#record-titles-title) besides its key. `diff` adds a `title` column, and single-record `upsert` / `patch` / `delete` results a `title`, on the same rule. Exports never carry it.
+
 The summary line `count: N of M total` is always present so agents know when results are paginated.
 
 **Bulk export — the round-trip out of gitsheets.** The `--*-out` flags are a side-channel: stdout stays the token-cheap TOON preview, and the file carries **every matched record** (ignoring `--limit`). A bare flag auto-writes an owner-only (`0600`) file under `$TMPDIR/gitsheets-axi/`; `=path` persists it wherever you point it. At most one export flag per invocation. On write, stdout gains `wrote:` / `columns:` / a `jq` hint so you can compose the follow-up without opening the file:
@@ -164,7 +166,7 @@ Fresh → `result: no-op`, no commit. Writing a rollup sheet → `SHEET_DERIVED`
 
 ### `gitsheets-axi read <sheet> <path> [--full]`
 
-Single-record detail. For markdown/mdx sheets, the body field is truncated to ~500 chars with `(truncated, N chars total)` and a `--full` hint. Surfaces `_path` and `_sheet` as plain fields (the `RECORD_PATH_KEY` / `RECORD_SHEET_KEY` Symbol annotations).
+Single-record detail. For markdown/mdx sheets, the body field is truncated to ~500 chars with `(truncated, N chars total)` and a `--full` hint. Surfaces `_path` and `_sheet` as plain fields (the `RECORD_PATH_KEY` / `RECORD_SHEET_KEY` Symbol annotations), and `_title` when the record has a [title](sheet-config.md#record-titles-title) besides its key.
 
 ### `gitsheets-axi upsert <sheet> [--data <json>] [flags]`
 

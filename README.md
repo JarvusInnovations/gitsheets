@@ -29,6 +29,11 @@ f3a91c2 contacts upsert ada
  contacts/ada.toml | 2 ++
 ```
 
+A sheet can also say what to call a record when a person is looking, in the same
+template syntax: `title = '${{ name }}'`. Listings, diffs and error messages
+then show `ada (Ada Lovelace)`, and an editor can title a draft in the browser
+with the same engine ([record titles](https://jarvusinnovations.github.io/gitsheets/titles/)).
+
 A record is a file. A change is a commit. Everything git can do with commits
 (blame, revert, branch, push, diff, sign) now applies to your data — and
 gitsheets knows the files are records: two branches of a data repo merge

@@ -103,6 +103,7 @@ gitsheets query posts --filter 'publishedAt>=2026-01-01' --filter 'publishedAt<2
 - `--format <json|csv|tsv|toml|geojson>` — default `json` (newline-delimited). `geojson`: one RFC 7946 FeatureCollection (feature `id` = record path, `geometry` from the schema's geometry mark, `null` when absent or invalid); exit 64 `geometry_undeclared` when the sheet marks none
 - `--headers` / `--no-headers` — emit a header row for CSV/TSV (default true)
 - `--body` / `--no-body` — for content-typed (markdown/mdx) sheets, include or suppress the body field. Default `true`. No effect on TOML sheets.
+- `--title` — add each record's title as `_title` (also on `read`; not with `--format=geojson`). Strip it before piping into `upsert`.
 
 TOML output emits a `[[records]]` array round-trippable through `upsert --format=toml`.
 

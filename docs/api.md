@@ -40,7 +40,7 @@ import type {
   DiffStatus, DiffOptions, DiffChange,
   AggregateSpec, AggregatesSpec, AggregateModifiers, AggregateOptions,
   AttachmentBlobHandle, AttachmentEntry,
-  Format, FormatConfig,
+  Format, FormatConfig, RecordTitle,
   OpenStoreOptions, Store, StoreTx, StoreTransactFn, ValidatorMap, InferRecord,
   PushDaemonOptions, PushDaemonStatus, PushFailureReason, BackoffConfig,
   JSONSchema, StandardSchemaV1, ValidationIssue, StandardSchemaResult,
@@ -50,7 +50,9 @@ import type {
 } from 'gitsheets';
 ```
 
-No deep imports (`gitsheets/lib/Sheet`) — the implementation can rearrange `packages/gitsheets/src/` freely without notice. The package-root surface is the only stable API.
+One more entry, `gitsheets/title`, needs no Node and runs in a browser: `createTitler(config, { wasm? })` → `Promise<Titler>`, `{ fields, titleOf(record, key?) }` ([Record titles](titles.md#in-a-browser)).
+
+No deep imports (`gitsheets/lib/Sheet`) — the implementation can rearrange `packages/gitsheets/src/` freely without notice. The package root and `gitsheets/title` are the only stable API.
 
 ## Factories
 
@@ -136,6 +138,9 @@ const store = await openStore(repo, {
 | `sheet.loadBody(record)` | `Promise<T>` — hydrate a body-less record (content-typed sheets) |
 | `sheet.refresh()` | Rebind this sheet's read snapshot to the default branch's current tree (out-of-band movement; own commits auto-refresh) |
 | `sheet.pathForRecord(record)` | `Promise<string>` — rendered path, no write |
+| `sheet.titleOf(record)` | `Promise<RecordTitle>` — `{ title, source }`: what to call the record when showing it to a person ([Record titles](titles.md)) |
+| `sheet.titleFields()` | `Promise<string[]>` — the fields the `title` template names, in template order |
+| `sheet.titles()` | `Promise<ReadonlyMap<string, RecordTitle>>` — every record's title by key, kept in memory and updated from changed records |
 | `sheet.validateRecord(record)` | `Promise<T>` — run every validation layer the sheet has (schema, contracts, [checks](checks.md), its validator) without writing; throws `ValidationError` |
 | `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` — each record with its missing [generated ids](generated-ids.md) filled as a create would; writes nothing |
 | `sheet.checkRecords({ references? })` | `Promise<ValidationIssue[]>` — every schema failure, failed [check](checks.md) and dangling [reference](references.md) among the sheet's records at its read tree; writes nothing. `references: false` leaves references out |

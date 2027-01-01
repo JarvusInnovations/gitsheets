@@ -5,8 +5,9 @@ A sheet is declared by a TOML file at `.gitsheets/<sheet-name>.toml` in the data
 ## Table of contents
 
 - [Minimal config](#minimal-config)
-- [Top-level `[gitsheet]`](#top-level-gitsheet) — root, path
+- [Top-level `[gitsheet]`](#top-level-gitsheet) — root, path, title
 - [Path template syntax](#path-template-syntax) — `${{ field }}`, expressions, recursive `**`
+- [Record titles: `title`](#record-titles-title) — a human label for each record
 - [`[gitsheet.schema]`](#gitsheetschema) — JSON Schema validation
 - [`[gitsheet.fields.<name>]`](#gitsheetfieldsname) — per-field rules (sort, reference)
 - [`[gitsheet.format]`](#gitsheetformat) — TOML (default) / markdown / mdx
@@ -33,6 +34,7 @@ That's it. Records live at `users/<slug>.toml`. No validation, no normalization 
 | --- | --- | --- |
 | `root` | string | Sub-directory under the data root where this sheet's records live. Required. |
 | `path` | string | Path template — see below. Required. Non-empty string. |
+| `title` | string | Title template: what to call a record when showing it to a person. Same syntax as `path`. Optional — see [Record titles](#record-titles-title). |
 
 The sheet's full storage location is `<data-root>/<root>/<rendered-path>.<ext>`, where:
 
@@ -128,6 +130,21 @@ Only the leaf component is a record file; intermediate `**` matches subdirectori
 ### Invalid characters
 
 Per the spec, rendered segments reject Windows-invalid characters: `< > : " | ? *` and control chars (0x00–0x1f). For non-recursive segments, `/` is also rejected (preventing accidental path-structure expansion). Recursive segments allow `/`.
+
+## Record titles: `title`
+
+```toml
+path  = '${{ slug }}'
+title = '${{ last_name }}, ${{ first_name }}'   # → "Hollowbrook, Ines"
+```
+
+- Same grammar and expressions as `path`. A label, **not a key**: never unique-checked, never used to find a record.
+- A record's title is the first that gives text: the `title` template; on a markdown sheet, the `# heading` the body *opens* with; the record's key. A blank or un-renderable template (one missing field is enough) falls through — it never errors on a record.
+- Don't set `title = '${{ slug }}'` or repeat the H1: the fallbacks already do that.
+- With a schema, a plain `${{ field }}` must be declared (`properties` or `required`); it need not be required. An undeclared one is `ConfigError` at open. Expressions are exempt.
+- A bare date field has no text form: use a bucket (alone between `/`s) or an expression.
+- Not `[gitsheet.format].title`, which copies a markdown body's first H1 into a record field.
+- Read with `sheet.titleOf(record)`, `sheet.titles()`, `sheet.titleFields()`; `git sheet query|read --title`; in a browser, `createTitler` from `gitsheets/title`.
 
 ## `[gitsheet.schema]`
 
