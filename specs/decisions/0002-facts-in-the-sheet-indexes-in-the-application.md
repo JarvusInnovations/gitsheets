@@ -9,7 +9,7 @@ governs:
   - specs/api/sheet.md
 ---
 
-# 0002: A sheet declares facts about its data; an application owns its indexes
+# 0002: Indexes and uniqueness belong to the application, and the key stays the path
 
 ## Question
 
@@ -17,8 +17,9 @@ A sheet's path template is its one built-in index: given a record's key,
 gitsheets goes straight to the file. Applications also need to find records by
 other fields, and some of those fields are meant to be unique. Where is an
 index declared, in the sheet's definition or in the application that reads the
-sheet? And may a record's key differ from its path, so that a sheet can be
-partitioned without the partition showing up in every reference to it?
+sheet? Does a sheet say which of its fields are unique? And may a record's
+key differ from its path, so that a sheet can be partitioned without the
+partition showing up in every reference to it?
 
 The question came up while working out how to partition a branch mirrored from
 an outside system. Such a sheet is filed by partition and then by the outside
@@ -30,7 +31,7 @@ people think of as the key.
 - A path is unique, and a key must lead to its record with no scan. This is a
   core property of gitsheets, and the owner will not trade it.
 - A reference stores the target's key, and the key is the path. So a partition
-  field that can change moves the record and breaks every reference to it.
+  field that changes moves the record, and references to it must be rewritten.
 - A write through the command line or the library, with no long-lived process,
   must not pay for a walk of the whole sheet.
 - Two applications reading one repository want different lookups. Neither
@@ -43,32 +44,25 @@ people think of as the key.
 
 ## Options
 
-### A: Facts in the sheet, indexes in the application
+### A: Indexes and uniqueness in the application
 
-The sheet's definition holds statements that are true of the data for every
-reader, and that would be a data error if false: a field's schema, what a field
-refers to, and that a field is unique. Indexes are not declared there. An
+The sheet's definition holds what is true of the data for every reader and can
+be checked on every write: a field's schema, and what a field refers to. It
+does not list indexes, and it does not say that a field is unique. An
 application defines the indexes it needs, in code, and they stay in memory and
-out of the repository.
-
-A declared unique field has three strengths, and each is stated as what it is:
-
-- **Verified on demand.** The check command walks the sheet and reports
-  duplicates. A sync tool runs it after a pull, on the sheet it just rewrote.
-- **Enforced where an index exists.** A process that has built a unique index
-  on the field refuses a conflicting write, as the library does today.
-- **Not enforced on a plain write.** A write with no index built does no scan.
+out of the repository. Where an application needs a field to be unique, it
+defines a unique index on it, and that index refuses a conflicting write.
 
 The key stays the path. A sheet is partitioned by fields that rarely change.
 When one does change, the record moves and references to it are rewritten.
 
 - **Buys:** the key still leads straight to the record; the repository holds
-  no derived index files; applications are free to differ; the declaration
-  never claims more than is checked.
-- **Costs:** a duplicate can be committed by a plain write and found only at
-  the next check; a reference to a partitioned sheet carries the partition;
-  repartitioning a referenced sheet means one commit that moves the files and
-  rewrites the references.
+  no derived index files; applications are free to differ; the sheet's
+  definition never claims more than every write upholds.
+- **Costs:** uniqueness holds only for writes that go through an application
+  with the index built, so a plain write can commit a duplicate; a reference
+  to a partitioned sheet carries the partition; repartitioning a referenced
+  sheet means one commit that moves the files and rewrites the references.
 
 ### B: A key declared apart from the path
 
@@ -99,7 +93,18 @@ The sheet may mark a field unique, and nothing verifies it.
 - **Buys:** no cost at all.
 - **Costs:** it reads as a guarantee and is not one.
 
-### E: Uniqueness enforced on every write
+### E: `unique` declared, and verified only on demand
+
+The sheet may mark a field unique. A check command walks the sheet and reports
+duplicates when asked. A plain write does no check.
+
+- **Buys:** no cost on a write; a sync tool can run the check after a pull.
+- **Costs:** a second meaning of "declared" beside the schema and references,
+  which every write upholds. A reader of the definition cannot tell which kind
+  a statement is. The check is something an application can already run with
+  its own index.
+
+### F: Uniqueness enforced on every write
 
 Every write to a sheet with a unique field checks the whole sheet, by a scan or
 by an index kept in the same commit.
@@ -117,25 +122,24 @@ A. The owner chose it in the discussion that raised the question.
 - C lost because an index serves one way of reading, and belongs with the
   reader.
 - D lost because an unchecked `unique` misleads.
-- E lost because the check costs more on every write than a duplicate found at
-  the next check costs.
+- E lost because a statement in a sheet's definition should be one that every
+  write upholds, and the check is not worth its own place beside an
+  application's index.
+- F lost because the check costs more on every write than it is worth.
 
-What follows from it, to be written into the specs it governs before anything
-is built:
+What follows from it:
 
-- A field in a sheet's definition may be declared unique. The check command
-  verifies it. The library enforces it through a built unique index on that
-  field, and not otherwise.
+- The sheet configuration has no `unique` setting and no list of indexes.
 - Path templates say what a change to a partition field does: the record
   moves, its key changes, and references to it must be rewritten. They advise
   a field that rarely changes.
-- The library gives applications a way to build and refresh their own indexes
-  from the tree hash of each partition, so a rebuild reads only what changed.
+- A tool that mirrors an outside system, and needs each outside id to appear
+  once, checks that itself after a pull.
 
 ## Revisit if
 
-- Duplicates in declared-unique fields are found at checks often enough that
-  finding them later costs more than preventing them.
+- Duplicates keep reaching repositories through plain writes, often enough
+  that a declaration every write upholds would be worth its cost.
 - Many applications on one repository turn out to define the same index, so
   that sharing its definition would save more than it costs.
 - Repartitioning a referenced sheet becomes routine instead of rare.
