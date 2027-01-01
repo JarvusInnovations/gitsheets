@@ -468,6 +468,8 @@
       
         
       
+        
+      
     
     
     
@@ -531,6 +533,34 @@
     
   
     Path templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../titles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record titles
   
 
     
@@ -2053,6 +2083,7 @@ gitsheets<span class="w"> </span>query<span class="w"> </span>places<span class=
 <li><code>--format &lt;json|csv|tsv|toml|geojson&gt;</code> — output format. Default <code>json</code> (newline-delimited).</li>
 <li><code>--headers</code> / <code>--no-headers</code> — emit a header row for CSV/TSV. Default <code>true</code>.</li>
 <li><code>--body</code> / <code>--no-body</code> — for content-typed (markdown/mdx) sheets, include or suppress the body field in the output. Default <code>true</code>. Use <code>--no-body</code> for bulk metadata pipelines on large bodies. No effect on TOML sheets.</li>
+<li><code>--title</code> — add each record&rsquo;s <a href="../titles/">title</a> as <code>_title</code>. <code>read</code> takes it too. Not with <code>--format=geojson</code>. On other commands it adds the title after the key in lines that name a record, as in <code>check staff --title</code>.</li>
 </ul>
 <p>TOML output emits a <code>[[records]]</code> array of tables, round-trippable through <code>upsert --format=toml</code>.</p>
 <p>GeoJSON output is one RFC 7946 <code>FeatureCollection</code> for a sheet whose schema or contract declares its geometry (<a href="../geometry/">Geometry and GeoJSON</a>); <code>--fields</code> projects each feature&rsquo;s <code>properties</code>. A sheet with no declaration exits 64 (<code>geometry_undeclared</code>).</p>

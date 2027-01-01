@@ -468,6 +468,8 @@
       
         
       
+        
+      
     
     
     
@@ -531,6 +533,34 @@
     
   
     Path templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../titles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Record titles
   
 
     
@@ -1923,7 +1953,7 @@
 <span class="w">  </span><span class="nx">DiffStatus</span><span class="p">,</span><span class="w"> </span><span class="nx">DiffOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">DiffChange</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">AggregateSpec</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregatesSpec</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregateModifiers</span><span class="p">,</span><span class="w"> </span><span class="nx">AggregateOptions</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">AttachmentBlobHandle</span><span class="p">,</span><span class="w"> </span><span class="nx">AttachmentEntry</span><span class="p">,</span>
-<span class="w">  </span><span class="nx">Format</span><span class="p">,</span><span class="w"> </span><span class="nx">FormatConfig</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">Format</span><span class="p">,</span><span class="w"> </span><span class="nx">FormatConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">RecordTitle</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">OpenStoreOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">Store</span><span class="p">,</span><span class="w"> </span><span class="nx">StoreTx</span><span class="p">,</span><span class="w"> </span><span class="nx">StoreTransactFn</span><span class="p">,</span><span class="w"> </span><span class="nx">ValidatorMap</span><span class="p">,</span><span class="w"> </span><span class="nx">InferRecord</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">PushDaemonOptions</span><span class="p">,</span><span class="w"> </span><span class="nx">PushDaemonStatus</span><span class="p">,</span><span class="w"> </span><span class="nx">PushFailureReason</span><span class="p">,</span><span class="w"> </span><span class="nx">BackoffConfig</span><span class="p">,</span>
 <span class="w">  </span><span class="nx">JSONSchema</span><span class="p">,</span><span class="w"> </span><span class="nx">StandardSchemaV1</span><span class="p">,</span><span class="w"> </span><span class="nx">ValidationIssue</span><span class="p">,</span><span class="w"> </span><span class="nx">StandardSchemaResult</span><span class="p">,</span>
@@ -1932,7 +1962,8 @@
 <span class="w">  </span><span class="nx">ContractDocumentFormat</span><span class="p">,</span><span class="w"> </span><span class="nx">CanonicalContractHashOptions</span><span class="p">,</span>
 <span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">'gitsheets'</span><span class="p">;</span>
 </code></pre></div>
-<p>No deep imports (<code>gitsheets/lib/Sheet</code>) — the implementation can rearrange <code>packages/gitsheets/src/</code> freely without notice. The package-root surface is the only stable API.</p>
+<p>One more entry, <code>gitsheets/title</code>, needs no Node and runs in a browser: <code>createTitler(config)</code> → <code>Promise&lt;Titler&gt;</code>, <code>{ fields, needsSandbox, titleOf(record, key?) }</code>; <code>createSandboxedTitler(config, { timeoutMs?, startTimeoutMs?, frameUrl? })</code> → <code>Promise&lt;SandboxedTitler&gt;</code>, <code>{ fields, titleOf, titlesOf, dispose }</code>, both asynchronous; and the strings <code>SANDBOX_FRAME_HTML</code> and <code>FRAME_SCRIPT_HASH</code> (<a href="../titles/#in-a-browser">Record titles</a>).</p>
+<p>No deep imports (<code>gitsheets/lib/Sheet</code>) — the implementation can rearrange <code>packages/gitsheets/src/</code> freely without notice. The package root and <code>gitsheets/title</code> are the only stable API.</p>
 <h2 id="factories">Factories<a class="headerlink" href="#factories" title="Permanent link"> ¶</a></h2>
 <h3 id="openrepoopts-promiserepository"><code>openRepo(opts?)</code> → <code>Promise&lt;Repository&gt;</code><a class="headerlink" href="#openrepoopts-promiserepository" title="Permanent link"> ¶</a></h3>
 <p>Open a <code>Repository</code> against a git directory. Discovers from cwd upward when <code>gitDir</code> is omitted. Fresh-but-initialized repositories (no commits yet) are supported.</p>
@@ -2098,6 +2129,18 @@
 <tr>
 <td><code>sheet.pathForRecord(record)</code></td>
 <td><code>Promise&lt;string&gt;</code> — rendered path, no write</td>
+</tr>
+<tr>
+<td><code>sheet.titleOf(record)</code></td>
+<td><code>Promise&lt;RecordTitle&gt;</code> — <code>{ title, source }</code>: what to call the record when showing it to a person (<a href="../titles/">Record titles</a>)</td>
+</tr>
+<tr>
+<td><code>sheet.titleFields()</code></td>
+<td><code>Promise&lt;string[]&gt;</code> — the fields the <code>title</code> template names, in template order</td>
+</tr>
+<tr>
+<td><code>sheet.titles()</code></td>
+<td><code>Promise&lt;ReadonlyMap&lt;string, RecordTitle&gt;&gt;</code> — every record&rsquo;s title by key, kept in memory and updated from changed records</td>
 </tr>
 <tr>
 <td><code>sheet.validateRecord(record)</code></td>
