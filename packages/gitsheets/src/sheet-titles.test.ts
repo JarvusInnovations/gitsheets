@@ -11,6 +11,7 @@ import { addon } from './core.js';
 import { ConfigError, IndexError, PathTemplateError, ValidationError } from './errors.js';
 import { Template } from './path-template/index.js';
 import { openRepo, type Repository } from './repository.js';
+import { RECORD_PATH_KEY } from './sheet.js';
 import { testRepo, type TestRepoHandle } from './test-helpers/test-repo.js';
 
 const handles: TestRepoHandle[] = [];
@@ -83,6 +84,13 @@ describe('Sheet.titleOf', () => {
     expect(await notes.titleOf(bare)).toEqual({ title: 'Opening day', source: 'heading' });
   });
 
+  it('a body that cannot be read leaves the key', async () => {
+    const { repo } = await seed({ ...SEED, 'notes/broken.md': '+++\nnot toml\n+++\n\n# Heading\n' });
+    const notes = await repo.openSheet('notes');
+    const bare = { slug: 'broken', [RECORD_PATH_KEY]: 'broken' };
+    expect(await notes.titleOf(bare)).toEqual({ title: 'broken', source: 'key' });
+  });
+
   it('titles a record that is not stored, and fails as the path does when only the key is left', async () => {
     const { repo } = await seed();
     const staff = await repo.openSheet('staff');
@@ -133,6 +141,15 @@ describe('Sheet.titles', () => {
       ['later', { title: 'later', source: 'key' }],
       ['opens', { title: 'Opening day', source: 'heading' }],
     ]);
+  });
+
+  it('a record that does not parse has its key, and the others their titles', async () => {
+    const { repo } = await seed({ ...SEED, 'staff/broken.toml': 'not toml\n', 'notes/broken.md': '+++\nnot toml\n+++\n\n# Heading\n' });
+    const staff = await (await repo.openSheet('staff')).titles();
+    expect(staff.get('broken')).toEqual({ title: 'broken', source: 'key' });
+    expect(staff.get('ihollow')!.title).toBe('Hollowbrook, Ines');
+    const notes = await (await repo.openSheet('notes')).titles();
+    expect([notes.get('broken')!.source, notes.get('opens')!.title]).toEqual(['key', 'Opening day']);
   });
 
   it('does nothing when nothing moved, and reads only the records a commit changed', async () => {
@@ -224,8 +241,9 @@ describe('the title config key', () => {
   });
 });
 
-describe('titles in messages', () => {
-  it('a unique-index conflict names the record that holds the key with its title', async () => {
+// Data, never text: `message` reads as it would on a sheet with no titles.
+describe('titles on issues and conflicts', () => {
+  it('a unique-index conflict names the record that holds the key by its key alone', async () => {
     const { repo } = await seed();
     const staff = await repo.openSheet('staff');
     await staff.defineIndex('byLast', { unique: true, eager: true }, (r) => r['last_name'] as string);
@@ -234,7 +252,7 @@ describe('titles in messages', () => {
       const error = await write().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(IndexError);
       expect(error).toMatchObject({
-        message: expect.stringContaining('is already used by ihollow (Hollowbrook, Ines)'),
+        message: expect.stringMatching(/is already used by ihollow$/),
         conflictingPaths: ['ihollow', 'other'],
       });
     }
@@ -252,7 +270,7 @@ describe('titles in messages', () => {
     expect(temp).not.toHaveProperty('title');
   });
 
-  it('an unresolved reference names the referring record with its title', async () => {
+  it('an unresolved reference carries the title of the referring record', async () => {
     const { repo } = await seed({
       ...SEED,
       '.gitsheets/teams.toml': "[gitsheet]\nroot = 'teams'\npath = '${{ slug }}'\ntitle = 'Team ${{ name }}'\n[gitsheet.fields.lead]\nreference = { sheet = 'staff' }\n",
@@ -261,19 +279,19 @@ describe('titles in messages', () => {
     const error = await (await repo.openSheet('staff')).delete('ihollow').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ValidationError);
     expect(error).toMatchObject({
-      message: expect.stringMatching(/^teams\/blue \(Team Blue\): lead: /),
+      message: expect.stringMatching(/^teams\/blue: lead: /),
       issues: [expect.objectContaining({ sheet: 'teams', record: 'blue', title: 'Team Blue' })],
     });
   });
 
-  it('a refused attachment names the record with its title', async () => {
+  it('a refused attachment carries the title of its record', async () => {
     const { repo } = await seed({
       ...SEED,
       '.gitsheets/staff.toml': `${STAFF}[gitsheet.attachments]\nmaxSize = 100\ntypes = ['image/png']\nmaxCount = 1\n`,
     });
     const staff = await repo.openSheet('staff');
     await expect(staff.setAttachment('ihollow', 'a.gif', 'x')).rejects.toMatchObject({
-      message: expect.stringMatching(/^staff\/ihollow \(Hollowbrook, Ines\): a\.gif: /),
+      message: expect.stringMatching(/^staff\/ihollow: a\.gif: /),
       issues: [expect.objectContaining({ record: 'ihollow', title: 'Hollowbrook, Ines' })],
     });
     await expect(staff.setAttachment('temp', 'a.gif', 'x')).rejects.toMatchObject({

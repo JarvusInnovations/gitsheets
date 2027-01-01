@@ -1,29 +1,28 @@
 import { RECORD_PATH_KEY, type Sheet } from 'gitsheets';
 
+/** The help line of a command that takes `--title`. */
+export const TITLE_FLAG_HELP = `  --title              Show record titles (the sheet's \`title\` template, or the heading a
+                       markdown body opens with, or the key)`;
+
+/** The longest title a line of text shows, in characters. */
+const TITLE_LIMIT = 120;
+
 /**
- * A record's title for output that already shows its key
- * (specs/behaviors/titles.md "Where titles show"): `undefined` when the title
- * is only the key, or repeats it, so it would say nothing. Pass `key` for a record that does
- * not carry its path, as a diff's does not.
+ * What to call the record stored at `key`, for a command given `--title`
+ * (gitsheets' specs/behaviors/titles.md "Where titles show"). Never fails: a
+ * title that cannot be made is the key.
  */
-export async function titleBeside(
-  sheet: Sheet,
-  record: object,
-  key?: string,
-): Promise<string | undefined> {
-  const keyed = key === undefined ? record : { ...record, [RECORD_PATH_KEY]: key };
-  const { title, source } = await sheet.titleOf(keyed as never);
-  const shown = (keyed as Record<symbol, unknown>)[RECORD_PATH_KEY];
-  return source === 'key' || title === shown ? undefined : title;
+export async function titleFor(sheet: Sheet, record: object, key: string): Promise<string> {
+  try {
+    return (await sheet.titleOf({ ...record, [RECORD_PATH_KEY]: key } as never)).title;
+  } catch {
+    return key;
+  }
 }
 
-/** `{ title }` for a result object that names one record, or nothing to add. */
-export async function titleEntry(sheet: Sheet, record: object): Promise<{ title?: string }> {
-  const title = await titleBeside(sheet, record);
-  return title === undefined ? {} : { title };
-}
-
-/** How a message names a record: its key, then its title when it has one. */
+/** How a line names a record: its key, then its title when it is given one. */
 export function keyWithTitle(key: string, title: string | undefined): string {
-  return title === undefined ? key : `${key} (${title})`;
+  if (title === undefined || title === key) return key;
+  const chars = [...title];
+  return `${key} (${chars.length > TITLE_LIMIT ? `${chars.slice(0, TITLE_LIMIT - 1).join('')}…` : title})`;
 }

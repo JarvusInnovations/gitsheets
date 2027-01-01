@@ -98,32 +98,29 @@ pub fn title_of(
 }
 
 /// The level-one heading `body` opens with: its first non-blank line, when
-/// that is `# <text>`. The same heading form the codec reads
-/// (`codec::extract_first_h1`), which finds one anywhere in the body.
+/// that is `# <text>` from the first column, less a closing run of `#`. The
+/// same heading form the codec reads (`codec::extract_first_h1`), which finds
+/// one anywhere in the body. Any other opening line, whatever a Markdown
+/// renderer makes of it, is no heading here.
 pub fn opening_heading(body: &str) -> Option<&str> {
     let line = body.lines().find(|l| !l.trim().is_empty())?;
     let text = line.strip_prefix("# ")?.trim();
+    // `# Title ##` is closed; the `#` of `# C#` is text.
+    let open = text.trim_end_matches('#');
+    let text = if open.is_empty() || open.ends_with([' ', '\t']) { open.trim_end() } else { text };
     (!text.is_empty()).then_some(text)
 }
 
-/// `text` trimmed, with each line break and the blanks around it as one
-/// space; `None` when nothing is left.
+/// `text` as one line that is safe to print: each control character, line
+/// breaks and terminal escapes among them, and the blanks around it become one
+/// space, and the ends are trimmed. `None` when nothing is left.
 fn one_line(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text
-        .split(['\n', '\r'])
+    let parts: Vec<&str> = text
+        .split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .filter(|part| !part.is_empty())
         .collect();
-    (!lines.is_empty()).then(|| lines.join(" "))
-}
-
-/// How a message names a record: its key, then the title [`title_beside`]
-/// gives. `ihollow (Hollowbrook, Ines)`.
-pub fn record_label(key: &str, title: Option<&str>) -> String {
-    match title {
-        Some(t) => format!("{key} ({t})"),
-        None => key.to_string(),
-    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// A sheet's title rule on its own, without the sheet: what titles a record
@@ -216,7 +213,17 @@ mod tests {
         for body in ["Intro\n\n# Later", "## Two", "#NoSpace", "# ", "", "  \n"] {
             assert_eq!(title(None, Some("body"), &rec(&[("slug", "a"), ("body", body)])).1, TitleSource::Key, "{body:?}");
         }
+        for body in [" # Indented", "#\tTab", "<!-- note -->\n# After", "import X from 'x'\n\n# After", "Setext\n===", "# ##"] {
+            assert_eq!(opening_heading(body), None, "{body:?}");
+        }
         assert_eq!(opening_heading("# A\r\n\r\ntext"), Some("A"));
+    }
+
+    #[test]
+    fn a_heading_loses_its_closing_hashes_and_keeps_its_markup() {
+        for (body, text) in [("# A ##", "A"), ("# A #  ", "A"), ("# C#", "C#"), ("# *A* `b`", "*A* `b`"), ("# #1 fan", "#1 fan")] {
+            assert_eq!(opening_heading(body), Some(text), "{body:?}");
+        }
     }
 
     #[test]
@@ -262,11 +269,39 @@ mod tests {
     }
 
     #[test]
-    fn a_label_adds_the_title_only_when_it_says_more() {
+    fn a_title_beside_its_key_must_say_more() {
         let mut t = Titler::compile("${{ slug }}", Some("${{ slug }}"), None).unwrap();
         assert_eq!(t.title_beside(&rec(&[("slug", "a")]), "a"), None);
         assert_eq!(t.title_beside(&rec(&[("slug", "a")]), "b"), Some("a".into()));
-        assert_eq!(record_label("a", Some("Ann")), "a (Ann)");
-        assert_eq!(record_label("a", None), "a");
+    }
+
+    #[test]
+    fn control_characters_become_spaces() {
+        let r = rec(&[("slug", "a"), ("t", "a\u{1b}[31mb\u{85}c\u{2028}d\u{2029} e\u{b}f\tg\u{7f}")]);
+        assert_eq!(title(Some("${{ t }}"), None, &r).0, "a [31mb c d e f g");
+        assert_eq!(title(None, Some("t"), &rec(&[("slug", "a"), ("t", "# A\u{1b}]0;x\u{7}B")])).0, "A ]0;x B");
+    }
+
+    #[test]
+    fn a_blank_field_is_a_missing_one() {
+        for first in ["", "  ", "\n", "\u{1b}"] {
+            let r = rec(&[("slug", "a"), ("last", "Marsh"), ("first", first)]);
+            assert_eq!(title(Some("${{ last }}, ${{ first }}"), None, &r), ("a".into(), TitleSource::Key), "{first:?}");
+            // An expression speaks for itself.
+            assert_eq!(title(Some("${{ last + first.trim() + '.' }}"), None, &r).1, TitleSource::Template);
+        }
+    }
+
+    #[test]
+    fn field_names_skip_the_text_of_template_literals() {
+        for (template, names) in [
+            ("${{ `Dr. ${n} of Foo` }}", &["n"][..]),
+            ("${{ `a ${ on ? `b ${deep.x}` : 'c' } d` + last }}", &["on", "deep", "last"]),
+            ("${{ `${ ({ k: v }).k } words` }}", &["k", "v"]),
+            ("${{ name.replace(/'/g, '') + last }}", &["name", "last"]),
+            ("${{ name.replace(/`/g, '') + last }}", &["name", "g", "last"]),
+        ] {
+            assert_eq!(Titler::compile("${{ slug }}", Some(template), None).unwrap().field_names(), names, "{template}");
+        }
     }
 }

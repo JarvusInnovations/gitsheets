@@ -1142,11 +1142,6 @@ interface TitleIndex {
   readonly byBlob: ReadonlyMap<string, RecordTitle | null>;
 }
 
-/** How a message names a record: `ihollow (Hollowbrook, Ines)`, or the key alone. */
-export function recordLabel(key: string, title: string | undefined): string {
-  return title === undefined || title === key ? key : `${key} (${title})`;
-}
-
 // --- Sheet class ---
 
 export interface SheetConstructorOptions<T extends RecordLike = RecordLike> {
@@ -2056,7 +2051,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
     const title = this.#titleSync(config, record as RecordLike, key);
     const body = config.format.body;
     if (title.source !== 'key' || body === undefined || key === undefined || body in record) return title;
-    const whole = await this.get(key);
+    // A file that cannot be read gives no heading; the key stands.
+    const whole = await this.get(key).catch(() => undefined);
     return whole === undefined ? title : this.#titleSync(config, whole as RecordLike, key);
   }
 
@@ -2145,13 +2141,6 @@ export class Sheet<T extends RecordLike = RecordLike> {
       }
       throw err;
     }
-  }
-
-  /** How a message names the record stored at `key`, which it is about to report on. */
-  async #labelAt(key: string): Promise<string> {
-    const record = await this.get(key).catch(() => undefined);
-    const title = record && (await this.titleOf(record).catch(() => undefined));
-    return recordLabel(key, title?.title);
   }
 
   /**
@@ -3018,8 +3007,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     ) as unknown as { path: string; nextText: string; record: RecordLike };
 
     // Pre-write unique-index check — throws before staging any bytes.
-    const clash = this.#uniqueIndexClash(candidate.record, candidate.path, prevArg);
-    if (clash !== undefined) throw await this.#uniqueIndexError(clash, candidate.path);
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, prevArg);
 
     // Phase 3 (mutating): write the prepared candidate (deletes the old path on
     // rename, cascading through the core).
@@ -3042,36 +3030,25 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /**
-   * Pre-write unique-index check: the record that already holds a key this one
-   * would take, if any. The caller throws {@link #uniqueIndexError} for it
-   * before staging any bytes (specs/behaviors/indexing.md), so the tree is never
+   * Pre-write unique-index check — throws `IndexError(index_unique_conflict)`
+   * before staging any bytes (specs/behaviors/indexing.md) so the tree is never
    * left contradicting a unique constraint. The caller has brought the guards
    * up to date. A record moving from `previousPath` leaves that path, so it
    * does not conflict with itself.
    */
-  #uniqueIndexClash(
-    normalized: RecordLike,
-    recordPath: string,
-    previousPath: string | undefined,
-  ): { index: string; key: string; owner: string } | undefined {
+  #uniqueIndexPrecheck(normalized: RecordLike, recordPath: string, previousPath: string | undefined): void {
     for (const state of this.#guardedIndexes()) {
       const key = indexKeyOf(state, normalized as T);
       if (key === undefined) continue;
-      const owner = state.guard!.holders(key).find((p) => p !== recordPath && p !== previousPath);
-      if (owner !== undefined) return { index: state.name, key, owner };
+      const ownerPath = state.guard!.holders(key).find((p) => p !== recordPath && p !== previousPath);
+      if (ownerPath !== undefined) {
+        throw new IndexError(
+          'index_unique_conflict',
+          `unique index "${state.name}" on sheet "${this.#name}": key ${JSON.stringify(key)} is already used by ${ownerPath}`,
+          { conflictingPaths: [ownerPath, recordPath] },
+        );
+      }
     }
-    return undefined;
-  }
-
-  async #uniqueIndexError(
-    { index, key, owner }: { index: string; key: string; owner: string },
-    recordPath: string,
-  ): Promise<IndexError> {
-    return new IndexError(
-      'index_unique_conflict',
-      `unique index "${index}" on sheet "${this.#name}": key ${JSON.stringify(key)} is already used by ${await this.#labelAt(owner)}`,
-      { conflictingPaths: [owner, recordPath] },
-    );
   }
 
   /**
@@ -3165,7 +3142,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
       const c = core[i];
       if (c === undefined) continue;
       try {
-        out[i] = { status: 'fulfilled', value: await this.#willChangeFinish(c, prepared[i]!.prevArg) };
+        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c, prepared[i]!.prevArg) };
       } catch (error) {
         reject(i, error);
       }
@@ -3219,12 +3196,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /** `willChange`'s host-side step after the core: unique-index pre-check + result. */
-  async #willChangeFinish(
-    { candidate, wc }: WillChangeCore,
-    previousPath: string | undefined,
-  ): Promise<WillChangeResult> {
-    const clash = this.#uniqueIndexClash(candidate.record, candidate.path, previousPath);
-    if (clash !== undefined) throw await this.#uniqueIndexError(clash, candidate.path);
+  #willChangeFinish({ candidate, wc }: WillChangeCore, previousPath: string | undefined): WillChangeResult {
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, previousPath);
 
     const out: WillChangeResult = { changed: wc.changed, path: wc.path, nextText: wc.nextText };
     if (wc.currentBlobHash !== null) {

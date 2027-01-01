@@ -34,7 +34,7 @@ use crate::rollup::subtree_at;
 use crate::sheet::{join_path, Sheet};
 use crate::source;
 use crate::store::discover_sheets;
-use crate::title::{record_label, Titler};
+use crate::title::Titler;
 use crate::value::Value;
 
 /// Rollup records are always TOML (`rollup.rs`).
@@ -1472,47 +1472,47 @@ pub fn run_pass(
                 .and_then(|r| r.target_source.as_ref())
                 .is_some_and(|s| tolerate.contains(s))
     });
-    let titled = |found: Vec<Found>, tree: &mut MutableTree| -> Result<Vec<ValidationIssue>> {
+    let mut titled = |found: Vec<Found>| -> Vec<ValidationIssue> {
         let mut issues: Vec<ValidationIssue> = found.into_iter().map(|(i, _)| i).collect();
-        add_titles(ctx, tree, &sheets, &mut issues)?;
-        Ok(issues)
+        add_titles(ctx, &mut new_tree, &sheets, &mut issues);
+        issues
     };
     if refused.is_empty() {
-        return titled(tolerated, &mut new_tree);
+        return Ok(titled(tolerated));
     }
-    Err(unresolved(titled(refused, &mut new_tree)?))
+    Err(unresolved(titled(refused)))
 }
 
 /// Give each issue the title of the record it names, as `tree` holds it
-/// (`specs/behaviors/titles.md` "In messages").
+/// (`specs/behaviors/titles.md` "On issues and conflicts"). One that cannot be
+/// made is left out: it must not replace the error being reported.
 fn add_titles(
     ctx: &Context<'_>,
     tree: &mut MutableTree,
     sheets: &BTreeMap<String, SheetInfo>,
     issues: &mut [ValidationIssue],
-) -> Result<()> {
+) {
     let mut titlers: HashMap<String, Option<(SheetConfig, Titler)>> = HashMap::new();
     for issue in issues {
         let (Some(rel), Some(r)) = (&issue.record, &issue.reference) else { continue };
         let Some(info) = sheets.get(&r.sheet) else { continue };
         if !titlers.contains_key(&r.sheet) {
-            let cfg = read_config(ctx, tree, &info.config_path)?.and_then(|c| c.ok());
+            let cfg = read_config(ctx, tree, &info.config_path).ok().flatten().and_then(|c| c.ok());
             let titler = cfg.and_then(|c| c.titler().ok().map(|t| (c, t)));
             titlers.insert(r.sheet.clone(), titler);
         }
         let Some(Some((cfg, titler))) = titlers.get_mut(&r.sheet) else { continue };
         let path = format!("{}{}", join_path(&[&info.base, rel]), info.ext);
-        let Some((_, bytes)) = record::read_blob_entry(ctx, tree, &path)? else { continue };
+        let Ok(Some((_, bytes))) = record::read_blob_entry(ctx, tree, &path) else { continue };
         let record = String::from_utf8(bytes).ok().and_then(|text| codec::parse(&text, &cfg.format).ok());
         issue.title = record.and_then(|rec| titler.title_beside(&rec, rel));
     }
-    Ok(())
 }
 
 fn unresolved(issues: Vec<ValidationIssue>) -> Error {
     let first = &issues[0];
     let sheet = first.reference.as_ref().map(|r| r.sheet.as_str()).unwrap_or("");
-    let record = record_label(first.record.as_deref().unwrap_or(""), first.title.as_deref());
+    let record = first.record.as_deref().unwrap_or("");
     let more = if issues.len() > 1 {
         format!(" (and {} more unresolved reference(s))", issues.len() - 1)
     } else {

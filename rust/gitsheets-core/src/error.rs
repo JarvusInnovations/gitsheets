@@ -12,8 +12,6 @@
 //! variant's identity (and its `code`/`status`/`class`) survives the crossing,
 //! so a binding branches on cause without parsing prose.
 
-use crate::title::record_label;
-
 /// Which validation layer raised a [`ValidationIssue`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssueSource {
@@ -495,19 +493,16 @@ impl Error {
         }
     }
 
-    /// A refused attachment, with the title of the record of `sheet` it was
-    /// for. Any other error is returned as it is.
-    pub(crate) fn with_record_title(mut self, sheet: &str, title: &str) -> Self {
-        if let Error::AttachmentTypeRefused { message, issues }
-        | Error::AttachmentTooLarge { message, issues }
-        | Error::AttachmentMalformed { message, issues }
-        | Error::AttachmentCountExceeded { message, issues } = &mut self
+    /// A refused attachment, its issues carrying the title of the record it was
+    /// for. The message does not: a title is data (`specs/behaviors/titles.md`).
+    pub(crate) fn with_record_title(mut self, title: &str) -> Self {
+        if let Error::AttachmentTypeRefused { issues, .. }
+        | Error::AttachmentTooLarge { issues, .. }
+        | Error::AttachmentMalformed { issues, .. }
+        | Error::AttachmentCountExceeded { issues, .. } = &mut self
         {
-            for issue in issues.iter_mut() {
+            for issue in issues {
                 issue.title = Some(title.to_string());
-            }
-            if let Some(ValidationIssue { record: Some(key), message: why, .. }) = issues.first() {
-                *message = format!("{sheet}/{}: {why}", record_label(key, Some(title)));
             }
         }
         self

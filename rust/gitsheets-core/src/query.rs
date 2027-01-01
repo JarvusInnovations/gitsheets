@@ -522,8 +522,13 @@ pub fn record_titles(
         } else if title.is_none() && format.body.is_none() {
             Some(Title { text: path.clone(), source: TitleSource::Key })
         } else {
-            let record = codec::parse(&read_blob_text(ctx.repo, hash)?, format)?;
-            Some(title_of(title, format.body.as_deref(), &record, &path, engine))
+            // A record that cannot be read has its key for a title: one bad
+            // file must not take every other title away.
+            let record = read_blob_text(ctx.repo, hash).and_then(|text| codec::parse(&text, format));
+            Some(match record {
+                Ok(record) => title_of(title, format.body.as_deref(), &record, &path, engine),
+                Err(_) => Title { text: path.clone(), source: TitleSource::Key },
+            })
         };
         out.push(TitleEntry { path, blob, title });
     }

@@ -121,7 +121,7 @@ pub use sheet::{Sheet, SortPlan, StageOutcome, StoredAttachment, UpsertCandidate
 pub use sync::{is_ancestor, sync_branch, ConflictPolicy, SyncOptions, SyncOutcome, SyncResult};
 #[cfg(feature = "repo")]
 pub use transaction::{Author, Transaction, TransactionOptions, TransactionResult};
-pub use title::{opening_heading, record_label, Title, TitleSource, Titler};
+pub use title::{opening_heading, Title, TitleSource, Titler};
 pub use value::{null_array_element_msg, null_value_msg, Datetime, DatetimeKind, Value};
 
 /// Identity over a batch of records — the minimal exercise of the value type

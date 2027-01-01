@@ -1,24 +1,25 @@
 import { AxiError } from 'axi-sdk-js';
+import { getFormat, type BlobHandle, type Sheet } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderListResponse } from '../output/render.js';
 import { display, field } from '../output/schema.js';
-import { titleBeside } from '../util/title.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 
 export const DIFF_HELP = `usage: gitsheets-axi diff <sheet> [<src-ref>] [--patches] [--limit n] [--prefix p]
-flags[3]:
+flags[4]:
   --patches            Include RFC 6902 JSON Patch ops on each change (default: false)
   --limit <n>          Cap results (default: 1000)
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
 examples:
   gitsheets-axi diff users
   gitsheets-axi diff posts HEAD~10
   gitsheets-axi diff users origin/main --patches
 output:
   Default columns: status (added/modified/deleted/renamed), path, srcHash, dstHash.
-  title is added when a listed record has one besides its key (the new version's;
-  a deleted record's last).
+  --title adds each record's title (as the new version has it; a deleted record's last).
   --patches adds an inline patch column (RFC 6902 ops).
 src-ref:
   Optional. Defaults to the empty tree, which makes every current record
@@ -29,6 +30,7 @@ interface DiffFlags {
   sheet: string;
   srcRef: string | undefined;
   patches: boolean;
+  title: boolean;
   limit: number;
   prefix: string | undefined;
 }
@@ -38,6 +40,7 @@ function parseDiffFlags(args: string[]): DiffFlags {
     sheet: '',
     srcRef: undefined,
     patches: false,
+    title: false,
     limit: 1000,
     prefix: undefined,
   };
@@ -48,6 +51,10 @@ function parseDiffFlags(args: string[]): DiffFlags {
     const next = args[i + 1];
     if (arg === '--patches') {
       flags.patches = true;
+      continue;
+    }
+    if (arg === '--title') {
+      flags.title = true;
       continue;
     }
     if (arg === '--limit') {
@@ -79,6 +86,17 @@ function parseDiffFlags(args: string[]): DiffFlags {
   return flags;
 }
 
+/** The title of the record one side of a change holds, or its key when that side does not parse. */
+async function titleInBlob(sheet: Sheet, blob: BlobHandle | undefined, key: string): Promise<string> {
+  try {
+    const { format } = await sheet.readConfig();
+    const text = (await blob!.read()).toString('utf8');
+    return await titleFor(sheet, getFormat(format.type).parse(text, format), key);
+  } catch {
+    return key;
+  }
+}
+
 export async function diffCommand(
   args: string[],
   ctx: GitsheetsContext,
@@ -103,7 +121,10 @@ export async function diffCommand(
   const items: Array<Record<string, unknown>> = [];
   let total = 0;
   try {
-    const opts = { records: true as const, ...(flags.patches ? { patches: true as const } : {}) };
+    const opts = {
+      ...(flags.patches ? { patches: true as const } : {}),
+      ...(flags.title ? { blobs: true as const } : {}),
+    };
     for await (const change of sheet.diffFrom(flags.srcRef, opts)) {
       total++;
       if (items.length >= flags.limit) continue;
@@ -112,8 +133,8 @@ export async function diffCommand(
         path: change.path,
         src_hash: change.srcHash ?? '',
         dst_hash: change.dstHash ?? '',
-        title: await titleBeside(sheet, (change.dst ?? change.src)!, change.path),
       };
+      if (flags.title) row['title'] = await titleInBlob(sheet, change.dstBlob ?? change.srcBlob, change.path);
       if (flags.patches && (change as { patch?: unknown }).patch !== undefined) {
         // Serialize the RFC 6902 patch as JSON so it fits in a TOON cell.
         // Empty arrays render as "[]"; small patches render compactly.
@@ -132,7 +153,7 @@ export async function diffCommand(
     display('src_hash'),
     display('dst_hash'),
   ];
-  if (items.some((row) => row['title'] !== undefined)) schema.push(field('title'));
+  if (flags.title) schema.push(field('title'));
   if (flags.patches) schema.push(field('patch'));
 
   const suggestions: string[] = [];

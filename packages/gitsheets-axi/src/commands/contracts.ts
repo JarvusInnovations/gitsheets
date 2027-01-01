@@ -22,8 +22,8 @@ import {
 } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
-import { keyWithTitle } from '../util/title.js';
 import { translateError } from '../errors.js';
+import { keyWithTitle } from '../util/title.js';
 import { renderObject } from '../output/render.js';
 import { countRecords } from '../output/sheet-schema.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
@@ -41,7 +41,8 @@ subcommands[3]:
   list                              Vendored contracts + each sheet's implements (default)
   verify [<sheet>...]               Offline producer gate: declared contracts resolve + every record conforms
   test <sheet> --against <f-or-n>   Consumer-side rung-2 check against any file or vendored contract name
-flags[1]:
+  --title              verify only: give a record's title after its key
+flags[2]:
   --against <f-or-n>   test only: a JSON/TOML schema file path, or a vendored contract name
 examples:
   gitsheets-axi contracts
@@ -169,17 +170,22 @@ interface IssueRow {
   sheet: string;
   contract: string;
   record: string;
+  /** The record's title; its `record` stays the key. */
+  title?: string;
   path: string;
   message: string;
 }
 
-function issueLine(issue: IssueRow): string {
+function issueLine(issue: IssueRow, titles: boolean): string {
   const contract = issue.contract ? ` [${issue.contract}]` : '';
-  return `${issue.sheet} ${issue.record} ${issue.path}: ${issue.message}${contract}`;
+  const record = keyWithTitle(issue.record, titles ? issue.title : undefined);
+  return `${issue.sheet} ${record} ${issue.path}: ${issue.message}${contract}`;
 }
 
 async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<string> {
   const positional = args.filter((a) => !a.startsWith('-'));
+  const titles = args.includes('--title');
+  const line = (issue: IssueRow): string => issueLine(issue, titles);
 
   const repo = await ctx.repo();
   const treeRef = await repo.currentReadTree();
@@ -261,7 +267,8 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
       issues.push({
         sheet: sheetName,
         contract: issue.contract ?? '',
-        record: issue.record === undefined ? '(unknown)' : keyWithTitle(issue.record, issue.title),
+        record: issue.record ?? '(unknown)',
+        ...(issue.title !== undefined ? { title: issue.title } : {}),
         path: issue.path.length > 0 ? issue.path.join('.') : '(root)',
         message: issue.message,
       });
@@ -288,13 +295,13 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
   if (failing.length > 0) {
     const failingIssues = issues.filter((i) => failing.some((r) => r.sheet === i.sheet));
     const first = failingIssues[0];
-    const lines = failingIssues.slice(1).map(issueLine);
+    const lines = failingIssues.slice(1).map(line);
     lines.push(
       `Run \`gitsheets-axi contracts verify ${failing.map((r) => r.sheet).join(' ')}\` to isolate, or \`gitsheets-axi contracts list\` for a repo-wide view`,
     );
     throw new AxiError(
       `${failing.length} of ${results.length} sheet(s) failed contract verification` +
-        (first ? `: ${issueLine(first)}` : ''),
+        (first ? `: ${line(first)}` : ''),
       'CONTRACT_UNSATISFIED',
       lines,
     );
@@ -305,7 +312,7 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
     sheets: results.map((r) => ({ sheet: r.sheet, outcome: r.outcome, contracts: r.contracts, issues: r.issues })),
   };
   if (warnings.length > 0) {
-    output['warnings'] = warnings.map(issueLine);
+    output['warnings'] = warnings.map(line);
   }
   const help: string[] = [];
   if (results.every((r) => r.outcome === 'skipped')) {

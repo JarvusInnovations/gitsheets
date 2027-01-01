@@ -93,3 +93,18 @@ fn a_listing_reads_only_the_blobs_it_is_not_told_of() {
         assert_eq!(again[1], all[1]);
     });
 }
+
+#[test]
+fn a_record_that_does_not_parse_has_its_key_and_stops_no_other() {
+    let files = [
+        (".gitsheets/staff.toml", config("title = '${{ last }}'", "")),
+        ("staff/a.toml", "last = 'Hollowbrook'\nslug = 'a'\n".to_string()),
+        ("staff/b.toml", "this is not toml\n".to_string()),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    open(&files, |ctx, tree, sheet| {
+        let titles = sheet.unwrap().titles(ctx, tree, &HashSet::new()).unwrap();
+        let text: Vec<_> = titles.iter().map(|e| e.title.as_ref().unwrap().text.as_str()).collect();
+        assert_eq!(text, ["Hollowbrook", "b"]);
+    });
+}

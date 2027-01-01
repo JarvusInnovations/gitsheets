@@ -1017,7 +1017,7 @@ impl Sheet {
         policy: &AttachmentPolicy,
     ) -> Result<Vec<Option<Vec<u8>>>> {
         let result = self.attachment_policy_verdict(ctx, tree, record_path, attachments, policy);
-        // A refusal names the record, so it carries the title too.
+        // A refusal names the record, so its issues carry the title too.
         result.map_err(|e| {
             let title = self
                 .read_one(ctx, tree, record_path, true)
@@ -1025,7 +1025,7 @@ impl Sheet {
                 .flatten()
                 .and_then(|record| self.config.title_beside(&record, record_path));
             let Some(title) = title else { return e };
-            e.with_record_title(&self.name, &title)
+            e.with_record_title(&title)
         })
     }
 
