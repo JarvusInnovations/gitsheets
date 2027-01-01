@@ -144,8 +144,14 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
       blocks.push(
         renderList(
           'unresolved',
-          result.issues.map((i) => ({ sheet: i.sheet, record: i.record, path: i.path.join('.'), message: i.message })),
-          [field('sheet'), field('record'), field('path'), field('message')],
+          result.issues.map((i) => ({ sheet: i.sheet, record: i.record, path: i.path.join('.'), message: i.message, title: i.title })),
+          [
+            field('sheet'),
+            field('record'),
+            field('path'),
+            field('message'),
+            ...(result.issues.some((i) => i.title !== undefined) ? [field('title')] : []),
+          ],
         ),
       );
       blocks.push(renderHelp(['These references dangle now; fix the referring records (`gitsheets-axi check <sheet>` lists them)']));

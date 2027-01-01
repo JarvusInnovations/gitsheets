@@ -12,6 +12,8 @@ import {
   type ValidationIssue,
 } from 'gitsheets';
 
+import { keyWithTitle } from './util/title.js';
+
 /**
  * Translate a thrown gitsheets error into an AxiError. Centralizes the
  * error→AXI code map so individual commands can `try { ... } catch (e)
@@ -172,7 +174,7 @@ function formatValidationIssues(
   return issues.map((issue) => {
     const path = issue.path.length > 0 ? issue.path.join('.') : '(root)';
     // A reference issue (behaviors/references.md) names the referring record.
-    const where = issue.source === 'reference' ? ` [${issue.sheet}/${issue.record}]` : '';
+    const where = issue.source === 'reference' ? ` [${issue.sheet}/${keyWithTitle(issue.record ?? '', issue.title)}]` : '';
     return `${path}: ${issue.message}${where}`;
   });
 }
@@ -184,7 +186,7 @@ function formatContractIssues(
   if (!issues || issues.length === 0) return ['(no issue details)'];
   return issues.map((issue) => {
     const path = issue.path.length > 0 ? issue.path.join('.') : '(root)';
-    const record = issue.record ? `${issue.record} ` : '';
+    const record = issue.record ? `${keyWithTitle(issue.record, issue.title)} ` : '';
     const contract = issue.contract ? ` [${issue.contract}]` : '';
     return `${record}${path}: ${issue.message}${contract}`;
   });

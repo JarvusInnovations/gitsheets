@@ -4,6 +4,7 @@ import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderListResponse } from '../output/render.js';
 import { display, field } from '../output/schema.js';
+import { titleBeside } from '../util/title.js';
 
 export const DIFF_HELP = `usage: gitsheets-axi diff <sheet> [<src-ref>] [--patches] [--limit n] [--prefix p]
 flags[3]:
@@ -16,6 +17,8 @@ examples:
   gitsheets-axi diff users origin/main --patches
 output:
   Default columns: status (added/modified/deleted/renamed), path, srcHash, dstHash.
+  title is added when a listed record has one besides its key (the new version's;
+  a deleted record's last).
   --patches adds an inline patch column (RFC 6902 ops).
 src-ref:
   Optional. Defaults to the empty tree, which makes every current record
@@ -100,7 +103,7 @@ export async function diffCommand(
   const items: Array<Record<string, unknown>> = [];
   let total = 0;
   try {
-    const opts = flags.patches ? { patches: true as const } : {};
+    const opts = { records: true as const, ...(flags.patches ? { patches: true as const } : {}) };
     for await (const change of sheet.diffFrom(flags.srcRef, opts)) {
       total++;
       if (items.length >= flags.limit) continue;
@@ -109,6 +112,7 @@ export async function diffCommand(
         path: change.path,
         src_hash: change.srcHash ?? '',
         dst_hash: change.dstHash ?? '',
+        title: await titleBeside(sheet, (change.dst ?? change.src)!, change.path),
       };
       if (flags.patches && (change as { patch?: unknown }).patch !== undefined) {
         // Serialize the RFC 6902 patch as JSON so it fits in a TOON cell.
@@ -128,6 +132,7 @@ export async function diffCommand(
     display('src_hash'),
     display('dst_hash'),
   ];
+  if (items.some((row) => row['title'] !== undefined)) schema.push(field('title'));
   if (flags.patches) schema.push(field('patch'));
 
   const suggestions: string[] = [];

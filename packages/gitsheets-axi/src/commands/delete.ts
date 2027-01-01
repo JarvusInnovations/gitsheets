@@ -8,6 +8,7 @@ import { openSheetForCommand } from '../util/open-sheet.js';
 import { buildPredicate } from '../util/filter.js';
 import { readStdin } from '../util/stdin.js';
 import { materializeHints } from '../util/hints.js';
+import { titleEntry } from '../util/title.js';
 
 export const DELETE_HELP = `usage: gitsheets-axi delete <sheet> <path> [--prefix p] [--message m]
        gitsheets-axi delete <sheet> --filter expr ... [--dry-run]   # bulk by query
@@ -136,11 +137,13 @@ async function singleDelete(
   const target = stripExtension(flags.path!);
 
   let exists = false;
+  let title: { title?: string } = {};
   try {
     for await (const record of sheet.query()) {
       const pathSym = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
       if (pathSym === target) {
         exists = true;
+        title = await titleEntry(sheet, record);
         break;
       }
     }
@@ -167,6 +170,7 @@ async function singleDelete(
       result: 'committed',
       sheet: flags.sheet,
       path: target,
+      ...title,
       commit: result.commitHash,
     });
   } catch (error) {

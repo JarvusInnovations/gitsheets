@@ -18,6 +18,7 @@ import { openSheetForCommand } from '../util/open-sheet.js';
 import { exportGeoJSON, exportRecords, type ExportFormat } from '../util/export-file.js';
 import { bucketFieldsOf, buildPredicate, needsBodies, pushdownFilter } from '../util/filter.js';
 import { facetCounts, sortRecords } from '../util/aggregate.js';
+import { titleBeside } from '../util/title.js';
 
 export const QUERY_HELP = `usage: gitsheets-axi query <sheet> [--filter expr ...] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--json-out[=path]] [--ndjson-out[=path]] [--csv-out[=path]] [--geojson-out[=path]]
 flags[10]:
@@ -42,6 +43,8 @@ examples:
 output:
   Default schema is format-aware (TOML: path fields + first scalars, cap 4;
   Markdown: path fields + title + body_size). --fields appends columns.
+  _title is the record's title (the sheet's \`title\` template, or the heading a
+  markdown body opens with), shown when a listed record has one besides its key.
   --group-by emits {value,count} facets (biggest first) over the filtered set.
 export (--json-out / --ndjson-out / --csv-out / --geojson-out):
   stdout stays the TOON preview; the file carries EVERY matched record (ignores
@@ -259,14 +262,21 @@ export async function queryCommand(
     );
   }
 
+  // A `_title` column after `path`, when some listed record has a title besides
+  // its key. A heading the sheet already copies to a field is in that column.
+  const titled = config.title !== undefined || (config.format.body !== undefined && config.format.title === undefined);
+  const titles = titled ? await Promise.all(limited.map((r) => titleBeside(sheet, r))) : [];
+  const titleColumn = titles.some((t) => t !== undefined) ? [field('_title')] : [];
+
   const listResponse = renderListResponse({
     summary: { count: `${limited.length} of ${matched.length} total` },
     name: 'records',
-    items: limited.map((r) => ({
+    items: limited.map((r, i) => ({
       ...r,
+      ...(titleColumn.length > 0 ? { _title: titles[i] ?? '' } : {}),
       path: (r as Record<symbol, unknown>)[Symbol.for('gitsheets-path')] ?? '',
     })) as Array<Record<string, unknown>>,
-    schema: [...schema, field('path')],
+    schema: [...schema, field('path'), ...titleColumn],
     suggestions,
     emptyMessage: `no records in ${sheetName}`,
   });

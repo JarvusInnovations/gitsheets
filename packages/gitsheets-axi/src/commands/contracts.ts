@@ -22,6 +22,7 @@ import {
 } from 'gitsheets';
 
 import type { GitsheetsContext } from '../context.js';
+import { keyWithTitle } from '../util/title.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
 import { countRecords } from '../output/sheet-schema.js';
@@ -260,7 +261,7 @@ async function contractsVerify(args: string[], ctx: GitsheetsContext): Promise<s
       issues.push({
         sheet: sheetName,
         contract: issue.contract ?? '',
-        record: issue.record ?? '(unknown)',
+        record: issue.record === undefined ? '(unknown)' : keyWithTitle(issue.record, issue.title),
         path: issue.path.length > 0 ? issue.path.join('.') : '(root)',
         message: issue.message,
       });

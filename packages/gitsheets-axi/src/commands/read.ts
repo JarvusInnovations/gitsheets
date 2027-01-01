@@ -4,6 +4,7 @@ import { NotFoundError, RECORD_PATH_KEY, RECORD_SHEET_KEY } from 'gitsheets';
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
+import { titleBeside } from '../util/title.js';
 
 export const READ_HELP = `usage: gitsheets-axi read <sheet> <path> [--full] [--prefix p]
 flags[2]:
@@ -119,7 +120,11 @@ export async function readCommand(
   }
 
   const out: Record<string, unknown> = {};
-  out['record'] = projectRecord(found, bodyField, flags.full);
+  const title = await titleBeside(sheet, found);
+  out['record'] = {
+    ...projectRecord(found, bodyField, flags.full),
+    ...(title !== undefined ? { _title: title } : {}),
+  };
 
   const help: string[] = [];
   if (bodyField && !flags.full) {

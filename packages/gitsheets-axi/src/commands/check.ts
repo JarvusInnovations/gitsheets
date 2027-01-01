@@ -7,6 +7,7 @@ import { ConfigError, getFormat, NotFoundError, type Sheet } from 'gitsheets';
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
+import { keyWithTitle } from '../util/title.js';
 
 export const CHECK_HELP = `usage: gitsheets-axi check <sheet> [<file>] [--fix] [--prefix p]
 flags[2]:
@@ -213,7 +214,7 @@ async function checkSheet(name: string, sheet: Sheet): Promise<string> {
     'VALIDATION_FAILED',
     issues.map((i) => {
       const path = i.path.length > 0 ? i.path.join('.') : '(root)';
-      return `${i.record ?? '(sheet)'}: ${path}: ${i.message}`;
+      return `${i.record === undefined ? '(sheet)' : keyWithTitle(i.record, i.title)}: ${path}: ${i.message}`;
     }),
   );
 }

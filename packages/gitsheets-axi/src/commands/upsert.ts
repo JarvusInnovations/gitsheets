@@ -9,6 +9,7 @@ import { readStdin } from '../util/stdin.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
 import { parseRecordsInput, recordLabel } from '../util/parse-records.js';
 import { materializeHints } from '../util/hints.js';
+import { titleEntry } from '../util/title.js';
 
 const PATH_KEY = Symbol.for('gitsheets-path');
 
@@ -174,6 +175,7 @@ async function singleUpsert(
         result: 'committed',
         sheet: flags.sheet,
         path: result.value.path,
+        ...(await titleEntry(sheet, result.value.record)),
         ...(Object.keys(generated).length > 0 ? { generated } : {}),
         hash: result.value.blob.hash,
         commit: result.commitHash,

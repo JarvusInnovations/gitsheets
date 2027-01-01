@@ -8,6 +8,7 @@ import { readStdin } from '../util/stdin.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
 import { parseRecordsInput, recordLabel } from '../util/parse-records.js';
 import { materializeHints } from '../util/hints.js';
+import { titleEntry } from '../util/title.js';
 import { renderDryRun, type InvalidRow } from './upsert.js';
 
 const PATH_KEY = Symbol.for('gitsheets-path');
@@ -235,6 +236,7 @@ async function singlePatch(
       result: 'committed',
       sheet: flags.sheet,
       path: result.value.path,
+      ...(await titleEntry(sheet, result.value.record)),
       hash: result.value.blob.hash,
       commit: result.commitHash,
     });
