@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./title": {
+      "types": "./dist/title/index.d.ts",
+      "import": "./dist/title/index.js"
     }
   },
   "bin": {
@@ -28,7 +32,8 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "build:wasm": "node scripts/build-wasm.mjs"
   },
   "repository": {
     "type": "git",
@@ -52,6 +57,7 @@
     "@types/yargs": "^17.0.35",
     "tmp": "^0.2.5",
     "typescript": "^6.0.3",
+    "vite": "^8.4.4",
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   }

@@ -334,6 +334,8 @@ export interface ReferenceUsage {
 
 export interface MergeConflict {
   readonly path: string;
+  /** The record's title, when it has one besides its key (specs/behaviors/titles.md). */
+  readonly title?: string;
   readonly kind: 'field' | 'delete-modify' | 'blob' | 'tree';
   readonly field?: string;
   readonly ours?: string;
@@ -1073,6 +1075,7 @@ export class Repository {
       mergedRecords: raw.mergedRecords,
       conflicts: raw.conflicts.map((c) => {
         const out: MergeConflict = { path: c.path, kind: c.kind as MergeConflict['kind'] };
+        if (c.title != null) Object.assign(out, { title: c.title });
         if (c.field != null) Object.assign(out, { field: c.field });
         if (c.ours != null) Object.assign(out, { ours: c.ours });
         if (c.theirs != null) Object.assign(out, { theirs: c.theirs });
