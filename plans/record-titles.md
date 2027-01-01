@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: []
 specs:
   - specs/behaviors/titles.md
@@ -10,6 +10,7 @@ specs:
   - specs/api/axi.md
   - specs/api/python-binding.md
 issues: [446]
+pr: 447
 ---
 
 # Plan: an optional title template names a record to a person
@@ -47,23 +48,23 @@ record it names.
 
 ## Validation
 
-- [ ] Each fallback, and a template that is blank, un-renderable or throws
+- [x] Each fallback, and a template that is blank, un-renderable or throws
       (`title.rs`, `sheet-titles.test.ts`).
-- [ ] Every kind of expression gives the text `path` gives
+- [x] Every kind of expression gives the text `path` gives
       (`sheet-titles.test.ts`).
-- [ ] The referenced fields, in template order.
-- [ ] The index does no work when nothing moved, reads only changed records
+- [x] The referenced fields, in template order.
+- [x] The index does no work when nothing moved, reads only changed records
       after a commit, and is made again when the config changes.
-- [ ] A bad `title` is `config_invalid`, naming the file and the key
+- [x] A bad `title` is `config_invalid`, naming the file and the key
       (`title_tests.rs`, `sheet-titles.test.ts`).
-- [ ] The `gitsheets/title` entry, bundled for a browser, holds no module but
+- [x] The `gitsheets/title` entry, bundled for a browser, holds no module but
       its own, and titles records in a realm with no Node globals
       (`title-browser.test.ts`).
-- [ ] CLI output without `--title` is byte for byte what it was
+- [x] CLI output without `--title` is byte for byte what it was
       (`cli-titles.test.ts`).
-- [ ] axi output for a sheet whose records have only keys is unchanged
+- [x] axi output for a sheet whose records have only keys is unchanged
       (`titles.test.ts`).
-- [ ] The full suites, type checks and clippy pass, in CI too.
+- [x] The full suites, type checks and clippy pass, in CI too.
 
 ## Risks / unknowns
 
@@ -74,4 +75,16 @@ record it names.
 
 ## Notes
 
+- The index follows the existing mechanism (in memory, per handle, by tree
+  hash). It can also rebuild from changed records alone, because a title
+  depends only on the record blob and the config blob. A persistent index would
+  need a store outside the data tree and a pruning rule; the spec says what it
+  would hold.
+- Adding `title` to an issue reached the HTTP API, where an issue may name a
+  record the caller cannot read. `gitsheets-api` leaves it out.
+- The publish workflow's new steps run for the first time at the next `v*` tag.
+
 ## Follow-ups
+
+- Show a reference field by the title of the record it names (spec, "Not
+  here"). Not tracked: no consumer yet.
