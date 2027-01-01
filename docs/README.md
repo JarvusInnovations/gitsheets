@@ -34,7 +34,7 @@ Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and 
 - **[Request-bound transactions in Fastify](recipes/request-bound-transactions.md)** — one commit per HTTP request, with structured trailers.
 - **[Secondary indices](recipes/secondary-indices.md)** — in-memory `findByEmail` / `findByForeignKey` patterns.
 - **[Rollups (stored aggregates)](recipes/rollups.md)** — a ledger partitioned by month with committed monthly totals; stamps, `materialize`, `--check` in CI.
-- **[Mirroring an outside system, and writing back to it](recipes/mirrors-and-backloading.md)**: a raw mirror branch partitioned by facts that cannot change, reconciled into your own records, with approved changes applied back to the system.
+- **[Mirroring an outside system, and writing back to it](recipes/mirrors-and-backloading.md)**: a raw mirror branch partitioned by date, reconciled into your own records, with approved changes applied back to the system.
 - **[Headless data](recipes/headless-data.md)** — the four layouts for keeping records off the branch you check out, and the git-config / env / flag layering that selects them.
 - **[Production push daemon](recipes/production-push-daemon.md)** — backoff config, auth strategies, monitoring.
 - **[Markdown CMS pattern](recipes/markdown-cms.md)** — content-typed sheets: records as `.md` with TOML frontmatter; lazy body loading.
