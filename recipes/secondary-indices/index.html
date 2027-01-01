@@ -1640,6 +1640,7 @@
 <li><strong>Memory:</strong> ~1 entry per record per index. For a sheet of 10,000 records, three indices ≈ 30k Map entries. Trivial.</li>
 <li><strong>Build:</strong> one walk of the sheet — same cost as <code>queryAll</code>. Pays once per ref-change.</li>
 <li><strong>Lookup:</strong> <code>Map.get</code> — constant time.</li>
+<li><strong>Write through a handle with a built unique index:</strong> no read while only that handle writes to the sheet; one walk when something else has changed it since. A standing sheet also walks once in each <code>repo.transact</code> it upserts in.</li>
 </ul>
 <p>For sheets with &gt; ~100k records, consider whether to keep all records in a single sheet vs splitting by path template segment. Indices stay efficient at that scale, but <code>queryAll</code> (the build trigger) doesn&rsquo;t.</p>
 <h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link"> ¶</a></h2>
@@ -1671,7 +1672,15 @@
 <span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
-<p>So an index isn&rsquo;t just a read accelerator — it&rsquo;s also an enforced uniqueness constraint at write time.</p>
+<p>So a built unique index isn&rsquo;t just a read accelerator — it also refuses a duplicate at write time, for every write made <strong>through the handle it is defined on</strong>. A record that moves to a new path does not conflict with itself. An index that has not been built yet refuses nothing, so use <code>eager: true</code> (or look something up first) when you rely on it.</p>
+<p>Inside a transaction, define the index on the handle you write with, and keep that handle, since each <code>tx.sheet(...)</code> call returns a new one:</p>
+<div class="highlight"><pre><span></span><code><span class="k">await</span><span class="w"> </span><span class="nx">repo</span><span class="p">.</span><span class="nx">transact</span><span class="p">({</span><span class="w"> </span><span class="nx">message</span><span class="o">:</span><span class="w"> </span><span class="s1">'import users'</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">users</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">sheet</span><span class="p">(</span><span class="s1">'users'</span><span class="p">);</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">defineIndex</span><span class="p">(</span><span class="s1">'byEmail'</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">unique</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="p">,</span><span class="w"> </span><span class="nx">eager</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">(</span><span class="nx">r</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">email</span><span class="p">.</span><span class="nx">toLowerCase</span><span class="p">());</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">row</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">rows</span><span class="p">)</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">upsert</span><span class="p">(</span><span class="nx">row</span><span class="p">);</span><span class="w">   </span><span class="c1">// checked against the sheet and the rows before it</span>
+<span class="p">});</span>
+</code></pre></div>
+<p>Writes through other handles, another process, a merge and plain git are not guarded. If one of those commits a duplicate, <code>findByIndex</code> throws until it is repaired, and the write that repairs it is allowed.</p>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link"> ¶</a></h2>
 <ul>
 <li><a href="../../concepts/#index">Concepts: Index</a></li>
