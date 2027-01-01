@@ -29,7 +29,7 @@ import { MAX_PER_PAGE } from '../schemas/index.js';
 import type { Actor, Change, ChangeFacts, ChangeSummary, CommitMeta, Submission, SubmissionDetail, WriteInput } from '../types.js';
 import { Lru, memo } from './lru.js';
 import { isRecordPath } from '../write/envelope.js';
-import { issuesDetail, withChange } from '../write/issues.js';
+import { issuesDetail, wireIssue, withChange } from '../write/issues.js';
 
 export const SUBMISSION_ID = /^[0-9a-f]{20}$/;
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -358,7 +358,7 @@ export function submissionStore(
       const k = issueKey(i, sheet);
       if (!seen.has(k)) {
         seen.add(k);
-        issues.push(i);
+        issues.push(wireIssue(i));
       }
     };
     for (const i of dry.issues) add(i, i.sheet ?? '');

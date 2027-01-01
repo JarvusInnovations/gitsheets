@@ -9,6 +9,16 @@ function rebuild(err: ValidationError, issues: ValidationIssue[], message: strin
   return new ValidationError(err.code as ValidationErrorCode, message, { issues, cause: err });
 }
 
+/**
+ * An issue as a response carries it: without the library's `title`. That is
+ * text from the record, which may be one the caller cannot read (the referrer
+ * a delete leaves dangling).
+ */
+export function wireIssue(issue: ValidationIssue): ValidationIssue {
+  const { title: _, ...rest } = issue as ValidationIssue & { title?: string };
+  return rest;
+}
+
 /** Mark each issue of a `ValidationError` raised while applying change `index` with `change`. */
 export function withChange(err: unknown, index: number): unknown {
   if (!(err instanceof ValidationError)) return err;
