@@ -34,6 +34,8 @@ jobs:
       # (workspace-linked at rust/gitsheets-napi). Building its .node needs a
       # Rust toolchain; the cache keeps rebuilds cheap across runs.
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -56,6 +58,11 @@ jobs:
       # both need the library built before they run.
       - name: Build
         run: npm run build
+
+      # The module the browser-safe `gitsheets/title` entry loads. Its test
+      # fails in CI when this is missing.
+      - name: Build the WebAssembly title module
+        run: npm run build:wasm -w gitsheets
 
       - name: Type-check
         run: npm run type-check
