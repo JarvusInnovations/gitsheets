@@ -46,6 +46,11 @@ export interface JsValidationIssue {
    */
   record?: string
   /**
+   * The title of `record`, when it has one besides its key
+   * (specs/behaviors/titles.md).
+   */
+  title?: string
+  /**
    * Reference issues (`source: 'reference'`, specs/behaviors/references.md):
    * the referring sheet, the target sheet, and the unresolved value.
    */
@@ -223,6 +228,25 @@ export declare function runComparator(rule: string, a: JsValue, b: JsValue): num
  * `test/collator-parity.mjs`.
  */
 export declare function collatorSort(strings: Array<string>): Array<string>
+/** A record's title. `source` is `template`, `heading` or `key`. */
+export interface JsTitle {
+  title: string
+  source: string
+}
+/**
+ * One record of a title listing. `title` is absent for a blob the caller
+ * said it knows.
+ */
+export interface JsTitleEntry {
+  path: string
+  blob: string
+  title?: JsTitle
+}
+/**
+ * The title of every record under `base` in `treeRef`, in one call. Blobs in
+ * `known` are listed without being read (`query::record_titles`).
+ */
+export declare function recordTitles(gitDir: string, treeRef: string, base: string, template: string, title: string | undefined | null, extension: string, bodyField: string | undefined | null, titleField: string | undefined | null, known: Array<string>): Array<JsTitleEntry>
 /**
  * Read a batch of records by path. Each result is the record (a plain object
  * with full TOML type fidelity) or `null` when no blob lives at that path.
@@ -745,6 +769,8 @@ export interface JsMergeOptions {
 }
 export interface JsMergeConflict {
   path: string
+  /** The record's title, when it has one besides its key. */
+  title?: string
   kind: string
   field?: string
   ours?: string
@@ -885,6 +911,20 @@ export declare class CompiledDefinition {
    * plain / recursive references and date-bucket base fields only.
    */
   staticFieldNames(): Array<string>
+}
+/**
+ * A sheet's title rule, compiled once: its `path` and `title` templates and
+ * its body field. Holds a `!Send` engine, so it lives on its owning thread.
+ */
+export declare class CompiledTitle {
+  constructor(path: string, title?: string | undefined | null, bodyField?: string | undefined | null)
+  /**
+   * The title of `record`, stored at `key`; without a key, one that needs
+   * it renders `path`.
+   */
+  titleOf(record: JsValue, key?: string | undefined | null): JsTitle
+  /** The fields the title template names, in template order. */
+  fieldNames(): Array<string>
 }
 /**
  * A sheet definition's array-field sort plan compiled from its config TOML —
@@ -1034,6 +1074,8 @@ export declare class CoreTransaction {
    * does not mark the transaction mutated.
    */
   query(name: string, filter: object, withBody: boolean, stale?: string | undefined | null): Array<JsRecordEntry>
+  /** `recordTitles` over the transaction's private tree. Read-only. */
+  titles(name: string, known: Array<string>): Array<JsTitleEntry>
   /**
    * Ad-hoc aggregation over the sheet's records in the transaction's
    * private tree — the tx-bound `Sheet.aggregate` (spec:

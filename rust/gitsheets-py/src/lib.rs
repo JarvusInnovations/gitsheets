@@ -124,6 +124,7 @@ fn raise_core_error(py: Python<'_>, err: &gitsheets_core::Error) -> PyErr {
             let _ = d.set_item("code", issue.code.clone());
             let _ = d.set_item("contract", issue.contract.clone());
             let _ = d.set_item("record", issue.record.clone());
+            let _ = d.set_item("title", issue.title.clone());
             if let Some(r) = &issue.reference {
                 let _ = d.set_item("sheet", r.sheet.clone());
                 let _ = d.set_item("target", r.target.clone());
@@ -651,6 +652,7 @@ fn verify_sheet_contract<'py>(
                 id.set_item("code", issue.code)?;
                 id.set_item("contract", issue.contract)?;
                 id.set_item("record", issue.record)?;
+                id.set_item("title", issue.title)?;
                 issues.append(id)?;
             }
             d.set_item("issues", issues)?;
@@ -896,6 +898,7 @@ fn issue_to_py<'py>(
     d.set_item("code", issue.code)?;
     d.set_item("contract", issue.contract)?;
     d.set_item("record", issue.record)?;
+    d.set_item("title", issue.title)?;
     if let Some(r) = issue.reference {
         d.set_item("sheet", r.sheet)?;
         d.set_item("target", r.target)?;
@@ -962,6 +965,7 @@ fn merge_sheets<'py>(
     for c in r.conflicts {
         let cd = PyDict::new(py);
         cd.set_item("path", c.path)?;
+        cd.set_item("title", c.title)?;
         cd.set_item("kind", c.kind)?;
         cd.set_item("field", c.field)?;
         cd.set_item("ours", c.ours)?;
@@ -1519,6 +1523,36 @@ fn sheet_geometry<'py>(
         Some(d) => value_to_py(py, d.to_value()),
         None => Ok(py.None().into_bound(py)),
     }
+}
+
+/// The title of every record of `sheet` at `tree_ref`, by key, as
+/// ``{key: {"title", "source"}}`` with `source` ``"template"``,
+/// ``"heading"`` or ``"key"`` (specs/behaviors/titles.md).
+#[pyfunction]
+#[pyo3(signature = (git_dir, tree_ref, sheet, open_root = ".".to_string(), prefix = String::new()))]
+fn sheet_titles<'py>(
+    py: Python<'py>,
+    git_dir: String,
+    tree_ref: String,
+    sheet: String,
+    open_root: String,
+    prefix: String,
+) -> PyResult<Bound<'py, PyDict>> {
+    let repo = record::open_repo(&git_dir).map_err(|e| raise_core_error(py, &e))?;
+    let ctx = Context::new(&repo, tree_cache());
+    let mut tree = record::resolve_tree(&repo, &tree_ref).map_err(|e| raise_core_error(py, &e))?;
+    let config_path = gitsheets_core::sheet::join_path(&[&open_root, ".gitsheets", &format!("{sheet}.toml")]);
+    let mut s = CoreSheet::open(&ctx, &mut tree, &sheet, &config_path, &open_root, &prefix)
+        .map_err(|e| raise_core_error(py, &e))?;
+    let out = PyDict::new(py);
+    for entry in s.titles(&ctx, &mut tree, &Default::default()).map_err(|e| raise_core_error(py, &e))? {
+        let Some(title) = entry.title else { continue };
+        let d = PyDict::new(py);
+        d.set_item("title", title.text)?;
+        d.set_item("source", title.source.as_str())?;
+        out.set_item(entry.path, d)?;
+    }
+    Ok(out)
 }
 
 /// The whole-sheet check (spec: `behaviors/references.md` "Whole-sheet
@@ -2584,6 +2618,7 @@ fn _gitsheets(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_records, m)?)?;
     m.add_function(wrap_pyfunction!(serialize_records, m)?)?;
     m.add_function(wrap_pyfunction!(render_paths_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(sheet_titles, m)?)?;
     m.add_function(wrap_pyfunction!(validate_batch, m)?)?;
     m.add_function(wrap_pyfunction!(canonical_contract_hash, m)?)?;
     m.add_function(wrap_pyfunction!(verify_sheet_contract, m)?)?;
