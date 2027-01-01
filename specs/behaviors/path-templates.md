@@ -209,7 +209,7 @@ Field references render natively: a string as itself; an integer in decimal; a f
 
 ### Expression rendering
 
-Expressions are evaluated in the core's embedded engine — on every binding; no binding evaluates one in its host runtime — with the record's fields bound as identifiers via `with(record) { return (<expression>) }`. Undefined-identifier errors are treated as "this component is un-renderable" (returns `undefined`) rather than thrown, since they're typically expected at *query* time (see below).
+Expressions are evaluated in the core's embedded engine — on every binding; no binding evaluates one in its host runtime (a browser, which has no binding, titles drafts in [a sandbox of its own](titles.md#in-a-browser)) — with the record's fields bound as identifiers via `with(record) { return (<expression>) }`. Undefined-identifier errors are treated as "this component is un-renderable" (returns `undefined`) rather than thrown, since they're typically expected at *query* time (see below).
 
 The realm is **deterministic** — no clock, no randomness, local time is UTC — under the one rule every definition snippet follows ([record checks](checks.md) bind the record the same way): [rust-core.md § Determinism rule for definition snippets](../rust-core.md#determinism-rule-for-definition-snippets). Any other throw from an expression, including calling a forbidden `Date.now()` / `Math.random()` / argument-less `new Date()`, fails the render with `PathTemplateError` (`path_render_failed`) naming the `${{ … }}` expression and the error — on write and at query time alike, since an expression's calls cannot be checked at sheet open.
 

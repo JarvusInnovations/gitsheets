@@ -66,7 +66,7 @@ In code, a `ValidationIssue` that has a `record` may have a `title` beside it, a
 
 ## In a browser
 
-An editor can title a record before it is saved, with the same code a commit uses:
+An editor can title a record before it is saved:
 
 ```typescript
 import { createTitler } from 'gitsheets/title';
@@ -76,14 +76,35 @@ titler.fields;                               // columns worth keeping in view
 titler.titleOf(draft);                       // synchronous
 ```
 
-This entry needs nothing from Node. It loads the library's template engine as a WebAssembly file of about 3 MB (under 1 MB compressed), so load it when the editor opens, not on every page. Bundlers such as Vite pick the file up by themselves. Anywhere else, and in Node, pass it:
+It is plain JavaScript and needs nothing from Node. It gives the title the record will have once saved; the saved record's title, from the library, is the one that counts.
+
+`createTitler` runs no code from the sheet. That covers fields, nested fields (`${{ address.city }}`) and date buckets. When the template has any other expression, `titler.needsSandbox` is `true`, and `titleOf` gives the heading or the key with `pending: true`. For those, use the sandboxed titler:
 
 ```typescript
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { createSandboxedTitler } from 'gitsheets/title';
 
-const file = new URL('./gitsheets-title.wasm', import.meta.resolve('gitsheets/title'));
-const titler = await createTitler(config, { wasm: await readFile(fileURLToPath(file)) });
+const titler = await createSandboxedTitler(config, { timeoutMs: 250 });
+await titler.titleOf(draft);
+await titler.titlesOf(drafts.map((record) => ({ record, key: record.slug })));
+titler.dispose();                            // when the editor closes
 ```
+
+It runs the expressions in a worker inside a hidden frame that has no access to your page or to the network. An expression that runs longer than `timeoutMs` is stopped, and that record gets its heading or key with `reason: 'timeout'`.
+
+**If your page has a content security policy**, `createTitler` needs nothing from it. For the sandboxed titler, serve its frame yourself, so that your own pages never have to allow `unsafe-eval`:
+
+```typescript
+import { SANDBOX_FRAME_HTML } from 'gitsheets/title';
+// Serve SANDBOX_FRAME_HTML as text/html at /title-sandbox.html, without your
+// page's policy on that response, and allow frame-src 'self' on the page.
+
+await createSandboxedTitler(config, { frameUrl: '/title-sandbox.html' });
+```
+
+Without `frameUrl` the frame is made from a string and your page's policy applies to it: that takes `script-src` with the exported `FRAME_SCRIPT_HASH` and `'unsafe-eval'`, and `worker-src blob:`.
+
+In Node the same import asks the library's own engine, so expressions need no sandbox and `needsSandbox` is always `false`.
+
+The browser's engine is not the library's, so a rare expression can differ: one that uses a very new built-in, or a Unicode detail. [The known differences](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/titles.md#parity) are in the spec.
 
 Full rules: [`specs/behaviors/titles.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/titles.md).

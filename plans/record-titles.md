@@ -3,7 +3,6 @@ status: done
 depends: []
 specs:
   - specs/behaviors/titles.md
-  - specs/behaviors/distribution.md
   - specs/api/sheet.md
   - specs/api/errors.md
   - specs/api/cli.md
@@ -28,8 +27,6 @@ record it names.
 ## Implements
 
 - `specs/behaviors/titles.md`: all of it.
-- `specs/behaviors/distribution.md`: the WebAssembly module ships in the npm
-  package.
 - The `api/` specs: `titleOf`, `titleFields`, `titles`, `ValidationIssue.title`,
   `--title` in both CLIs, `sheet_titles` in Python.
 
@@ -43,9 +40,9 @@ record it names.
    the titles by blob id, for one config.
 3. **Issues.** A title is made only when there is a problem to report. It is a
    field of the issue, never part of its message.
-4. **Browser.** The core's repository half goes behind a default `repo` feature.
-   `gitsheets-wasm` builds the rest, with no imports, and `gitsheets/title`
-   wraps it.
+4. **Browser.** The rule again in JavaScript, in two layers: one that runs no
+   code and answers at once, and one that runs expressions in a sandboxed frame.
+   A parity table holds both to the core.
 
 ## Validation
 
@@ -58,9 +55,13 @@ record it names.
       after a commit, and is made again when the config changes.
 - [x] A bad `title` is `config_invalid`, naming the file and the key
       (`title_tests.rs`, `sheet-titles.test.ts`).
-- [x] The `gitsheets/title` entry, bundled for a browser, holds no module but
-      its own, and titles records in a realm with no Node globals
-      (`title-browser.test.ts`).
+- [x] The browser titlers give the core's title for every row of the parity
+      table, the sandboxed one in a real Chrome (`title.test.ts`,
+      `sandbox-browser.test.ts`).
+- [x] An expression cannot reach the network or the page, and one that does not
+      end is stopped (`sandbox-browser.test.ts`).
+- [x] The browser build evaluates no text outside its frame's source, and loads
+      no file but its own (`title.test.ts`).
 - [x] CLI output without `--title` is byte for byte what it was
       (`cli-titles.test.ts`).
 - [x] axi output without `--title` holds no title, with a template or a heading
@@ -70,10 +71,10 @@ record it names.
 
 ## Risks / unknowns
 
-- **Size of the browser module.** About 3 MB (under 1 MB compressed), nearly
-  all of it the JavaScript engine. A second evaluator in TypeScript would be
-  small and would drift, so it is not an option.
-- **The npm publish workflow now compiles Rust**, for this module only.
+- **Two implementations can drift.** The parity table is the guard, and each
+  side's source names the other.
+- **The sandbox runs on the browser's engine**, which is not the core's. The
+  spec lists the known differences. Only Chrome is tested.
 
 ## Notes
 
@@ -87,7 +88,15 @@ record it names.
   that titles in `message` text reached the API's `detail` all the same, and
   changed CLI output for markdown sheets that had asked for nothing, so titles
   are data only and the CLIs show them on request.
-- The publish workflow's new steps run for the first time at the next `v*` tag.
+- The browser entry was first the core compiled to WebAssembly: exact, but 3 MB,
+  and releases of the JavaScript package needed a Rust toolchain. The owner chose
+  plain JavaScript before it shipped.
+- The sandbox's realm is the one the Node binding had for snippets before the
+  core ran them (`sandbox.ts`, removed in 8ec0422), and its date corpus is the
+  one that guarded it.
+- A frame made from a string inherits the page's content security policy, so a
+  page with a strict one would have to allow `unsafe-eval` everywhere. `frameUrl`
+  is there for that.
 
 ## Follow-ups
 

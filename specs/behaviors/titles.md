@@ -12,7 +12,7 @@ A title is a **label, never a key**. Two records may share one, no lookup takes 
 - [api/sheet.md](../api/sheet.md): `titleOf`, `titleFields`, `titles`
 - [api/errors.md](../api/errors.md): `ValidationIssue.title`
 - [api/cli.md](../api/cli.md) and [api/axi.md](../api/axi.md)
-- the `gitsheets/title` entry of the npm package
+- the `gitsheets/title` entry of the npm package, in a browser and in Node
 
 ## Declaration
 
@@ -49,9 +49,9 @@ A title always says which of the three gave it.
 
 **The text** is trimmed, and each run of control characters inside it (line breaks, tabs, terminal escapes), and of the separators U+2028 and U+2029, becomes one space with the blanks around it: a title is one line and safe to print. It is not shortened. No character is refused. A title may hold the `:` or `?` that [no path may](path-templates.md#invalid-characters), and a field whose value holds a `/` is fine.
 
-A title is a **pure function of the record and the sheet's config**. It consults no other record, and the same inputs give the same title on every host and in every binding, but for [two edges in a browser](#in-a-browser).
+A title is a **pure function of the record and the sheet's config**. It consults no other record, and the same inputs give the same title on every host and in every binding. A browser, which has no binding, comes [as close as it can](#parity).
 
-**Expressions are not limited.** As in `path`, one that loops forever hangs the process. A `path` expression runs on writes; a `title` expression also runs on every listing and report that shows titles, so whoever can commit a sheet's config can stall its readers. A service that opens sheets it does not trust has to bound that itself.
+**Expressions are not limited.** As in `path`, one that loops forever hangs the process. A `path` expression runs on writes; a `title` expression also runs on every listing and report that shows titles, so whoever can commit a sheet's config can stall its readers. A service that opens sheets it does not trust has to bound that itself. In a browser the library [does](#createsandboxedtitlerconfig-options-expressions-in-a-sandbox).
 
 ## The fields a title names
 
@@ -100,7 +100,7 @@ The CLIs show a title only when asked, with `--title`. Without it no output chan
 
 ## In a browser
 
-An editor titles a record that is not committed yet with the library's own code, from an entry that needs no Node:
+An editor titles a record that is not committed yet from an entry that needs no Node, `gitsheets/title`. In a browser it is JavaScript: a second implementation of the rule above, kept to the core's by [a parity table](#parity). The title that counts is the one the library gives once the record is saved; the browser's is what it will be.
 
 ```typescript
 import { createTitler } from 'gitsheets/title';
@@ -111,15 +111,45 @@ titler.titleOf({ slug: 'ihollow', last_name: 'Hollowbrook', first_name: 'Ines' }
 // { title: 'Hollowbrook, Ines', source: 'template' }
 ```
 
-- `createTitler(config, { wasm? })` takes the parts of a [`SheetConfig`](../api/conventions.md) a title comes from: `path`, `title`, and `format.body`. It throws the `ConfigError` and `PathTemplateError` opening the sheet would for a template that does not parse. It has no schema, so it cannot check field names.
-- `titleOf(record, key?)` is synchronous. `key` is where the record is stored; without it, a title that falls to the key renders `path`, and throws `PathTemplateError` as `pathForRecord` does when that cannot render.
-- The record crosses under the [marshalling rules](normalization.md#null--undefined-handling) of a write.
+A config is the parts of a [`SheetConfig`](../api/conventions.md) a title comes from: `path`, `title`, and `format.body`. There is no schema, so field names are not checked. A record crosses under the [marshalling rules](normalization.md#null--undefined-handling) of a write. An expression is code, and the page's own realm never runs it, so there are two titlers.
 
-The evaluator is the core itself, compiled to WebAssembly from `gitsheets-core` without its repository half (the `gitsheets-wasm` crate), so there is no second implementation of the template language to drift from the first. The price is the size of a JavaScript engine: about 3 MB, or under 1 MB compressed. The module asks nothing of the page, neither clock nor randomness. By default it is fetched from beside the entry's own file with `new URL('./gitsheets-title.wasm', import.meta.url)`, which bundlers recognise. `wasm` passes the bytes or a compiled module instead, for a host that loads it another way, and for Node, whose `fetch` reads no files.
+### `createTitler(config)`: no code is run
 
-Two edges differ from Node, where the record crosses a different boundary: a record nested about 200 levels deep or more, which one side may refuse and the other take, and a string holding half of a surrogate pair, which may not come through alike. Neither can be a stored record's ordinary text.
+It renders literals, field references, date buckets, and an expression that only reads nested fields (`${{ address.city }}`). Its `titleOf(record, key?)` is synchronous.
 
-The npm package's `.` entry still needs Node.
+- It throws the `ConfigError` or `PathTemplateError` opening the sheet would for a template that does not parse. Whether an expression is JavaScript it cannot tell.
+- `needsSandbox` is `true` when the `title` template has any other expression. `titleOf` then gives the heading or the key, with `pending: true`: there may be a template title, and it takes the other titler to know it.
+- `key` is where the record is stored. Without it, a title that falls to the key renders `path`, and throws `PathTemplateError` as `pathForRecord` does when that cannot render, or when `path` has an expression.
+
+### `createSandboxedTitler(config, options?)`: expressions in a sandbox
+
+Its `titleOf(record, key?)` returns a promise, `titlesOf([{ record, key }, …])` titles many records with one message, and `dispose()` removes the sandbox. A config with no expression makes no sandbox. Creating it rejects as `createTitler` throws, for an expression that is not JavaScript, and with an `Error` when the sandbox does not start within `startTimeoutMs` (default 10 000).
+
+- **The frame.** A hidden `iframe` with `sandbox="allow-scripts"` and no more, so its origin is its own: it reaches neither the page nor its cookies or storage. Its policy is `default-src 'none'; connect-src 'none'; worker-src blob:` and a `script-src` of the hash of its one script and `'unsafe-eval'`. No request can leave it.
+- **The worker.** The frame only starts workers. One evaluates the expressions, from a realm made into [the core's](../rust-core.md#determinism-rule-for-definition-snippets): every global the core's engine lacks is removed (`fetch`, `postMessage` and `Intl`, and `name`, `status` and `location`, which would stand in for a missing field), there is no clock and no randomness, and local time is UTC. The scope is the core's: `with (record) { return (<expression>) }`, the record's fields by name and the whole of it as `record`.
+- **The time limit.** The expressions of one record have `timeoutMs` (default 250). A worker that takes longer is ended, another takes its place, and the next record goes on. After three records in a row run out of time the rest of that call is not tried.
+- **What comes back** is checked in the page: for each expression a string of at most 10 000 characters, or nothing. The page itself joins the template, makes the text one line, and applies the fallbacks. Code in a template can choose the text of a title and nothing else.
+- **A fallback that is not the record's own says why**, in `reason`: `timeout`, `unavailable` (the sandbox failed or answered nonsense), `disposed`, or from `titlesOf`, which never rejects, `invalid_record`. An expression that throws or gives no text is an ordinary fallback, as in the core, and has no `reason`.
+
+### What the page's content security policy must allow
+
+`createTitler` needs nothing. A frame made from a string is under the policy of the page that made it as well as its own, so for `createSandboxedTitler` a page with a policy has two ways:
+
+- **Serve the frame.** Serve `SANDBOX_FRAME_HTML` (an export) at an address of the page's own, and pass that as `frameUrl`. The page's policy then needs only `frame-src` for it, and the page allows no evaluation. That response must not itself carry the page's policy, nor forbid framing.
+- **Allow it in the page**: `script-src` with the exported `FRAME_SCRIPT_HASH` and `'unsafe-eval'`, and `worker-src blob:`. This lets the whole page evaluate text, and the hash changes when the library changes the script.
+
+### In Node
+
+The entry resolves to a build with the same exports that asks the core itself, so it is exact. Expressions run at once: `needsSandbox` is always `false`, `titleOf` of either titler gives the finished title, the options are ignored, and as everywhere in Node [no expression is limited](#which-title-a-record-has).
+
+### Parity
+
+A table of templates and records (`packages/gitsheets/src/test-helpers/title-parity.ts`) goes through the core and through both browser titlers, the sandboxed one in a real Chrome, and every title must be equal. A change to the grammar, to either evaluator, or to the title rule adds to it. The known differences:
+
+- **Engines.** The sandbox runs expressions on the browser's engine. What the core's lacks is removed, as of the browsers known at release; a newer built-in, or a detail of one that the language leaves open, may answer where the core does not, or differently. Regular expressions and case mapping follow the browser's version of Unicode.
+- **Numbers.** Where two shortest decimal forms of a float are equally close, which takes 17 digits, the browser and the core may end in a different digit.
+- **Limits.** The time limit and the 10 000 characters are the browser's alone.
+- **Records.** An invalid `Date`, or one outside the years 0 to 9999, is refused, as is a record too deeply nested for the browser's stack.
 
 ## Not here
 
@@ -135,6 +165,7 @@ The npm package's `.` entry still needs Node.
 **Local:**
 
 - **A title is data, never text.** It has its own field, so each consumer decides who sees it.
+- **Text from a sheet is not the page's code.** An expression runs where it can reach nothing, and only its text comes out.
 - **A label never fails a read.** `path` decides where bytes go, so it must refuse what it cannot render. A title only names a record to a person, so it always has something to fall back on.
 
 ## Coordinates with
@@ -142,5 +173,4 @@ The npm package's `.` entry still needs Node.
 - [path-templates.md](path-templates.md): the grammar and the evaluator
 - [content-types.md](content-types.md): bodies, and `[gitsheet.format].title`
 - [indexing.md](indexing.md), [freshness.md](freshness.md)
-- [distribution.md](distribution.md): how the WebAssembly module ships
 - [GitHub #446](https://github.com/JarvusInnovations/gitsheets/issues/446)

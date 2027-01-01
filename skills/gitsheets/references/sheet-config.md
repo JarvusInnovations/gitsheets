@@ -145,7 +145,7 @@ title = '${{ last_name }}, ${{ first_name }}'   # → "Hollowbrook, Ines"
 - A bare date field has no text form: use a bucket (alone between `/`s) or an expression.
 - Issues and merge conflicts carry it as `title`, beside the key; `message` never holds it.
 - Not `[gitsheet.format].title`, which copies a markdown body's first H1 into a record field.
-- Read with `sheet.titleOf(record)`, `sheet.titles()`, `sheet.titleFields()`; `git sheet query|read --title`; in a browser, `createTitler` from `gitsheets/title`.
+- Read with `sheet.titleOf(record)`, `sheet.titles()`, `sheet.titleFields()`; `git sheet query|read --title`; in a browser, `createTitler` from `gitsheets/title`, or `createSandboxedTitler` when its `needsSandbox` is true (the template has an expression). A template of plain fields and date buckets is the cheaper one to edit against.
 
 ## `[gitsheet.schema]`
 

@@ -50,7 +50,7 @@ import type {
 } from 'gitsheets';
 ```
 
-One more entry, `gitsheets/title`, needs no Node and runs in a browser: `createTitler(config, { wasm? })` → `Promise<Titler>`, `{ fields, titleOf(record, key?) }` ([Record titles](titles.md#in-a-browser)).
+One more entry, `gitsheets/title`, needs no Node and runs in a browser: `createTitler(config)` → `Promise<Titler>`, `{ fields, needsSandbox, titleOf(record, key?) }`; `createSandboxedTitler(config, { timeoutMs?, startTimeoutMs?, frameUrl? })` → `Promise<SandboxedTitler>`, `{ fields, titleOf, titlesOf, dispose }`, both asynchronous; and the strings `SANDBOX_FRAME_HTML` and `FRAME_SCRIPT_HASH` ([Record titles](titles.md#in-a-browser)).
 
 No deep imports (`gitsheets/lib/Sheet`) — the implementation can rearrange `packages/gitsheets/src/` freely without notice. The package root and `gitsheets/title` are the only stable API.
 

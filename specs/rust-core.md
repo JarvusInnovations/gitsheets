@@ -75,13 +75,6 @@ Owns everything bytes-determining or consistency-critical:
   stamp, and the commit-time rollup pass ([behaviors/rollups.md](behaviors/rollups.md)).
 - The `Sheet` / `Transaction` / `Store` state machine.
 
-**The crate's `repo` feature** (on by default) is all of this that touches a
-repository, with the dependencies it brings. Without it the crate is the template
-evaluator and titles over the core value type. `gitsheets-wasm` builds that half
-for `wasm32-unknown-unknown`, so the npm package can title a record in a browser
-([behaviors/titles.md § In a browser](behaviors/titles.md#in-a-browser)) with the
-engine a commit uses.
-
 ### Language binding (thin: `node`, `python`, …)
 
 Owns only what is genuinely host-specific:
