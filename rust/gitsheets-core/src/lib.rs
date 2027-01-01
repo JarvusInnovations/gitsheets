@@ -16,110 +16,62 @@
 //! The rest of the engine — path-template rendering, validation, query, and the
 //! `Sheet`/`Transaction`/`Store` state machine — lands in downstream plans on
 //! top of this substrate. See [`specs/rust-core.md`](../../../specs/rust-core.md).
-//!
-//! ## Features
-//!
-//! `repo` (on by default) is everything that reads or writes a repository.
-//! Without it the crate is the path-template evaluator and record titles over
-//! [`Value`], which compiles to WebAssembly (`gitsheets-wasm`).
 
-// The evaluator has parts only the repository half calls.
-#![cfg_attr(not(feature = "repo"), allow(dead_code))]
-
-#[cfg(feature = "repo")]
 pub mod aggregate;
-#[cfg(feature = "repo")]
 pub mod attachment_strip;
-#[cfg(feature = "repo")]
 pub mod canonical;
-#[cfg(feature = "repo")]
 pub mod checks;
-#[cfg(feature = "repo")]
 pub mod codec;
-#[cfg(feature = "repo")]
 pub mod collator;
-#[cfg(feature = "repo")]
 pub mod config;
-#[cfg(feature = "repo")]
 pub mod contract;
-#[cfg(feature = "repo")]
 pub mod diff;
 pub mod engine;
 pub mod error;
-#[cfg(feature = "repo")]
 pub mod generate;
-#[cfg(feature = "repo")]
 pub mod geometry;
-#[cfg(feature = "repo")]
 pub mod history;
-#[cfg(feature = "repo")]
 pub mod index;
-#[cfg(feature = "repo")]
 pub mod merge;
 pub mod path_template;
-#[cfg(feature = "repo")]
 pub mod query;
-#[cfg(feature = "repo")]
 pub mod record;
-#[cfg(feature = "repo")]
 pub mod reference;
-#[cfg(feature = "repo")]
 pub mod rollup;
-#[cfg(feature = "repo")]
 pub mod schema_refs;
-#[cfg(feature = "repo")]
 pub mod sheet;
-#[cfg(feature = "repo")]
 pub mod source;
-#[cfg(feature = "repo")]
 pub mod store;
-#[cfg(feature = "repo")]
 pub mod sync;
 pub mod title;
-#[cfg(feature = "repo")]
 pub mod transaction;
-#[cfg(feature = "repo")]
 pub mod validation;
 pub mod value;
 
-#[cfg(feature = "repo")]
 pub use aggregate::{Aggregates, AggregateSpec, Form};
-#[cfg(feature = "repo")]
 pub use canonical::{normalize, parse, parse_batch, serialize, serialize_batch};
-#[cfg(feature = "repo")]
 pub use codec::{extract_first_h1, normalize_body, rewrite_leading_h1};
-#[cfg(feature = "repo")]
 pub use config::{
     AttachmentMetadata, AttachmentPolicy, AttachmentType, FieldConfig, FormatConfig, FormatKind,
     valid_source_name, ReferenceConfig, SheetConfig, SortDir, SortRule, TargetPattern,
 };
-#[cfg(feature = "repo")]
 pub use contract::{
     canonical_contract_hash, contract_path, validate_name as validate_contract_name,
     verify_sheet_contract, ConformanceReport, ContractHashInput, Rung, VerifyMode,
 };
-#[cfg(feature = "repo")]
 pub use diff::{apply_merge_patch, create_patch, MergePatch, PatchOp, PatchOpKind, PatchValue};
 pub use error::{Error, ErrorClass, IssueSource, ReferenceIssue, Result, ValidationIssue};
-#[cfg(feature = "repo")]
 pub use generate::{GenerateKind, IdSource};
-#[cfg(feature = "repo")]
 pub use index::{MultiIndex, UniqueIndex};
-#[cfg(feature = "repo")]
 pub use merge::{merge_record_texts, merge_sheets, merge_values, MergeConflict, MergeOptions, MergeOutcome, MergeResult, Prefer, RecordMergeOutcome};
-#[cfg(feature = "repo")]
 pub use query::{record_titles, TitleEntry, matches as query_matches, query_candidate_paths, query_records, Filter, FilterPred};
-#[cfg(feature = "repo")]
 pub use record::{
     list_tree, set_tag, TreeListEntry,
     write_blob, write_blob_at_dir, DeleteOutcome, RecordChange, RecordDiff, RecordStatus,
     WriteOutcome, EMPTY_TREE_HASH, TOML_EXTENSION,
 };
-#[cfg(feature = "repo")]
 pub use sheet::{Sheet, SortPlan, StageOutcome, StoredAttachment, UpsertCandidate, WillChange};
-#[cfg(feature = "repo")]
 pub use sync::{is_ancestor, sync_branch, ConflictPolicy, SyncOptions, SyncOutcome, SyncResult};
-#[cfg(feature = "repo")]
 pub use transaction::{Author, Transaction, TransactionOptions, TransactionResult};
 pub use title::{opening_heading, Title, TitleSource, Titler};
 pub use value::{null_array_element_msg, null_value_msg, Datetime, DatetimeKind, Value};
@@ -335,5 +287,5 @@ mod geometry_tests;
 #[cfg(test)]
 mod checks_and_ids_tests;
 
-#[cfg(all(test, feature = "repo"))]
+#[cfg(test)]
 mod title_tests;

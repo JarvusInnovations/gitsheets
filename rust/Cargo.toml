@@ -1,5 +1,5 @@
 [workspace]
-members = ["gitsheets-core", "gitsheets-napi", "gitsheets-py", "gitsheets-wasm"]
+members = ["gitsheets-core", "gitsheets-napi", "gitsheets-py"]
 resolver = "2"
 
 [workspace.package]
@@ -8,12 +8,3 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/JarvusInnovations/gitsheets"
 publish = false
-
-# The browser build of gitsheets-wasm: size first.
-[profile.wasm]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true

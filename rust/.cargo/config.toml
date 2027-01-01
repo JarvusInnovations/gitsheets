@@ -1,4 +1,0 @@
-# gitsheets-wasm has no source of randomness and needs none: the backend it
-# registers (src/lib.rs) refuses, and no import is left for a page to supply.
-[target.wasm32-unknown-unknown]
-rustflags = ['--cfg', 'getrandom_backend="custom"']

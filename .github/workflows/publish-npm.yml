@@ -67,22 +67,12 @@ jobs:
             *)   echo "NPM_DIST_TAG=latest" >> "$GITHUB_ENV" ;;
           esac
 
-      # For the WebAssembly title module, which ships inside `gitsheets`
-      # (specs/behaviors/distribution.md). The native addon is not built here:
-      # it comes published.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
       - run: npm ci
 
       # Build before type-check and test — gitsheets-axi consumes `gitsheets`
       # through its `dist/` output.
       - name: Build
         run: npm run build
-
-      - name: Build the WebAssembly title module
-        run: npm run build:wasm -w gitsheets
 
       - name: Type-check
         run: npm run type-check

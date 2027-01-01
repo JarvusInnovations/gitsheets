@@ -9,9 +9,10 @@
 //! 2. for a content-typed record, the level-one heading its body opens with;
 //! 3. the record's key.
 //!
-//! A pure function of the record and the sheet config. This module reads no
-//! repository, so it is part of the core that compiles to WebAssembly
-//! (`gitsheets-wasm`) and titles a record in a browser with the same code.
+//! A pure function of the record and the sheet config. The npm package's
+//! `gitsheets/title` entry mirrors this rule in JavaScript for browsers
+//! (`packages/gitsheets/src/title/`): a change here needs its twin there, and
+//! the parity table in `test-helpers/title-parity.ts` holds the two together.
 
 use crate::engine::Engine;
 use crate::error::{Error, Result};

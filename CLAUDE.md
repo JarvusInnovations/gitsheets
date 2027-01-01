@@ -154,7 +154,6 @@ npm install
 npm run build         # tsc → packages/gitsheets/dist/
 npm test              # vitest
 npm run type-check
-npm run build:wasm -w gitsheets   # the browser title module (needs the wasm32-unknown-unknown Rust target)
 ```
 
 Single-workspace operations also work directly: `npm install -w gitsheets <pkg>`, `npm test -w gitsheets`.

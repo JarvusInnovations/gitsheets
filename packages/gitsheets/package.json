@@ -12,7 +12,9 @@
     },
     "./title": {
       "types": "./dist/title/index.d.ts",
-      "import": "./dist/title/index.js"
+      "browser": "./dist/title/index.js",
+      "node": "./dist/title/node.js",
+      "default": "./dist/title/index.js"
     }
   },
   "bin": {
@@ -32,8 +34,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "type-check": "tsc --noEmit",
-    "build:wasm": "node scripts/build-wasm.mjs"
+    "type-check": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -55,9 +56,9 @@
   "devDependencies": {
     "@types/node": "^25.8.0",
     "@types/yargs": "^17.0.35",
+    "playwright-core": "^1.66.1",
     "tmp": "^0.2.5",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4",
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   }

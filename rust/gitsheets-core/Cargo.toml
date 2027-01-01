@@ -7,22 +7,6 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[features]
-default = ["repo"]
-# Everything that reads or writes a repository. Without it the crate is the
-# path-template evaluator and record titles alone, which is what compiles to
-# WebAssembly (gitsheets-wasm). See specs/behaviors/titles.md "In a browser".
-repo = [
-    "dep:jsonschema",
-    "dep:sha2",
-    "dep:holo-tree",
-    "dep:gix",
-    "dep:regex",
-    "dep:dprint-plugin-markdown",
-    "dep:icu_collator",
-    "dep:getrandom",
-]
-
 [dependencies]
 # Insertion-order-preserving map for table values (TOML key ordering is a
 # normalization concern handled later; the value type itself preserves order).
@@ -42,7 +26,7 @@ boa_engine = "=0.21.1"
 # JSON-Schema validation of the persisted record shape (the `[gitsheet.schema]`
 # block), replacing `ajv`. default-features off drops the reqwest/TLS remote-ref
 # resolver the core doesn't use (inline schemas only for v1.0).
-jsonschema = { version = "0.46.7", default-features = false, optional = true }
+jsonschema = { version = "0.46.7", default-features = false }
 # JSON value type the `jsonschema` crate validates against; the core marshals
 # its `Value` to/from it for the shape-validation pass.
 serde_json = "1"
@@ -50,7 +34,7 @@ serde_json = "1"
 # canonical TOML bytes → SHA-256 hex (specs/behaviors/contracts.md "Contract
 # identity"). Deliberately a plain content hash, NOT git's blob SHA-1 — contract
 # identity is independent of any repo's object-hash algorithm.
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.10"
 
 # ── record-engine-core (the holo-tree substrate seam) ────────────────────────
 # Mutable in-memory git trees (read/write/delete blobs, commit, ref CAS). The
@@ -61,12 +45,12 @@ sha2 = { version = "0.10", optional = true }
 # (hologit#480); 0.4.0 carried the reflog-identity (hologit#476) and
 # write_child_hash (hologit#477) fixes this crate consumes.
 # Bump the tag to adopt a new release; `Cargo.lock` still pins the exact commit.
-holo-tree = { git = "https://github.com/JarvusInnovations/hologit", tag = "holo-tree-v0.5.0", optional = true }
+holo-tree = { git = "https://github.com/JarvusInnovations/hologit", tag = "holo-tree-v0.5.0" }
 # The git object layer holo-tree drives. Pinned to the SAME version holo-tree
 # depends on (0.83) so the `gix::Repository` handle this crate opens and passes
 # into holo-tree is one unified type. Default features (matching holo-tree) cover
 # rev-parse, object read/write, and repo open/init.
-gix = { version = "0.83", features = ["merge"], optional = true }
+gix = { version = "0.83", features = ["merge"] }
 
 # ── markdown-codec-core (the content-typed record format) ────────────────────
 # Faithful frontmatter-delimiter (`+++`) and first-H1 matching for the
@@ -76,7 +60,7 @@ gix = { version = "0.83", features = ["merge"], optional = true }
 # the delimiter/H1 parse parity is exact rather than a hand-rolled approximation
 # (the one class of parity bug a manual line scan would risk on trailing
 # whitespace / CRLF).
-regex = { version = "1", optional = true }
+regex = "1"
 # ── markdown-normalize-core (native body normalization) ───────────────────────
 # The native markdown body formatter. Markdown/mdx bodies are normalized on write
 # directly in the core (NOT via a host-side `markdownlint` pre-pass), so body
@@ -89,7 +73,7 @@ regex = { version = "1", optional = true }
 # is part of the canonical-behavior contract and is PINNED EXACTLY (`=`) like the
 # serializer, engine, and collator. See src/codec.rs (`normalize_body`) and
 # specs/behaviors/content-types.md.
-dprint-plugin-markdown = { version = "=0.22.1", optional = true }
+dprint-plugin-markdown = "=0.22.1"
 # ── locale-collation-core (native ICU collation for declarative `sort = true`) ─
 # The ICU4X collator. Declarative `sort = true` (locale-sensitive string-array
 # sorting) is NATIVE — it does NOT route through the boa engine, because boa is
@@ -105,7 +89,7 @@ dprint-plugin-markdown = { version = "=0.22.1", optional = true }
 # `compiled_data` default feature bakes the CLDR collation data into the binary
 # (no runtime data load). Held to 2.0.x because boa_engine 0.21.1 pins
 # `icu_normalizer ~2.0`; a newer icu_collator would diverge that shared dep.
-icu_collator = { version = "=2.0.0", optional = true }
+icu_collator = "=2.0.0"
 # ── date-bucket path keys (declarative `${{ field: YYYY/MM/DD }}` rendering) ─
 # Calendar math for date-bucket path segments: UTC normalization of offset
 # datetimes, ISO 8601 string parsing, and ISO-8601 week / week-based-year
@@ -118,7 +102,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 # The operating system's randomness for `[gitsheet.fields.<f>] generate`
 # (specs/behaviors/generated-ids.md). Used in the write path only, never
 # reachable from a definition snippet. Already in-tree transitively.
-getrandom = { version = "0.3", optional = true }
+getrandom = "0.3"
 
 [dev-dependencies]
 # Throwaway git repos for the record-CRUD + diff integration tests.
