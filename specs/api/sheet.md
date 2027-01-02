@@ -115,7 +115,7 @@ It runs the core's normalization — the same code the write path applies — on
 
 Returns `Promise<T>` — the record, after every validation layer this sheet has, without writing: the effective JSON Schema (contracts included), the [checks](../behaviors/checks.md) (contracts' and own), then the sheet's Standard Schema validator, whose transform is what comes back. Throws `ValidationError` (`validation_failed`) with the failing layer's issues. The config is read at the sheet's read snapshot (a transaction-bound sheet: the transaction's tree).
 
-The record is taken as given: [generated ids](../behaviors/generated-ids.md) are not filled, the path is not rendered, references are not resolved and unique indexes are not consulted. For "what would this write do", use `willChange`. It backs `check <sheet> <file>` in both CLIs. The exported `validateRecord({ record, schema, … })` helper is for a schema in hand with no sheet ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)).
+The record is taken as given: [generated ids](../behaviors/generated-ids.md) are not filled, the path is not rendered, references are not resolved and unique indexes are not consulted. The one exception is a content-typed sheet's missing body, which is validated as the `''` a write would store ([behaviors/content-types.md](../behaviors/content-types.md#upsert-with-a-body-less-record)). For "what would this write do", use `willChange`. It backs `check <sheet> <file>` in both CLIs. The exported `validateRecord({ record, schema, … })` helper is for a schema in hand with no sheet ([behaviors/validation.md § Schema files](../behaviors/validation.md#schema-files-ref-to-a-json-file)).
 
 ### `sheet.checkRecords(opts?)`
 
@@ -184,7 +184,7 @@ const { blob, path, record } = await sheet.upsert({
 - Serializes through the configured sheet format (TOML by default, markdown/mdx for content-typed sheets — see [behaviors/content-types.md](../behaviors/content-types.md)) and writes the blob
 - Returns the staged blob, its path, and `record`: the full record as written (canonical normalization applied, generated values included), carrying the same path annotation a query result does, so passing it back to `upsert` is an update. On a content-typed sheet its body is the body as given, before the formatter runs
 
-`opts.allowMissingBody?: boolean` — content-typed sheets only. Permits an upsert whose record omits the configured body field (absent or `undefined`); without it, a missing body throws `TypeError` so a body-less upsert can't silently erase on-disk content. An explicit `null` body needs no opt-in: it is written as an empty body. See [behaviors/content-types.md](../behaviors/content-types.md#upsert-with-a-body-less-record).
+`opts.allowMissingBody?: boolean` — content-typed sheets only. Permits an upsert whose record omits the configured body field (absent or `undefined`); without it, a missing body throws `TypeError` so a body-less upsert can't silently erase on-disk content. An explicit `null` body needs no opt-in: it is written as an empty body. Either way the record is validated with the body `''`. See [behaviors/content-types.md](../behaviors/content-types.md#upsert-with-a-body-less-record).
 
 For a typed sheet whose `T` requires the generated field, pass the empty string: it counts as missing.
 

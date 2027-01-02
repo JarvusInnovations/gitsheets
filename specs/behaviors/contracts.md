@@ -182,6 +182,13 @@ evaluated as layer 1 of the validation pipeline (before Standard Schema — see
   without enumerating every contract property will reject contract-conforming
   records — a self-inflicted composition footgun. It is legal (the local schema
   is the producer's own), but `contracts verify` warns on it.
+- **A contract constrains fields, not storage.** A
+  [content-typed sheet](content-types.md) may implement a contract that never
+  mentions markdown, and its body may be one of the contract's own fields or a
+  field the sheet adds. A contract field used as the body is stored as the file's
+  text, so body normalization reformats it on write (`normalize = false` turns
+  that off), and it always reads back as a string: a missing or null one is `''`,
+  and is validated as `''`.
 - **There is no static satisfiability check** across contracts + local schema.
   Detecting that an `allOf` is unsatisfiable is schema-subtyping territory —
   explicitly out of scope, permanently. The practical gate is adoption's

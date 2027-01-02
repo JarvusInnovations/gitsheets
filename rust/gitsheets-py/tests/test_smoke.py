@@ -591,6 +591,33 @@ def test_record_query_decodes_markdown_in_the_core(markdown_repo):
         gitsheets.record_query(git_dir, "HEAD", "posts", "${{ slug }}", {}, ".md")
 
 
+def test_a_none_body_is_written_empty_and_validated_as_the_empty_string(markdown_repo):
+    """specs/behaviors/content-types.md "Upsert with a body-less record" (#427)."""
+    d, git_dir = markdown_repo
+
+    def write(slug, **body):
+        with gitsheets.transact(git_dir, "w", 1_700_000_000, author=("Seed", "seed@x.org")) as tx:
+            tx.open_sheet("posts", ".gitsheets/posts.toml")
+            record = {"slug": slug, **body}
+            assert tx.will_change("posts", record)["changed"] is True
+            return tx.upsert("posts", record)["record"]
+
+    # The bytes Node writes for the same record.
+    assert write("n", body=None) == {"slug": "n", "body": ""}
+    shown = subprocess.run(["git", "show", "main:posts/n.md"], cwd=d, check=True, capture_output=True).stdout
+    assert shown == b'+++\nslug = "n"\n+++\n\n\n'
+    # A forgotten body is still refused.
+    with pytest.raises(gitsheets.ValidationError, match="missing the body field"):
+        write("u")
+    # A rule the empty string breaks refuses the write.
+    schema = "[gitsheet.schema]\ntype = 'object'\nrequired = ['slug']\n[gitsheet.schema.properties.body]\ntype = 'string'\nminLength = 1\n"
+    with gitsheets.transact(git_dir, "schema", 1_700_000_000, author=("Seed", "seed@x.org")) as tx:
+        tx.write_file(".gitsheets/posts.toml", _MD_CONFIG + schema)
+    with pytest.raises(gitsheets.ValidationError) as e:
+        write("m", body=None)
+    assert [i["path"] for i in e.value.issues] == [["body"]]
+
+
 def test_blob_primitives_read_the_object_database(markdown_repo):
     _, git_dir = markdown_repo
     entry = gitsheets.tree_read_blob(git_dir, "HEAD", ".gitsheets/posts.toml")

@@ -202,7 +202,7 @@ const cloned = await sheet.clone();                // staging copy
 
 | Method | Purpose |
 | --- | --- |
-| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path, record }`, `record` the full record as written, generated ids included. `opts.allowMissingBody` for markdown sheets — only for an absent/`undefined` body; an explicit `null` body is accepted as-is and written empty (v2.8+). |
+| `sheet.upsert(record, opts?)` | Insert or replace; returns `{ blob, path, record }`, `record` the full record as written, generated ids included. `opts.allowMissingBody` for markdown sheets — only for an absent/`undefined` body; an explicit `null` body needs no opt-in and is written empty (v2.8+). Either way it is validated as `''`, the value it reads back as. |
 | `sheet.delete(recordOrPath)` | Remove a record + cascade attachment directory |
 | `sheet.patch(query, partial)` | RFC 7396 merge: `null` deletes a field, arrays replace, objects merge |
 | `sheet.willChange(record, opts?)` | Would `upsert` change the bytes? `{ changed, path, currentBlobHash?, nextText }`; throws what `upsert` would. No write |

@@ -167,6 +167,16 @@ fn is_py_datetime(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
     obj.is_instance(&cls)
 }
 
+/// Whether `record` states `None` for a content-typed sheet's body field: "no
+/// body", which needs no opt-in (specs/behaviors/content-types.md "Upsert with
+/// a body-less record"). The marshal drops the key, so it is read here.
+fn has_null_body(sheet: &CoreSheet, record: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let (Some(field), Ok(dict)) = (&sheet.config().format.body, record.cast::<PyDict>()) else {
+        return Ok(false);
+    };
+    Ok(dict.get_item(field)?.is_some_and(|v| v.is_none()))
+}
+
 /// Marshal a Python object into a core [`Value`] with full type fidelity. The
 /// type order matters: `bool` is a subclass of `int` in Python, so it is checked
 /// first.
@@ -2099,12 +2109,13 @@ impl CoreTransaction {
         let sheet = sheets
             .get_mut(&name)
             .ok_or_else(|| PyValueError::new_err(format!("sheet {name:?} not opened")))?;
+        let allow_missing_body = has_null_body(sheet, record)?;
         let candidate = sheet
             .prepare_upsert_with(
                 &ctx,
                 tree,
                 &record_val,
-                PrepareOptions { previous_path, must_create, ..Default::default() },
+                PrepareOptions { previous_path, allow_missing_body, must_create, ..Default::default() },
             )
             .map_err(|e| raise_core_error(py, &e))?;
 
@@ -2182,8 +2193,9 @@ impl CoreTransaction {
         let sheet = sheets
             .get_mut(&name)
             .ok_or_else(|| PyValueError::new_err(format!("sheet {name:?} not opened")))?;
+        let allow_missing_body = has_null_body(sheet, record)?;
         let wc = sheet
-            .will_change(&ctx, tree, &record_val, previous_path, false)
+            .will_change(&ctx, tree, &record_val, previous_path, allow_missing_body)
             .map_err(|e| raise_core_error(py, &e))?;
         let d = PyDict::new(py);
         d.set_item("changed", wc.changed)?;
