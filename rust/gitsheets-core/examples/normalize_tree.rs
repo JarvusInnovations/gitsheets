@@ -7,7 +7,8 @@
 //! Usage: `cargo run -p gitsheets-core --example normalize_tree -- <dir>`
 //!
 //! Prints one line per file that changed plus a summary. Refuses to write any
-//! file whose fresh bytes don't re-parse to the same value (a data-loss guard),
+//! file whose fresh bytes don't re-parse to the same value, whole floats being
+//! integers (a data-loss guard),
 //! so a parse or serialize bug can never silently rewrite a record's meaning.
 
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ fn main() {
         let reparsed = gitsheets_core::parse(&serialized)
             .unwrap_or_else(|e| panic!("{}: reparse failed: {e}", path.display()));
         assert!(
-            reparsed == value,
+            reparsed == gitsheets_core::normalize(&value),
             "{}: refusing to write — re-serialization changed the value",
             path.display()
         );

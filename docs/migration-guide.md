@@ -417,6 +417,16 @@ A path field holding a **float** (a TOML float, or a Python `float`; a JS `numbe
 
 Ordinary floats (`1.5`, `2026.0`, `0.1`) render as before. **Who is affected:** a sheet whose path template references a float field holding an integral value of magnitude 2^53 or more, a value of 1e21 or more, a nonzero value below 1e-6, or an infinity. Such records may now live at a path the template no longer renders. **Fix:** run `git sheet normalize <sheet>` once; records whose path changed show up as renames in that commit (and any that had collided were already overwritten — check history if you stored such values).
 
+## Whole-valued floats are written as integers
+
+A float with no fractional part (within ±(2^53 − 1)) now has one canonical form, the integer: `lat = 0`, never `lat = 0.0`. Node has always written it that way, because JavaScript has one number type. The Python binding wrote `0.0`, so a file could flip each time the other side wrote it.
+
+**Who is affected:** repositories written from Python, or with [rollup sheets](recipes/rollups.md) whose `avg` or float `sum` came out whole, or with such floats typed by hand. For each of those records the line changes once, from `1.0` to `1`, the next time it is written; until then `check` reports the file as not canonical, and `git sheet rollup <sheet> --check` reports the rollup record as stale. The value does not change. To take the whole change in one commit, run `git sheet normalize <sheet>` for each sheet and `git sheet rollup <sheet>` for each rollup sheet.
+
+**In Python**, a field written as `1.0` now reads back as the `int` `1`. Code that tests `isinstance(x, float)` should test for `(int, float)`. An equality filter compares by value, so `{"lat": 1.0}` still finds it.
+
+Contract documents keep their numbers as authored, so no contract's identity changes.
+
 ## Going forward
 
 Once migrated, the recipes are the fastest path to common patterns:

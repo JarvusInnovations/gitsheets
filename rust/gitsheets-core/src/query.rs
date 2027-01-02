@@ -33,11 +33,6 @@
 //! match. Realistic filters use a predicate for datetimes, where there is no
 //! divergence.
 //!
-//! *Integer vs float equality* — the host (JS) sees `30` and `30.0` as the same
-//! `number`; the core keeps them distinct (`Value::Integer` vs `Value::Float`),
-//! so an integer filter does not equal a float-stored field. This is the same
-//! bytes-authority int/float distinction the value type carries everywhere.
-//!
 //! *Datetime as a path/prune field* — a datetime field renders to `None` for a
 //! plain `${{ field }}` reference (see `path_template`), so such a component
 //! keyed on a datetime is treated as un-renderable and the walk expands rather
@@ -284,6 +279,16 @@ impl Filter {
 /// Does `record` satisfy every clause of `filter`? A behavior-preserving port
 /// of the host `queryMatches`. A predicate snippet that throws surfaces as an
 /// error (the host lets such throws propagate, too).
+/// Integer/float equality by value (`30` equals `30.0`), as ranges compare.
+fn numbers_equal(field: Option<&Value>, expected: &Value) -> bool {
+    match (field, expected) {
+        (Some(f @ Value::Integer(_)), Value::Float(_)) | (Some(f @ Value::Float(_)), Value::Integer(_)) => {
+            compare_values(f, expected) == Some(Ordering::Equal)
+        }
+        _ => false,
+    }
+}
+
 /// Equality against a **local-date** field also accepts that day as an ISO
 /// date string (`"2026-03-01"`) or as a datetime at midnight UTC (a host
 /// `Date` of that day) — the coercion ranges already apply
@@ -313,7 +318,7 @@ pub fn matches(filter: &Filter, record: &Value, engine: &mut Engine) -> Result<b
         let rval = table.get(key);
         match pred {
             FilterPred::Equals(expected) => {
-                if rval != Some(expected) && !local_date_equals(rval, expected) {
+                if rval != Some(expected) && !numbers_equal(rval, expected) && !local_date_equals(rval, expected) {
                     return Ok(false);
                 }
             }
@@ -942,6 +947,20 @@ mod tests {
                 .unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].0, "jane");
+    }
+
+    #[test]
+    fn a_number_filter_matches_by_value_not_by_kind() {
+        let mut eng = Engine::new().unwrap();
+        let mut hit = |stored: Value, wanted: Value| {
+            let mut filter = Filter::new();
+            filter.push("n", FilterPred::Equals(wanted));
+            matches(&filter, &Value::Table(IndexMap::from([("n".to_string(), stored)])), &mut eng).unwrap()
+        };
+        assert!(hit(Value::Integer(30), Value::Float(30.0)));
+        assert!(hit(Value::Float(30.0), Value::Integer(30)));
+        assert!(!hit(Value::Integer(30), Value::Float(30.5)));
+        assert!(!hit(s("30"), Value::Integer(30)));
     }
 
     #[test]

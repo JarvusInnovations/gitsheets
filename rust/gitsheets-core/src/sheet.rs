@@ -370,7 +370,8 @@ impl Sheet {
     /// validator between these layers and the write pipeline
     /// (`specs/behaviors/validation.md` "Order").
     pub fn validate_record(&mut self, record: &Value) -> Vec<ValidationIssue> {
-        let record = crate::reference::normalize_references(&self.config, record);
+        let record = canonical::fold_whole_floats(record);
+        let record = crate::reference::normalize_references(&self.config, &record);
         self.issues_of(&record)
     }
 
@@ -699,10 +700,13 @@ impl Sheet {
             }
         }
 
+        // Every layer sees the numbers that will be stored, whichever binding
+        // the record came from (specs/behaviors/normalization.md "Numbers").
+        let record = canonical::fold_whole_floats(record);
         let Filled { record, generated } = if no_generate {
-            Filled { record: record.clone(), generated: Vec::new() }
+            Filled { record, generated: Vec::new() }
         } else {
-            self.fill_generated(ctx, tree, record, previous_path.as_deref(), &HashSet::new())?
+            self.fill_generated(ctx, tree, &record, previous_path.as_deref(), &HashSet::new())?
         };
 
         // The persisted layers: JSON-Schema shape validation, then the record

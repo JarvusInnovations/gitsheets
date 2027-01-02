@@ -122,6 +122,9 @@ deep-key-sorted, deterministically-rendered pipeline that writes records (see
   bytes, compare git blob OIDs, or parse-and-deep-equal — all three agree.
 - **Cross-binding identity for free** — the encoder is the shared Rust core, so
   Node and Python consumers compute identical identities from the same data.
+- **Numbers are kept as authored.** The one record rule that does not apply here is
+  [whole floats](normalization.md#numbers): `minimum = 0.0` stays `0.0`, because
+  folding it would change the identity of contracts already published.
 - **Array order is part of identity.** The encoder sorts keys, never arrays
   (array order can be semantic in JSON Schema). Two independently-authored,
   semantically-equal documents with differently-ordered `required` arrays are

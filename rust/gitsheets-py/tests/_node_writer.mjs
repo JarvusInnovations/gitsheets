@@ -79,6 +79,7 @@ const FIXTURES = {
     contact: { email: 'jane@x.org', phone: null },
     roles: [{ title: 'chair', until: null }],
   },
+  whole_floats: { slug: 'jane', lat: 0.0, lon: -75.0, zero: -0.0, big: 1e20, list: [1.0, 2.5] },
 };
 
 // The aggregate spec shared with test_aggregate.py (AGGREGATE_SPEC there).

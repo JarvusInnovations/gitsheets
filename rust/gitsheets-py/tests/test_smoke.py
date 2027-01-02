@@ -80,10 +80,10 @@ def test_int_and_float_are_distinct():
     [out] = gitsheets.roundtrip([{"i": 1, "f": 1.0}])
     assert isinstance(out["i"], int)
     assert isinstance(out["f"], float)
-    # canonical serialization keeps them distinct (1 vs 1.0).
-    [text] = gitsheets.serialize_records([{"i": 1, "f": 1.0}])
-    assert "i = 1\n" in text
-    assert "f = 1.0\n" in text
+    # A record on disk holds a whole float as the integer, as every binding
+    # writes it (specs/behaviors/normalization.md "Numbers", #389).
+    [text] = gitsheets.serialize_records([{"i": 1, "f": 1.0, "half": 0.5, "zero": -0.0, "big": 1e20}])
+    assert text == "big = 100000000000000000000.0\nf = 1\nhalf = 0.5\ni = 1\nzero = 0\n"
 
 
 def test_large_int_keeps_precision():

@@ -32,7 +32,7 @@ An **aggregates table** maps a result name to one form each:
 | --- | --- | --- |
 | `{ count = true }` | every record | integer |
 | `{ sum = 'f' }` | records whose `f` is an integer or float | integer when every contributing value is an integer, else float |
-| `{ avg = 'f' }` | as `sum` | float (`sum / count` over contributing records) |
+| `{ avg = 'f' }` | as `sum` | float (`sum / count` over contributing records); a whole one is written to a record as an integer, like any number ([normalization.md § Numbers](normalization.md#numbers)) |
 | `{ min = 'f' }` / `{ max = 'f' }` | records whose `f` is a number, string, or datetime | the extreme, by the kind's ordering ([api/sheet.md § ranges](../api/sheet.md#sheetqueryfilter-opts)); mixed kinds is `AggregationError` |
 | `{ distinct = 'f' }` | records whose `f` is a scalar | sorted array of the distinct values (numbers numerically, strings by byte order, datetimes chronologically); mixed kinds is `AggregationError` |
 | `{ reduce = '<body>', initial = <value>, finalize = '<body>' }` | every record | whatever `finalize` (or the fold) returns — must be a TOML-representable value |

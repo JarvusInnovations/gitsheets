@@ -198,9 +198,9 @@ One encoder, in the library, turns records into an RFC 7946
 Nothing about [normalization](normalization.md) changes. Coordinates are
 ordinary TOML numbers; a stored geometry object is an ordinary table (keys
 sorted on disk, `coordinates` before `type`; arrays in order). GeoJSON output
-does not depend on either: JSON has one number type, so whole-valued floats
-([#389](https://github.com/JarvusInnovations/gitsheets/issues/389)) change the
-bytes on disk but not the feature, and the encoder writes `type` first.
+does not depend on either: a whole-valued coordinate is an integer on disk
+([normalization.md § Numbers](normalization.md#numbers)) and the same JSON number
+either way, and the encoder writes `type` first.
 
 ## Contracts
 

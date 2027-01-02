@@ -216,7 +216,11 @@ pub fn merge_record_texts(
     prefer: Prefer,
 ) -> Result<RecordMergeOutcome> {
     let format = sheet.config().format.clone();
-    let parse = |text: &str| -> Result<Value> { codec::parse(text, &format) };
+    // Numbers in canonical form, so a side that only re-wrote `1.0` as `1` has
+    // not changed the field.
+    let parse = |text: &str| -> Result<Value> {
+        Ok(crate::canonical::fold_whole_floats(&codec::parse(text, &format)?))
+    };
     let b = match base {
         Some(t) => Some(parse(t)?),
         None => None,
@@ -761,6 +765,22 @@ mod tests {
 
     fn tip(repo: &gix::Repository, r: &str) -> ObjectId {
         holo_repo::resolve_ref(repo, r).unwrap().unwrap()
+    }
+
+    /// A side that only re-wrote `1.0` as `1` has not changed the field (#389).
+    #[test]
+    fn a_whole_float_rewritten_as_an_integer_is_not_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let ctx = tctx(&repo);
+        let mut tree = MutableTree::empty();
+        tree.write_child(&ctx, ".gitsheets/p.toml", "[gitsheet]\nroot = 'p'\npath = '${{ id }}'\n").unwrap();
+        let mut sheet = Sheet::open(&ctx, &mut tree, "p", ".gitsheets/p.toml", ".", "").unwrap();
+        let (base, folded, moved) = ("id = 'a'\nlat = 1.0\n", "id = 'a'\nlat = 1\n", "id = 'a'\nlat = 2.5\n");
+        for (ours, theirs) in [(folded, moved), (moved, folded)] {
+            let out = merge_record_texts(&mut sheet, Some(base), ours, theirs, Prefer::Fail).unwrap();
+            assert_eq!(out.text.as_deref(), Some("id = \"a\"\nlat = 2.5\n"), "{:?}", out.conflicts);
+        }
     }
 
     #[test]
