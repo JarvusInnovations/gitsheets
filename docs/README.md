@@ -21,6 +21,7 @@ Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and 
 - **[API reference](api.md)** — public exports + pointers into the per-symbol spec.
 - **[`gitsheets-axi`](axi.md)** — the agent-facing companion CLI (TOON output, idempotent mutations, session hooks).
 - **[Path templates](path-templates.md)** — syntax, recursive fields, query pruning, invalid-char handling.
+- **[Record titles](titles.md)** — what to call a record when showing it to a person, and titling one in a browser.
 - **[Validation](validation.md)** — JSON Schema in `.gitsheets/<sheet>.toml`, optional Standard Schema layering.
 - **[Record checks](checks.md)** — rules over the fields of one record that a JSON Schema cannot express.
 - **[Generated ids](generated-ids.md)** — a `ulid` or a short `microid` filled when a record is created.
@@ -34,6 +35,7 @@ Targets Node.js ≥ 22 and Bun ≥ 1. ESM-only. CLI installs as `gitsheets` and 
 - **[Request-bound transactions in Fastify](recipes/request-bound-transactions.md)** — one commit per HTTP request, with structured trailers.
 - **[Secondary indices](recipes/secondary-indices.md)** — in-memory `findByEmail` / `findByForeignKey` patterns.
 - **[Rollups (stored aggregates)](recipes/rollups.md)** — a ledger partitioned by month with committed monthly totals; stamps, `materialize`, `--check` in CI.
+- **[Mirroring an outside system, and writing back to it](recipes/mirrors-and-backloading.md)**: a raw mirror branch partitioned by date, reconciled into your own records, with approved changes applied back to the system.
 - **[Headless data](recipes/headless-data.md)** — the four layouts for keeping records off the branch you check out, and the git-config / env / flag layering that selects them.
 - **[Production push daemon](recipes/production-push-daemon.md)** — backoff config, auth strategies, monitoring.
 - **[Markdown CMS pattern](recipes/markdown-cms.md)** — content-typed sheets: records as `.md` with TOML frontmatter; lazy body loading.

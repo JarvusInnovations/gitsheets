@@ -18,9 +18,10 @@ import { openSheetForCommand } from '../util/open-sheet.js';
 import { exportGeoJSON, exportRecords, type ExportFormat } from '../util/export-file.js';
 import { bucketFieldsOf, buildPredicate, needsBodies, pushdownFilter } from '../util/filter.js';
 import { facetCounts, sortRecords } from '../util/aggregate.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 
 export const QUERY_HELP = `usage: gitsheets-axi query <sheet> [--filter expr ...] [--fields a,b] [--sort f [--desc]] [--limit n] [--group-by f] [--json-out[=path]] [--ndjson-out[=path]] [--csv-out[=path]] [--geojson-out[=path]]
-flags[10]:
+flags[11]:
   --filter <expr>      Filter clause (repeatable): k=v · k!=v · k<v · k>v ·
                        k<=v · k>=v · k~regex · "k in (a,b)" · k:present · k:empty
   --fields <list>      Extra columns beyond the default schema (comma-separated)
@@ -29,6 +30,7 @@ flags[10]:
   --limit <n>          Cap the stdout preview (default: 100, max: 10000)
   --group-by <field>   Faceted counts by a field instead of a record list
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
   --json-out[=path]    Also write the FULL matched result to a JSON array file
   --ndjson-out[=path]  Also write the FULL matched result to an NDJSON file
   --csv-out[=path]     Also write the FULL matched result to a CSV file (flat)
@@ -58,6 +60,7 @@ interface QueryFlags {
   prefix: string | undefined;
   sort: string | undefined;
   desc: boolean;
+  title: boolean;
   groupBy: string | undefined;
   exportFormat: ExportFormat | undefined;
   exportPath: string | undefined;
@@ -78,6 +81,7 @@ function parseQueryFlags(args: string[]): { sheetName: string; flags: QueryFlags
     prefix: undefined,
     sort: undefined,
     desc: false,
+    title: false,
     groupBy: undefined,
     exportFormat: undefined,
     exportPath: undefined,
@@ -142,6 +146,9 @@ function parseQueryFlags(args: string[]): { sheetName: string; flags: QueryFlags
         break;
       case '--desc':
         flags.desc = true;
+        break;
+      case '--title':
+        flags.title = true;
         break;
       case '--group-by':
         if (!next) throw new AxiError('--group-by expects a field name', 'VALIDATION_ERROR');
@@ -259,14 +266,29 @@ export async function queryCommand(
     );
   }
 
+  // `--title` adds a `_title` column. A record's own field of that name stays.
+  const items: Array<Record<string, unknown>> = [];
+  let ownTitle = 0;
+  for (const r of limited) {
+    const path = (r as Record<symbol, unknown>)[Symbol.for('gitsheets-path')] ?? '';
+    const item: Record<string, unknown> = { ...r, path };
+    if (flags.title) {
+      if ('_title' in r) ownTitle++;
+      else item['_title'] = await titleFor(sheet, r, String(path));
+    }
+    items.push(item);
+  }
+  if (ownTitle > 0) {
+    suggestions.push(`${ownTitle} record(s) have a field named _title; that column shows the field, not the title`);
+  }
+  const columns = [...schema, field('path')];
+  if (flags.title && !columns.some((c) => c.name === '_title')) columns.push(field('_title'));
+
   const listResponse = renderListResponse({
     summary: { count: `${limited.length} of ${matched.length} total` },
     name: 'records',
-    items: limited.map((r) => ({
-      ...r,
-      path: (r as Record<symbol, unknown>)[Symbol.for('gitsheets-path')] ?? '',
-    })) as Array<Record<string, unknown>>,
-    schema: [...schema, field('path')],
+    items,
+    schema: columns,
     suggestions,
     emptyMessage: `no records in ${sheetName}`,
   });

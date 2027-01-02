@@ -25,6 +25,7 @@ import { readTreeBlobText, mergeRecordTexts,
 import { assertNotRemoteOnly, openRepo } from '../repository.js';
 import type { AggregateSpec, Sheet, UpsertResult } from '../sheet.js';
 import type { RecordLike } from '../path-template/index.js';
+import { RECORD_PATH_KEY } from '../sheet.js';
 import { parseToml, stringifyRecord } from '../toml.js';
 import {
   csvHeader,
@@ -37,7 +38,7 @@ import {
   type OutputFormat,
 } from './formats.js';
 import { registerContractsCommands } from './contracts.js';
-import { buildTxOpts, CliExit, CliUsageError, openCliRepo, parseTrailerFlag, readRef, type GlobalArgs } from './shared.js';
+import { buildTxOpts, CliExit, CliUsageError, openCliRepo, parseTrailerFlag, readRef, recordLabel, type GlobalArgs } from './shared.js';
 import { registerSubmoduleCommands } from './submodule.js';
 
 export type { GlobalArgs } from './shared.js';
@@ -185,7 +186,7 @@ function exitCodeForError(err: unknown): number {
   return 1;
 }
 
-function reportError(err: unknown): void {
+function reportError(err: unknown, titles: boolean): void {
   const out = process.stderr;
   if (err instanceof CliExit) return; // the command printed its own message
   if (err instanceof CliUsageError) {
@@ -200,7 +201,7 @@ function reportError(err: unknown): void {
         out.write(
           `  issue:  ${i.path.join('.') || '<root>'}: ${i.message} (${i.source})` +
             `${i.contract ? ` [${i.contract}]` : ''}` +
-            `${i.source === 'reference' ? ` [${i.sheet}/${i.record}]` : ''}\n`,
+            `${i.source === 'reference' ? ` [${i.sheet}/${recordLabel(i.record ?? '', i.title, titles)}]` : ''}\n`,
         );
       }
     }
@@ -498,22 +499,54 @@ export function parseCliFilters(raw: string[] | string): RecordLike {
   return out;
 }
 
+/** The key `--title` adds to each record it prints. */
+const TITLE_KEY = '_title';
+
+/**
+ * `record` with its title, or `null` when it has a field of that name already,
+ * which is the record's and stays. Never fails: a title that cannot be made is
+ * the key.
+ */
+async function withTitle(sheet: Sheet, record: RecordLike): Promise<RecordLike | null> {
+  if (TITLE_KEY in record) return null;
+  const key = String((record as Record<symbol, unknown>)[RECORD_PATH_KEY]);
+  const title = await sheet.titleOf(record).then((t) => t.title, () => key);
+  return { ...record, [TITLE_KEY]: title };
+}
+
+function warnOwnTitle(count: number): void {
+  if (count === 0) return;
+  process.stderr.write(
+    `gitsheets: ${count} record(s) have a field named ${TITLE_KEY}; --title left it as it is\n`,
+  );
+}
+
 async function runQuery(argv: QueryArgs): Promise<void> {
   const { sheet } = await loadRepoAndSheet(argv);
   const filter = (argv.filter as RecordLike | undefined) ?? {};
-  if (argv.format === 'geojson') return runQueryGeoJSON(argv, sheet, filter);
+  if (argv.format === 'geojson') {
+    if (argv.title) throw new CliUsageError('--title does not apply to --format=geojson');
+    return runQueryGeoJSON(argv, sheet, filter);
+  }
   const format: OutputFormat = validateOutputFormat(argv.format) ?? 'json';
   const headers = argv.headers ?? true;
-  const fields = argv.fields;
+  const fields = argv.title && argv.fields ? [...argv.fields, TITLE_KEY] : argv.fields;
   // `--body` defaults to true; `--no-body` flips it off via yargs' implicit
   // boolean negation. No effect on TOML sheets.
   const withBody = argv.body ?? true;
 
   let yielded = 0;
   let headerWritten = false;
+  let ownTitle = 0;
   const allRecords: RecordLike[] = []; // only used for TOML output
 
-  for await (const record of sheet.query(filter, { withBody })) {
+  for await (const found of sheet.query(filter, { withBody })) {
+    let record = found;
+    if (argv.title) {
+      const titled = await withTitle(sheet, found);
+      if (titled === null) ownTitle++;
+      else record = titled;
+    }
     if (format === 'csv' || format === 'tsv') {
       if (!headerWritten) {
         // Header columns come from --fields, otherwise from the first record.
@@ -533,6 +566,7 @@ async function runQuery(argv: QueryArgs): Promise<void> {
     yielded++;
     if (argv.limit !== undefined && yielded >= argv.limit) break;
   }
+  warnOwnTitle(ownTitle);
 
   if (format === 'toml') {
     // Emit a single TOML document with a [[records]] array. The wrapper keeps
@@ -658,9 +692,14 @@ async function runRead(argv: ReadArgs): Promise<void> {
   // .toml extension. For the simple `${{ slug }}` case this is just the slug.
   const target = argv.path.endsWith('.toml') ? argv.path.slice(0, -5) : argv.path;
   // One blob read by rendered path — no sheet scan (specs/api/sheet.md#sheetget).
-  const found: RecordLike | undefined = await sheet.get(target);
+  let found: RecordLike | undefined = await sheet.get(target);
   if (!found) {
     throw new NotFoundError('record_not_found', `${argv.sheet}: no record at ${target}`);
+  }
+  if (argv.title) {
+    const titled = await withTitle(sheet, found);
+    if (titled === null) warnOwnTitle(1);
+    else found = titled;
   }
   if (format === 'json') {
     // Pretty-print for human reads — JSON.stringify(_, null, 2) matches v1.0 behavior
@@ -1051,7 +1090,7 @@ async function runMerge(argv: MergeArgs): Promise<void> {
     case 'conflict':
       for (const c of r.conflicts) {
         const detail = c.kind === 'field' ? `field ${c.field}` : c.kind;
-        process.stderr.write(`gitsheets: merge conflict: ${c.path} (${detail})\n`);
+        process.stderr.write(`gitsheets: merge conflict: ${recordLabel(c.path, c.title, argv.title)} (${detail})\n`);
       }
       throw new Error(`merge: ${r.conflicts.length} conflict(s) — nothing written; pass --prefer ours|theirs to resolve`);
     case 'dry-run':
@@ -1165,7 +1204,7 @@ async function runCheck(argv: CheckArgs): Promise<void> {
   const { sheet } = await loadRepoAndSheet(argv);
   if (argv.file === undefined) {
     if (argv.fix) throw new CliUsageError('check --fix needs a file: the whole-sheet check writes nothing');
-    await runCheckSheet(argv.sheet, sheet);
+    await runCheckSheet(argv.sheet, sheet, argv.title);
     return;
   }
   const file = argv.file;
@@ -1238,10 +1277,10 @@ async function runCheck(argv: CheckArgs): Promise<void> {
  * `sheet.checkRecords()`. One line per issue on stdout; exit 22 when any.
  * See specs/api/cli.md and specs/behaviors/references.md.
  */
-async function runCheckSheet(name: string, sheet: Sheet): Promise<void> {
+async function runCheckSheet(name: string, sheet: Sheet, titles: boolean | undefined): Promise<void> {
   const issues = await sheet.checkRecords();
   for (const i of issues) {
-    process.stdout.write(`${i.record ?? '<sheet>'}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
+    process.stdout.write(`${i.record === undefined ? '<sheet>' : recordLabel(i.record, i.title, titles)}: ${i.path.join('.') || '<root>'}: ${i.message}\n`);
   }
   if (issues.length > 0) {
     const records = new Set(issues.map((i) => i.record)).size;
@@ -1385,7 +1424,7 @@ async function runReconcile(argv: ReconcileArgs): Promise<void> {
   };
   const result = await repo.reconcile(sources, opts);
   for (const i of result.issues) {
-    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${i.record}: ${i.path.join('.')}: ${i.message}\n`);
+    process.stderr.write(`gitsheets reconcile: unresolved: ${i.sheet}/${recordLabel(i.record ?? '', i.title, argv.title)}: ${i.path.join('.')}: ${i.message}\n`);
   }
   for (const r of result.reconciled) process.stderr.write(`gitsheets reconcile: ${r.source} ${r.commit}\n`);
   process.stdout.write(result.commitHash !== null ? `${result.commitHash}\n` : 'no change\n');
@@ -1500,6 +1539,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
   );
   const onCommandLine = (flag: string): boolean =>
     (end === -1 ? args : args.slice(0, end)).some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+  let titles = false; // --title, for the error report
   const parser = yargs(args)
     .scriptName('gitsheets')
     .usage('Usage: $0 <command> [options]')
@@ -1567,6 +1607,11 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
       type: 'string',
       describe: 'Replace the branch tip, which must be this commit (compare-and-swap; refused when a remote has it)',
     })
+    .option('title', {
+      type: 'boolean',
+      describe:
+        "Show record titles: query and read add _title to each record, and a line that names a record by its key gives its title after it",
+    })
     .env('GITSHEETS')
     .middleware((argv) => {
       // yargs' env folding reads only "true" as true, so GITSHEETS_STAGE_POINTER
@@ -1578,11 +1623,13 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
       for (const [flag, keys] of [
         ['also-parent', ['alsoParent', 'also-parent']],
         ['replace', ['replace']],
+        ['title', ['title']],
         ['allow-empty', ['allowEmpty', 'allow-empty']],
         ['allow-unresolved', ['allowUnresolved', 'allow-unresolved']],
       ] as const) {
         if (!onCommandLine(flag)) for (const k of keys) delete a[k];
       }
+      titles = a['title'] === true;
       if (!onCommandLine('ff') && !onCommandLine('no-ff')) delete a['ff'];
       if (stagePointerOnCommandLine) return;
       delete a['stagePointer'];
@@ -1959,7 +2006,7 @@ export async function main(args: string[] = hideBin(process.argv)): Promise<numb
     await parser.parseAsync();
     return 0;
   } catch (err) {
-    reportError(err);
+    reportError(err, titles);
     return exitCodeForError(err);
   }
 }

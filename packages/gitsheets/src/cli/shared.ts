@@ -30,6 +30,21 @@ export interface GlobalArgs {
   alsoParent?: string[];
   /** Replace the tip, which must be this commit (`--replace`). Command line only — no env tier. */
   replace?: string;
+  /** Show record titles (`--title`). Command line only — no env tier. */
+  title?: boolean;
+}
+
+/** The longest title a line of text shows, in characters. */
+const TITLE_LIMIT = 120;
+
+/**
+ * How a line names a record: by its key, and under `--title` with its title
+ * after it, `ihollow (Hollowbrook, Ines)`. See specs/behaviors/titles.md.
+ */
+export function recordLabel(key: string, title: string | undefined, show: boolean | undefined): string {
+  if (show !== true || title === undefined || title === key) return key;
+  const chars = [...title];
+  return `${key} (${chars.length > TITLE_LIMIT ? `${chars.slice(0, TITLE_LIMIT - 1).join('')}…` : title})`;
 }
 
 export interface TxOpts {

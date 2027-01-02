@@ -8,15 +8,17 @@ import { openSheetForCommand } from '../util/open-sheet.js';
 import { buildPredicate } from '../util/filter.js';
 import { readStdin } from '../util/stdin.js';
 import { materializeHints } from '../util/hints.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 
 export const DELETE_HELP = `usage: gitsheets-axi delete <sheet> <path> [--prefix p] [--message m]
        gitsheets-axi delete <sheet> --filter expr ... [--dry-run]   # bulk by query
        gitsheets-axi delete <sheet> --stdin [--dry-run]             # bulk by id/path list
-flags[5]:
+flags[6]:
   --filter <expr>      Bulk: delete every record matching the filter DSL (repeatable)
   --stdin              Bulk: delete records named one-per-line on stdin
   --dry-run            Bulk: report how many would be deleted — no commit
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
   --message <m>        Commit message (default: "<sheet> delete <path>")
 examples:
   gitsheets-axi delete users jane
@@ -34,6 +36,7 @@ interface DeleteFlags {
   filters: string[];
   stdin: boolean;
   dryRun: boolean;
+  title: boolean;
   prefix: string | undefined;
   message: string | undefined;
 }
@@ -45,6 +48,7 @@ function parseDeleteFlags(args: string[]): DeleteFlags {
     filters: [],
     stdin: false,
     dryRun: false,
+    title: false,
     prefix: undefined,
     message: undefined,
   };
@@ -64,6 +68,9 @@ function parseDeleteFlags(args: string[]): DeleteFlags {
         break;
       case '--dry-run':
         flags.dryRun = true;
+        break;
+      case '--title':
+        flags.title = true;
         break;
       case '--prefix':
         if (!next) throw new AxiError('--prefix expects a path', 'VALIDATION_ERROR');
@@ -136,11 +143,13 @@ async function singleDelete(
   const target = stripExtension(flags.path!);
 
   let exists = false;
+  let title: string | undefined;
   try {
     for await (const record of sheet.query()) {
       const pathSym = (record as Record<symbol, unknown>)[RECORD_PATH_KEY];
       if (pathSym === target) {
         exists = true;
+        if (flags.title) title = await titleFor(sheet, record, target);
         break;
       }
     }
@@ -167,6 +176,7 @@ async function singleDelete(
       result: 'committed',
       sheet: flags.sheet,
       path: target,
+      ...(title !== undefined ? { title } : {}),
       commit: result.commitHash,
     });
   } catch (error) {

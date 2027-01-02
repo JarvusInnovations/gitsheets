@@ -28,7 +28,7 @@ import { openRepo } from '../repository.js';
 import type { RecordLike } from '../path-template/index.js';
 import { parseToml, stringifyRecord } from '../toml.js';
 import { coreIssueToIssue, type JSONSchema } from '../validation.js';
-import { buildTxOpts, openCliRepo, readRef, type GlobalArgs } from './shared.js';
+import { buildTxOpts, openCliRepo, readRef, recordLabel, type GlobalArgs } from './shared.js';
 
 const exec = promisify(execFile);
 
@@ -231,10 +231,15 @@ function schemaHasClosedAdditionalProperties(schema: unknown): boolean {
 }
 
 /** Stream a sheet's per-record issues to stderr. Returns whether there were any. */
-function streamIssues(sheetName: string, issues: readonly ValidationIssue[], prefix: string): boolean {
+function streamIssues(
+  sheetName: string,
+  issues: readonly ValidationIssue[],
+  prefix: string,
+  titles: boolean | undefined,
+): boolean {
   for (const issue of issues) {
     process.stderr.write(
-      `gitsheets: ${prefix}: ${sheetName} ${issue.record ?? '<sheet>'}: ${issue.path.join('.') || '<root>'}: ` +
+      `gitsheets: ${prefix}: ${sheetName} ${issue.record === undefined ? '<sheet>' : recordLabel(issue.record, issue.title, titles)}: ${issue.path.join('.') || '<root>'}: ` +
         `${issue.message}${issue.contract ? ` [${issue.contract}]` : ''}\n`,
     );
   }
@@ -297,7 +302,7 @@ async function runContractsAdopt(argv: AdoptArgs): Promise<void> {
       const issues = callCore(() =>
         addon.contractAdoptionIssues(repo.gitDir, ref, sheetName, sheet.configPath, root, '', text, format),
       ).map(coreIssueToIssue);
-      if (streamIssues(sheetName, issues, 'contracts adopt')) anyFailed = true;
+      if (streamIssues(sheetName, issues, 'contracts adopt', argv.title)) anyFailed = true;
     }
     if (anyFailed) {
       throw new ContractError(
@@ -383,7 +388,7 @@ async function runContractsVerify(argv: VerifyArgs): Promise<void> {
 
     // 2) every record validates against the effective schema and checks.
     const issues = await sheet.checkRecords({ references: false });
-    if (streamIssues(sheetName, issues, 'contracts verify')) hardFailure = true;
+    if (streamIssues(sheetName, issues, 'contracts verify', argv.title)) hardFailure = true;
 
     // 3) advisory: a closed local schema can silently reject conforming
     // contract data under allOf composition — warn, never fail.
@@ -426,19 +431,21 @@ async function runContractsTest(argv: TestArgs): Promise<void> {
 
   const issuesPerRecord = callCore(() => addon.validateContractBatch(document, records)) as ValidationIssue[][];
   let failed = false;
-  issuesPerRecord.forEach((issues, i) => {
-    const label = recordPathOf(records[i]!) ?? `#${i}`;
+  for (const [i, issues] of issuesPerRecord.entries()) {
+    const key = recordPathOf(records[i]!) ?? `#${i}`;
     if (issues.length === 0) {
-      process.stdout.write(`ok ${label}\n`);
-      return;
+      process.stdout.write(`ok ${key}\n`);
+      continue;
     }
     failed = true;
+    const title = argv.title ? await sheet.titleOf(records[i]!).then((t) => t.title, () => undefined) : undefined;
+    const label = recordLabel(key, title, argv.title);
     for (const issue of issues) {
       process.stderr.write(
         `gitsheets: contracts test: ${label}: ${issue.path.join('.') || '<root>'}: ${issue.message}\n`,
       );
     }
-  });
+  }
 
   if (failed) {
     throw new ContractError(

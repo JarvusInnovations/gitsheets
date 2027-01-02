@@ -114,6 +114,7 @@ interface ValidationIssue {
   code?: string;           // schema-keyword name (e.g., 'required', 'pattern'); the check's name for a check issue; 'reference' for a reference issue; the policy key ('types', 'maxSize', 'metadata', 'maxCount') for an attachment issue
   contract?: string;       // contract name, when the failing schema branch, or check, is a declared contract's (behaviors/contracts.md)
   record?: string;         // record path, in multi-record reports (ContractError.issues, reference issues, attachment issues, sheet.checkRecords)
+  title?: string;          // the title of `record`, when it has one besides its key (behaviors/titles.md)
   sheet?: string;          // reference issues: the referring sheet
   target?: string;         // reference issues: the target sheet
   targetSource?: string;   // reference issues: the target's source (behaviors/sources.md), for a source-qualified reference
@@ -122,6 +123,8 @@ interface ValidationIssue {
 ```
 
 The `source` field identifies which layer raised the issue: one of the three per-write validation layers, the commit-time reference pass ([behaviors/references.md](../behaviors/references.md#integrity-at-commit)), or a sheet's attachment policy ([behaviors/attachments.md](../behaviors/attachments.md#attachment-policy)). An attachment issue's `path` is `[<attachment name>]`. A check issue's `path` is `[]`: it is about the whole record ([behaviors/checks.md § Issues](../behaviors/checks.md#issues)).
+
+`title` is the record's content, kept apart from `message`, which never holds it ([behaviors/titles.md § On issues and conflicts](../behaviors/titles.md#on-issues-and-conflicts)).
 
 ## Why typed errors
 

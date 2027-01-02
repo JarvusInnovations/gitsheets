@@ -23,6 +23,7 @@ nav:
   - Concepts: concepts.md
   - Guides:
       - Path templates: path-templates.md
+      - Record titles: titles.md
       - Validation: validation.md
       - Record checks: checks.md
       - Generated ids: generated-ids.md
@@ -38,6 +39,7 @@ nav:
       - Secondary indices: recipes/secondary-indices.md
       - Rollups (stored aggregates): recipes/rollups.md
       - Production push daemon: recipes/production-push-daemon.md
+      - Mirrors and writing back: recipes/mirrors-and-backloading.md
       - Headless data (records off the checked-out branch): recipes/headless-data.md
       - Markdown CMS pattern: recipes/markdown-cms.md
       - Migrating a fields config: recipes/migrating-config.md

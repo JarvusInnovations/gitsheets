@@ -8,7 +8,7 @@ ESM-only. `import { … } from 'gitsheets'`. Targets Node ≥ 22 / Bun ≥ 1, `s
 - [openRepo](#openrepo) — open a Repository
 - [Repository](#repository) — methods on the repo handle
 - [Sheet](#sheet) — per-sheet operations
-  - [Reading](#reading) — query / queryFirst / queryAll / count / get / loadBody / pathForRecord / normalizeRecord
+  - [Reading](#reading) — query / queryFirst / queryAll / count / get / loadBody / pathForRecord / titleOf / normalizeRecord
   - [Writing](#writing) — upsert / delete / patch / clear / clone
   - [Attachments](#attachments) — get / set / delete / iterator
   - [Indexing](#indexing) — defineIndex / findByIndex
@@ -152,6 +152,9 @@ const all = await sheet.queryAll();
 | `sheet.get(path, opts?)` | `Promise<T \| undefined>` | One record by its rendered path — one blob read, no scan; `opts.withBody`; tx-bound reads the private tree. The primitive behind "read one record" |
 | `sheet.loadBody(record)` | `Promise<T>` | Hydrate a body-less record (markdown sheets); no-op on TOML sheets |
 | `sheet.pathForRecord(record)` | `Promise<string>` | Render the path template; doesn't write |
+| `sheet.titleOf(record)` | `Promise<{ title, source }>` | What to call the record when showing it to a person; `source` is `template`, `heading` or `key`. Works on an unstored record |
+| `sheet.titles()` | `Promise<ReadonlyMap<string, RecordTitle>>` | Every record's title by key; an in-memory index updated from changed records only |
+| `sheet.titleFields()` | `Promise<string[]>` | Fields the `title` template names, in order — a good default for pinned columns |
 | `sheet.normalizeRecord(record)` | `Promise<T>` | Canonical form (deep-sort keys, array sort rules); doesn't write/validate |
 | `sheet.validateRecord(record)` | `Promise<T>` | Every validation layer (schema, contracts, checks, validator), no write |
 | `sheet.generateFields(records)` | `Promise<Array<{ record, generated }>>` | Fill missing generated ids as a create would, no write |
@@ -268,6 +271,7 @@ const open = await sheet.findByIndex('byProjectStatus', 'p1:open');  // T[] (non
 - `keyFn` returns `undefined`/`null` → exclude from index
 - `eager: true` builds at definition time (returns Promise); `false` (default) builds lazily on first `findByIndex`
 - Indexes rebuild when the underlying tree hash changes
+- A built unique index refuses a duplicate `upsert`/`patch` (`IndexError` `index_unique_conflict`) made through the handle it is defined on. In a transaction, define it on one `tx.sheet(name)` handle and keep that handle; each call returns a new one without indexes
 - **For markdown sheets**: index builds always use body-less reads. A `keyFn` referencing `record.body` sees `undefined`. Don't index on body content; index on frontmatter fields. `findByIndex` returns body-less records — `sheet.loadBody(record)` to hydrate.
 
 ### Diff

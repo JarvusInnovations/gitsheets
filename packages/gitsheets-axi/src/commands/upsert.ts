@@ -9,17 +9,19 @@ import { readStdin } from '../util/stdin.js';
 import { openSheetForCommand } from '../util/open-sheet.js';
 import { parseRecordsInput, recordLabel } from '../util/parse-records.js';
 import { materializeHints } from '../util/hints.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 
 const PATH_KEY = Symbol.for('gitsheets-path');
 
 export const UPSERT_HELP = `usage: gitsheets-axi upsert <sheet> [--data <json>] [--delete-missing] [--dry-run] [--allow-missing-body] [--prefix p] [--message m]
-flags[6]:
+flags[7]:
   --data <json>        Record JSON inline. If omitted, reads stdin.
   --delete-missing     After upserting, delete existing records NOT in the input
                        set (make the sheet exactly match the batch). One commit.
   --dry-run            Preview {will-change, no-op, invalid, delete} — no commit.
   --allow-missing-body Content-typed sheets only — permit upsert without body field
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
   --message <m>        Commit message (default: "<sheet> upsert <path>")
 bulk:
   Input may be a single JSON object, a JSON array of objects, or NDJSON (one
@@ -50,6 +52,7 @@ interface UpsertFlags {
   message: string | undefined;
   deleteMissing: boolean;
   dryRun: boolean;
+  title: boolean;
 }
 
 function parseUpsertFlags(args: string[]): UpsertFlags {
@@ -61,6 +64,7 @@ function parseUpsertFlags(args: string[]): UpsertFlags {
     message: undefined,
     deleteMissing: false,
     dryRun: false,
+    title: false,
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -81,6 +85,9 @@ function parseUpsertFlags(args: string[]): UpsertFlags {
         break;
       case '--dry-run':
         flags.dryRun = true;
+        break;
+      case '--title':
+        flags.title = true;
         break;
       case '--prefix':
         if (!next) throw new AxiError('--prefix expects a path', 'VALIDATION_ERROR');
@@ -174,6 +181,7 @@ async function singleUpsert(
         result: 'committed',
         sheet: flags.sheet,
         path: result.value.path,
+        ...(flags.title ? { title: await titleFor(sheet, result.value.record, result.value.path) } : {}),
         ...(Object.keys(generated).length > 0 ? { generated } : {}),
         hash: result.value.blob.hash,
         commit: result.commitHash,

@@ -50,9 +50,10 @@ use crate::error::{Error, IssueSource, Result, ValidationIssue};
 use crate::generate::{self, IdSource, MAX_DRAWS};
 use crate::index::{MultiIndex, UniqueIndex};
 use crate::path_template::Template;
-use crate::query::{self, Filter};
+use crate::query::{self, Filter, TitleEntry};
 use crate::record::{self};
 use crate::rollup::{RollupDef, Stale};
+use crate::title::{self, Title};
 use crate::validation::CompiledSchema;
 use crate::value::Value;
 
@@ -162,6 +163,8 @@ pub struct Sheet {
     /// Effective data base: `join(open_root, config.root, prefix)`.
     pub(crate) base: String,
     pub(crate) template: Template,
+    /// The `title` template, when declared (`specs/behaviors/titles.md`).
+    title: Option<Template>,
     pub(crate) schema: Option<CompiledSchema>,
     /// The effective record checks, compiled into `engine`: each contract's,
     /// then the sheet's own (`specs/behaviors/checks.md`).
@@ -273,6 +276,41 @@ impl Sheet {
                 }
             }
         }
+
+        // The title template has path's grammar and a softer rule about its
+        // fields: a record without one falls back to another title, so the
+        // schema need not require them, but it must know them.
+        let in_config = |e: Error| match e {
+            Error::ConfigInvalid { message } => Error::ConfigInvalid {
+                message: format!("{config_blob_path}: {message}"),
+            },
+            other => other,
+        };
+        let title = config
+            .title
+            .as_deref()
+            .map(|t| crate::title::compile_title(t, &mut engine))
+            .transpose()
+            .map_err(in_config)?;
+        if let (Some(title), Some(eff)) = (&title, &effective) {
+            for field in title.static_field_names() {
+                let known = eff.required.contains(&field)
+                    || config.format.body.as_ref() == Some(&field)
+                    || config.format.title.as_ref() == Some(&field)
+                    || eff
+                        .documents
+                        .iter()
+                        .any(|(_, doc)| doc.get("properties").is_some_and(|p| p.get(&field).is_some()));
+                if !known {
+                    return Err(Error::ConfigInvalid {
+                        message: format!(
+                            "{config_blob_path}: gitsheet.title references field {field:?}, which the sheet's schema does not declare. Add {field:?} to the schema's `properties`, or correct the name."
+                        ),
+                    });
+                }
+            }
+        }
+
         let (schema, geometry, mut checks) = match effective {
             Some(e) => (Some(e.compiled), e.geometry, e.checks),
             None => (None, None, CompiledChecks::default()),
@@ -307,6 +345,7 @@ impl Sheet {
             config,
             base,
             template,
+            title,
             schema,
             checks,
             id_source: IdSource::System,
@@ -403,6 +442,59 @@ impl Sheet {
             out.push((path, record));
         }
         Ok(out)
+    }
+
+    /// The title of `record`, stored at `key` (`specs/behaviors/titles.md`).
+    pub fn title_of(&mut self, record: &Value, key: &str) -> Title {
+        title::title_of(
+            self.title.as_ref(),
+            self.config.format.body.as_deref(),
+            record,
+            key,
+            &mut self.engine,
+        )
+    }
+
+    /// The title to give beside `key` ([`title::title_beside`]).
+    pub(crate) fn title_beside(&mut self, record: &Value, key: &str) -> Option<String> {
+        title::title_beside(
+            self.title.as_ref(),
+            self.config.format.body.as_deref(),
+            record,
+            key,
+            &mut self.engine,
+        )
+    }
+
+    /// Every record's title, read from `tree` — see
+    /// [`query::record_titles`]. A rollup sheet's records are read through
+    /// its source and may be no stored blob, so they have no blob id.
+    pub fn titles(
+        &mut self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        known: &HashSet<String>,
+    ) -> Result<Vec<TitleEntry>> {
+        if self.rollup.is_some() {
+            let records = self.list_records(ctx, tree, true)?;
+            return Ok(records
+                .into_iter()
+                .map(|(path, record)| {
+                    let title = Some(self.title_of(&record, &path));
+                    TitleEntry { path, blob: String::new(), title }
+                })
+                .collect());
+        }
+        query::record_titles(
+            ctx,
+            tree,
+            &self.base,
+            &self.template,
+            self.title.as_ref(),
+            &self.config.format,
+            known,
+            &mut self.engine,
+        )
     }
 
     /// Render the path a record maps to (raw record, not normalized) — matches
@@ -924,6 +1016,27 @@ impl Sheet {
         attachments: &[(String, String)],
         policy: &AttachmentPolicy,
     ) -> Result<Vec<Option<Vec<u8>>>> {
+        let result = self.attachment_policy_verdict(ctx, tree, record_path, attachments, policy);
+        // A refusal names the record, so its issues carry the title too.
+        result.map_err(|e| {
+            let title = self
+                .read_one(ctx, tree, record_path, true)
+                .ok()
+                .flatten()
+                .and_then(|record| self.config.title_beside(&record, record_path));
+            let Some(title) = title else { return e };
+            e.with_record_title(&title)
+        })
+    }
+
+    fn attachment_policy_verdict(
+        &self,
+        ctx: &Context<'_>,
+        tree: &mut MutableTree,
+        record_path: &str,
+        attachments: &[(String, String)],
+        policy: &AttachmentPolicy,
+    ) -> Result<Vec<Option<Vec<u8>>>> {
         let refuse = |name: &str, key: &str, message: String| -> (String, Vec<ValidationIssue>) {
             let full = format!("{}/{record_path}: {message}", self.name);
             let issue = ValidationIssue {
@@ -934,6 +1047,7 @@ impl Sheet {
                 code: Some(key.to_string()),
                 contract: None,
                 record: Some(record_path.to_string()),
+                title: None,
                 reference: None,
             };
             (full, vec![issue])

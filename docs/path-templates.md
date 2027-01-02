@@ -6,6 +6,8 @@ TOML file lives in the data tree.
 For the full spec see
 [`specs/behaviors/path-templates.md`](https://github.com/JarvusInnovations/gitsheets/blob/develop/specs/behaviors/path-templates.md).
 
+A sheet's optional `title` template, which [names a record to a person](titles.md), has the same syntax.
+
 ## Syntax
 
 | Form | Example | Meaning |

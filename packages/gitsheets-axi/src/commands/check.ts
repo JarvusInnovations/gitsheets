@@ -7,11 +7,13 @@ import { ConfigError, getFormat, NotFoundError, type Sheet } from 'gitsheets';
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
+import { keyWithTitle, TITLE_FLAG_HELP } from '../util/title.js';
 
-export const CHECK_HELP = `usage: gitsheets-axi check <sheet> [<file>] [--fix] [--prefix p]
-flags[2]:
+export const CHECK_HELP = `usage: gitsheets-axi check <sheet> [<file>] [--fix] [--title] [--prefix p]
+flags[3]:
   --fix                Rewrite the file in canonical form if not already canonical
   --prefix <p>         Tenant sub-tree scope
+${TITLE_FLAG_HELP}
 examples:
   gitsheets-axi check users users/jane.toml
   gitsheets-axi check users users/jane.toml --fix
@@ -37,6 +39,7 @@ interface CheckFlags {
   file: string | undefined;
   fix: boolean;
   prefix: string | undefined;
+  title: boolean;
 }
 
 function parseCheckFlags(args: string[]): CheckFlags {
@@ -45,6 +48,7 @@ function parseCheckFlags(args: string[]): CheckFlags {
     file: undefined,
     fix: false,
     prefix: undefined,
+    title: false,
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -53,6 +57,10 @@ function parseCheckFlags(args: string[]): CheckFlags {
     const next = args[i + 1];
     if (arg === '--fix') {
       flags.fix = true;
+      continue;
+    }
+    if (arg === '--title') {
+      flags.title = true;
       continue;
     }
     if (arg === '--prefix') {
@@ -104,7 +112,7 @@ export async function checkCommand(
   }
 
   if (flags.file === undefined) {
-    return checkSheet(flags.sheet, sheet);
+    return checkSheet(flags.sheet, sheet, flags.title);
   }
   const file = flags.file;
 
@@ -195,7 +203,7 @@ export async function checkCommand(
  * The whole-sheet check: every committed record against the schema, the
  * checks and its references (`sheet.checkRecords()` — specs/api/axi.md, behaviors/references.md).
  */
-async function checkSheet(name: string, sheet: Sheet): Promise<string> {
+async function checkSheet(name: string, sheet: Sheet, titles: boolean): Promise<string> {
   let issues;
   let total = 0;
   try {
@@ -213,7 +221,8 @@ async function checkSheet(name: string, sheet: Sheet): Promise<string> {
     'VALIDATION_FAILED',
     issues.map((i) => {
       const path = i.path.length > 0 ? i.path.join('.') : '(root)';
-      return `${i.record ?? '(sheet)'}: ${path}: ${i.message}`;
+      const record = i.record === undefined ? '(sheet)' : keyWithTitle(i.record, titles ? i.title : undefined);
+      return `${record}: ${path}: ${i.message}`;
     }),
   );
 }

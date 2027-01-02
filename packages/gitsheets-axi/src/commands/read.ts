@@ -4,11 +4,13 @@ import { NotFoundError, RECORD_PATH_KEY, RECORD_SHEET_KEY } from 'gitsheets';
 import type { GitsheetsContext } from '../context.js';
 import { translateError } from '../errors.js';
 import { renderObject } from '../output/render.js';
+import { TITLE_FLAG_HELP, titleFor } from '../util/title.js';
 
-export const READ_HELP = `usage: gitsheets-axi read <sheet> <path> [--full] [--prefix p]
-flags[2]:
+export const READ_HELP = `usage: gitsheets-axi read <sheet> <path> [--full] [--title] [--prefix p]
+flags[3]:
   --full               Don't truncate the body field on content-typed sheets
   --prefix <p>         Tenant sub-tree scope (see gitsheets --prefix)
+${TITLE_FLAG_HELP}
 examples:
   gitsheets-axi read users jane
   gitsheets-axi read posts hello --full
@@ -24,6 +26,7 @@ interface ReadFlags {
   sheet: string;
   path: string;
   full: boolean;
+  title: boolean;
   prefix: string | undefined;
 }
 
@@ -33,6 +36,7 @@ function parseReadFlags(args: string[]): ReadFlags {
     sheet: '',
     path: '',
     full: false,
+    title: false,
     prefix: undefined,
   };
   for (let i = 0; i < args.length; i++) {
@@ -41,6 +45,10 @@ function parseReadFlags(args: string[]): ReadFlags {
     const next = args[i + 1];
     if (arg === '--full') {
       flags.full = true;
+      continue;
+    }
+    if (arg === '--title') {
+      flags.title = true;
       continue;
     }
     if (arg === '--prefix') {
@@ -119,9 +127,14 @@ export async function readCommand(
   }
 
   const out: Record<string, unknown> = {};
-  out['record'] = projectRecord(found, bodyField, flags.full);
+  const record = projectRecord(found, bodyField, flags.full);
+  out['record'] = record;
 
   const help: string[] = [];
+  if (flags.title) {
+    if ('_title' in found) help.push('The record has a field named _title; it is shown, not the title');
+    else record['_title'] = await titleFor(sheet, found, target);
+  }
   if (bodyField && !flags.full) {
     const bodyValue = found[bodyField];
     if (typeof bodyValue === 'string' && bodyValue.length > BODY_PREVIEW_CHARS) {

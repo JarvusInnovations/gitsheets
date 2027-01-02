@@ -34,6 +34,7 @@ import {
 import { mergePatch } from './patch.js';
 import { Template, type RecordLike } from './path-template/index.js';
 import type { Repository } from './repository.js';
+import type { RecordTitle } from './title/types.js';
 import {
   EMPTY_TREE_HASH,
   makeBlobHandle,
@@ -101,6 +102,11 @@ export interface SheetFieldConfig {
 export interface SheetConfig {
   readonly root: string;
   readonly path: string;
+  /**
+   * `gitsheet.title`: what to call a record when showing it to a person, in
+   * `path`'s grammar. See specs/behaviors/titles.md.
+   */
+  readonly title?: string;
   readonly fields: Readonly<Record<string, SheetFieldConfig>>;
   /** JSON Schema for record validation; null if no [gitsheet.schema] block. */
   readonly schema: JSONSchema | null;
@@ -513,9 +519,12 @@ function parseConfigEntry(
       `${configPath}: missing [gitsheet] table`,
     );
   }
-  const { root = '.', path, fields } = gitsheet as RecordLike;
+  const { root = '.', path, title, fields } = gitsheet as RecordLike;
   if (typeof path !== 'string' || path.length === 0) {
     throw new ConfigError('config_invalid', `${configPath}: gitsheet.path must be a non-empty string`);
+  }
+  if (title !== undefined && (typeof title !== 'string' || title.length === 0)) {
+    throw new ConfigError('config_invalid', `${configPath}: gitsheet.title must be a non-empty string`);
   }
   if (typeof root !== 'string') {
     throw new ConfigError('config_invalid', `${configPath}: gitsheet.root must be a string`);
@@ -608,6 +617,7 @@ function parseConfigEntry(
   coreCheck();
 
   const config: SheetConfig = { root, path, fields: fieldsClean, schema, format };
+  if (title !== undefined) Object.assign(config, { title });
   const rollupRaw = (gitsheet as RecordLike)['rollup'];
   if (rollupRaw !== null && typeof rollupRaw === 'object' && typeof (rollupRaw as RecordLike)['from'] === 'string') {
     Object.assign(config, { rollup: { from: (rollupRaw as RecordLike)['from'] as string } });
@@ -1060,6 +1070,76 @@ interface IndexState<T extends RecordLike = RecordLike> {
   treeHashAtBuild: string | null;
   uniqueMap: Map<string, T>;
   multiMap: Map<string, T[]>;
+  /** What the pre-write check consults. Set by a unique index's first successful build. */
+  guard?: UniqueGuard;
+}
+
+/**
+ * The keys a unique index's records hold, for the pre-write check
+ * (specs/behaviors/indexing.md "What a unique index guards"). Separate from
+ * the lookup map so that a write can update it without reading the sheet.
+ */
+class UniqueGuard {
+  readonly #keyByPath = new Map<string, string>();
+  readonly #pathsByKey = new Map<string, readonly string[]>();
+
+  /**
+   * `at` is the state of the sheet this describes: a tree hash on a standing
+   * sheet, `Transaction.sheetRevision` on a transaction-bound one. The guard is
+   * stale when the sheet has moved past it; `null` is always stale.
+   */
+  constructor(public at: string | number | null, from?: UniqueGuard) {
+    if (from === undefined) return;
+    this.#keyByPath = new Map(from.#keyByPath);
+    this.#pathsByKey = new Map(from.#pathsByKey);
+  }
+
+  /** `path` now holds a record with this key; `undefined`: no record, or one left out of the index. */
+  set(path: string, key: string | undefined): void {
+    const old = this.#keyByPath.get(path);
+    if (old === key) return;
+    if (old !== undefined) {
+      const rest = this.holders(old).filter((p) => p !== path);
+      if (rest.length > 0) this.#pathsByKey.set(old, rest);
+      else this.#pathsByKey.delete(old);
+      this.#keyByPath.delete(path);
+    }
+    if (key === undefined) return;
+    this.#keyByPath.set(path, key);
+    this.#pathsByKey.set(key, [...this.holders(key), path]);
+  }
+
+  clear(): void {
+    this.#keyByPath.clear();
+    this.#pathsByKey.clear();
+  }
+
+  holders(key: string): readonly string[] {
+    return this.#pathsByKey.get(key) ?? [];
+  }
+}
+
+function indexKeyOf<T extends RecordLike>(state: IndexState<T>, record: T): string | undefined {
+  const key = state.keyFn(record);
+  return key === undefined || key === null ? undefined : String(key);
+}
+
+// --- Titles ---
+
+type CompiledTitle = InstanceType<typeof addon.CompiledTitle>;
+
+/** A sheet's title index (specs/behaviors/titles.md "The title index"). */
+interface TitleIndex {
+  /** What the titles were made with: the config object is one per config blob. */
+  readonly config: SheetConfig;
+  /** The read tree listed; `null` for a transaction's, which moves. */
+  readonly tree: string | null;
+  readonly titles: ReadonlyMap<string, RecordTitle>;
+  /**
+   * The title each listed record blob's content gives, `null` when it gives
+   * none and the key stands in. Blobs that leave the sheet leave this map.
+   */
+  readonly byBlob: ReadonlyMap<string, RecordTitle | null>;
 }
 
 // --- Sheet class ---
@@ -1113,9 +1193,16 @@ export class Sheet<T extends RecordLike = RecordLike> {
   readonly #prefix: string;
   readonly #pinnedRef: string | undefined;
   readonly #indexes = new Map<string, IndexState<T>>();
+  /**
+   * A standing sheet's guarded unique indexes as they stand inside a
+   * transaction it writes in, by index name. Shared by its writes there.
+   */
+  readonly #txIndexes = new WeakMap<Transaction, Map<string, IndexState<T>>>();
   // The core sort plan compiled for this sheet's current config — its own
   // engine, never shared with another Sheet (or repository).
   #sortPlan: { config: SheetConfig; plan: CompiledSortPlan } | undefined;
+  #titler: { config: SheetConfig; compiled: CompiledTitle } | undefined;
+  #titleIndex: TitleIndex | undefined;
   #configPromise: Promise<SheetConfig> | undefined;
   /** Set by {@link verifyContract} on a successful `openSheet({ contract })`. */
   #contractVerification: ConformanceReport | undefined;
@@ -1399,7 +1486,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
    * @internal — swap the read snapshot to `tree` and lazily re-derive
    * everything downstream: the memoized config drops (re-read from the new
    * tree on next access) and index builds invalidate via the existing
-   * `treeHashAtBuild` comparison in `#ensureIndexBuilt`. No-op when the tree
+   * `treeHashAtBuild` comparison in `#ensureIndexBuilt` (a unique index's
+   * guard, via its own `at`). No-op when the tree
    * hasn't moved, or on a transaction-bound sheet.
    *
    * For a rung-2 (structural) contract-verified sheet with an `onDrift`
@@ -1951,6 +2039,111 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /**
+   * What to call `record` when showing it to a person, and which source said
+   * so: the sheet's `title` template, else the level-one heading a markdown
+   * body opens with, else the record's key. The record need not be stored. A
+   * markdown record read without its body has the body read when its title
+   * may depend on it. See specs/behaviors/titles.md.
+   */
+  async titleOf(record: T): Promise<RecordTitle> {
+    const config = await this.readConfig();
+    const key = recordPathOf(record);
+    const title = this.#titleSync(config, record as RecordLike, key);
+    const body = config.format.body;
+    if (title.source !== 'key' || body === undefined || key === undefined || body in record) return title;
+    // A file that cannot be read gives no heading; the key stands.
+    const whole = await this.get(key).catch(() => undefined);
+    return whole === undefined ? title : this.#titleSync(config, whole as RecordLike, key);
+  }
+
+  /**
+   * The fields the sheet's `title` template names, in template order; empty
+   * when it declares none. Inside an expression this is a scan for
+   * identifiers, which may list a word that is no field.
+   */
+  async titleFields(): Promise<string[]> {
+    return this.#compiledTitle(await this.readConfig()).fieldNames();
+  }
+
+  /**
+   * The title index: every record's title by key, in key order. Kept like the
+   * sheet's other indexes, in memory and for the tree it was read from; when
+   * the tree moves, only records whose bytes changed are read again.
+   * See specs/behaviors/titles.md "The title index".
+   */
+  async titles(): Promise<ReadonlyMap<string, RecordTitle>> {
+    // Taken before the await, with the config of this same tree.
+    const readRef = this.#readRef ?? EMPTY_TREE_HASH;
+    const tree = this.#transaction === undefined ? readRef : null;
+    const config = await this.readConfig();
+    const last = this.#titleIndex?.config === config ? this.#titleIndex : undefined;
+    if (last !== undefined && tree !== null && last.tree === tree) return last.titles;
+
+    const titles = new Map<string, RecordTitle>();
+    if (config.rollup !== undefined) {
+      // Read through the source: a record here may be no stored blob.
+      for await (const record of this.query()) {
+        const key = recordPathOf(record)!;
+        titles.set(key, this.#titleSync(config, record as RecordLike, key));
+      }
+      return titles;
+    }
+
+    const known = [...(last?.byBlob.keys() ?? [])];
+    const entries = callCore(() => {
+      if (this.#transaction !== undefined) {
+        this.#ensureCoreSheetOpened();
+        return this.#transaction.coreTx.titles(this.#name, known);
+      }
+      return addon.recordTitles(
+        this.#gitDir,
+        readRef,
+        joinTreePath(this.#dataBase, this.#effectiveRoot(config)),
+        config.path,
+        config.title ?? null,
+        this.#getFormat(config).extension,
+        config.format.body ?? null,
+        config.format.title ?? null,
+        known,
+      );
+    });
+    const byBlob = new Map<string, RecordTitle | null>();
+    for (const { path, blob, title } of entries) {
+      const made = (title as RecordTitle | null | undefined) ?? last?.byBlob.get(blob) ?? null;
+      const own = made === null || made.source === 'key' ? null : made;
+      byBlob.set(blob, own);
+      titles.set(path, own ?? { title: path, source: 'key' });
+    }
+    this.#titleIndex = { config, tree, titles, byBlob };
+    return titles;
+  }
+
+  #compiledTitle(config: SheetConfig): CompiledTitle {
+    if (this.#titler?.config !== config) {
+      this.#titler = {
+        config,
+        compiled: callCore(
+          () => new addon.CompiledTitle(config.path, config.title ?? null, config.format.body ?? null),
+        ),
+      };
+    }
+    return this.#titler.compiled;
+  }
+
+  #titleSync(config: SheetConfig, record: RecordLike, key: string | undefined): RecordTitle {
+    const compiled = this.#compiledTitle(config);
+    try {
+      return callCore(() => compiled.titleOf(record, key)) as RecordTitle;
+    } catch (err) {
+      if (err instanceof Error && !(err instanceof GitsheetsError)) {
+        // A value the core cannot marshal: no record can hold it.
+        throw new PathTemplateError('path_render_failed', `cannot title the record: ${err.message}`, { cause: err });
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Apply canonical normalization (deep key sort + array-field sort rules)
    * without writing or validating.
    */
@@ -2022,14 +2215,12 @@ export class Sheet<T extends RecordLike = RecordLike> {
   async clear(): Promise<void> {
     await this.#assertWritable();
     if (this.#transaction === undefined) {
-      await this.#repo.transact({ message: `${this.#name} clear` }, async (tx) => {
-        await tx.sheet(this.#name, this.#txDelegateOpts()).clear();
-      });
+      await this.#autoTransact(`${this.#name} clear`, (sheet) => sheet.clear());
       return;
     }
     this.#ensureCoreSheetOpened();
     callCore(() => this.#transaction!.coreTx.clear(this.#name));
-    this.#invalidateIndexes();
+    this.#noteWrite((state) => state.guard!.clear());
   }
 
   async clone(): Promise<Sheet<T>> {
@@ -2059,12 +2250,12 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // The tx-bound Sheet from tx.sheet(name) doesn't carry this standalone
     // Sheet's `validator`, so hand it over: every layer then runs in the
     // transaction, in order, on the config and tree being written.
-    const upsertIn = (tx: Transaction): Promise<UpsertResult<T>> =>
-      tx.sheet<T>(this.#name, this.#txDelegateOpts()).#upsertInTx(record, opts, this.#validator);
+    const upsertOn = (sheet: Sheet<T>): Promise<UpsertResult<T>> =>
+      sheet.#upsertInTx(record, opts, this.#validator);
 
     const tx = transactionContext.getStore();
-    if (tx !== undefined) return upsertIn(tx);
-    return this.#autoTransact(upsertIn, (r) => `${this.#name} upsert ${r.path}`);
+    if (tx !== undefined) return upsertOn(this.#sheetIn(tx));
+    return this.#autoTransact(`${this.#name} upsert`, upsertOn);
   }
 
   /**
@@ -2148,13 +2339,11 @@ export class Sheet<T extends RecordLike = RecordLike> {
     this.#checkStrictMode();
     const tx = transactionContext.getStore();
     if (tx !== undefined) {
-      await tx.sheet(this.#name, this.#txDelegateOpts()).delete(target);
+      await this.#sheetIn(tx).delete(target);
       return;
     }
     const path = typeof target === 'string' ? target : await this.pathForRecord(target);
-    await this.#repo.transact({ message: `${this.#name} delete ${path}` }, async (innerTx) => {
-      await innerTx.sheet(this.#name, this.#txDelegateOpts()).delete(target);
-    });
+    await this.#autoTransact(`${this.#name} delete ${path}`, (sheet) => sheet.delete(target));
   }
 
   // --- Indexing (specs/behaviors/indexing.md) ---
@@ -2585,6 +2774,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
     this.#transaction.reopenCoreSheet(this.#name, this.#configPath, this.#prefix);
     const paths = callCore(() => this.#transaction!.coreTx.migrateReferences(this.#name, this.#configPath));
+    this.#transaction.touchSheet(this.#name);
     return paths;
   }
 
@@ -2703,28 +2893,58 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
   }
 
-  async #autoTransact(
-    inner: (tx: Transaction) => Promise<UpsertResult<T>>,
-    message: (r: UpsertResult<T>) => string,
-  ): Promise<UpsertResult<T>> {
-    let staged: UpsertResult<T> | undefined;
-    const result = await this.#repo.transact(
-      { message: `${this.#name} upsert` },
-      async (innerTx) => {
-        staged = await inner(innerTx);
-        return staged;
-      },
-    );
-    void result;
-    if (staged === undefined) {
-      throw new TransactionError('commit_failed', 'auto-transaction completed without staging a write');
+  /** Run one write of this standing sheet in a transaction of its own. */
+  async #autoTransact<R>(message: string, write: (sheet: Sheet<T>) => Promise<R>): Promise<R> {
+    let parentTree: string | undefined;
+    let sheet: Sheet<T> | undefined;
+    const result = await this.#repo.transact({ message }, async (tx) => {
+      if (this.#guardedIndexes().length > 0) {
+        parentTree =
+          tx.parentCommitHash === null ? EMPTY_TREE_HASH : await this.#repo.resolveTreeForRef(tx.parentCommitHash);
+      }
+      sheet = this.#sheetIn(tx, parentTree);
+      return write(sheet);
+    });
+    // The guards followed the write: take them back, so that the next write
+    // does not read the sheet again. No commit means the parent's tree stands.
+    const tree = result.treeHash ?? parentTree;
+    for (const state of this.#guardedIndexes()) {
+      const written = sheet!.#indexes.get(state.name);
+      if (tree === undefined || written?.keyFn !== state.keyFn || sheet!.#isStale(written)) continue;
+      state.guard = new UniqueGuard(tree, written.guard);
     }
-    // The first message was a placeholder; we know the final path now, but the
-    // commit already happened. The auto-message convention is "<sheet> upsert
-    // <renderedPath>", but rendering the path twice is the cost of needing it
-    // for the message before staging — for now we accept the simpler form.
-    void message;
-    return staged;
+    return result.value;
+  }
+
+  /**
+   * This standing sheet bound to `tx`, with its guarded unique indexes.
+   * `startTree` is the tree an untouched `tx` starts from, when known: a
+   * guard that already describes it carries over, any other is read from
+   * the transaction at the first upsert.
+   */
+  #sheetIn(tx: Transaction, startTree?: string): Sheet<T> {
+    const sheet = tx.sheet<T>(this.#name, this.#txDelegateOpts());
+    const guarded = this.#guardedIndexes();
+    if (guarded.length === 0) return sheet;
+    let states = this.#txIndexes.get(tx);
+    if (states === undefined) this.#txIndexes.set(tx, (states = new Map<string, IndexState<T>>()));
+    for (const state of guarded) {
+      let bound = states.get(state.name);
+      if (bound?.keyFn !== state.keyFn) {
+        const current = startTree !== undefined && state.guard!.at === startTree;
+        bound = {
+          ...state,
+          built: false,
+          treeHashAtBuild: null,
+          uniqueMap: new Map<string, T>(),
+          multiMap: new Map<string, T[]>(),
+          guard: current ? new UniqueGuard(tx.sheetRevision(this.#name), state.guard) : new UniqueGuard(null),
+        };
+        states.set(state.name, bound);
+      }
+      sheet.#indexes.set(state.name, bound);
+    }
+    return sheet;
   }
 
   /** `upsert` on a tx-bound sheet, with the consumer validator of the sheet it was called on. */
@@ -2776,6 +2996,10 @@ export class Sheet<T extends RecordLike = RecordLike> {
       input = await this.#validateHostSide(input, validator);
     }
 
+    // Nothing may be awaited between this and the write below: another write
+    // in this transaction could then take the same key unseen.
+    for (let stale; (stale = this.#staleIndex()) !== undefined; ) await this.#readGuard(stale);
+
     // Phase 1 (non-mutating), in the core: generated ids + JSON Schema +
     // checks + normalize + render.
     const candidate = callCore(() =>
@@ -2783,7 +3007,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     ) as unknown as { path: string; nextText: string; record: RecordLike };
 
     // Pre-write unique-index check — throws before staging any bytes.
-    this.#uniqueIndexPrecheck(candidate.record, candidate.path);
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, prevArg);
 
     // Phase 3 (mutating): write the prepared candidate (deletes the old path on
     // rename, cascading through the core).
@@ -2791,7 +3015,10 @@ export class Sheet<T extends RecordLike = RecordLike> {
       blobHash: string;
       path: string;
     };
-    this.#invalidateIndexes();
+    this.#noteWrite((state) => {
+      if (prevArg !== undefined) state.guard!.set(prevArg, undefined);
+      state.guard!.set(outcome.path, indexKeyOf(state, candidate.record as T));
+    });
     const written = candidate.record as Record<string | symbol, unknown>;
     written[RECORD_SHEET_KEY] = this.#name;
     written[RECORD_PATH_KEY] = outcome.path;
@@ -2805,18 +3032,16 @@ export class Sheet<T extends RecordLike = RecordLike> {
   /**
    * Pre-write unique-index check — throws `IndexError(index_unique_conflict)`
    * before staging any bytes (specs/behaviors/indexing.md) so the tree is never
-   * left contradicting a unique constraint.
+   * left contradicting a unique constraint. The caller has brought the guards
+   * up to date. A record moving from `previousPath` leaves that path, so it
+   * does not conflict with itself.
    */
-  #uniqueIndexPrecheck(normalized: RecordLike, recordPath: string): void {
-    for (const state of this.#indexes.values()) {
-      if (!state.built || !state.unique) continue;
-      const rawKey = state.keyFn(normalized as T);
-      if (rawKey === undefined || rawKey === null) continue;
-      const key = String(rawKey);
-      const owner = state.uniqueMap.get(key);
-      if (!owner) continue;
-      const ownerPath = (owner as Record<symbol, unknown>)[RECORD_PATH_KEY];
-      if (typeof ownerPath === 'string' && ownerPath !== recordPath) {
+  #uniqueIndexPrecheck(normalized: RecordLike, recordPath: string, previousPath: string | undefined): void {
+    for (const state of this.#guardedIndexes()) {
+      const key = indexKeyOf(state, normalized as T);
+      if (key === undefined) continue;
+      const ownerPath = state.guard!.holders(key).find((p) => p !== recordPath && p !== previousPath);
+      if (ownerPath !== undefined) {
         throw new IndexError(
           'index_unique_conflict',
           `unique index "${state.name}" on sheet "${this.#name}": key ${JSON.stringify(key)} is already used by ${ownerPath}`,
@@ -2835,7 +3060,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   async willChange(record: T, opts: UpsertOptions = {}): Promise<WillChangeResult> {
     const prepared = await this.#willChangeHost(record, opts);
     const core = await this.#withCoreTx((coreTx) => this.#willChangeCore(coreTx, prepared));
-    return this.#willChangeFinish(core);
+    for (let stale; (stale = this.#staleIndex()) !== undefined; ) await this.#readGuard(stale);
+    return this.#willChangeFinish(core, prepared.prevArg);
   }
 
   /**
@@ -2903,11 +3129,20 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
 
     // Phase 3 (host): unique-index pre-check + result shape.
+    try {
+      for (let stale; (stale = this.#staleIndex()) !== undefined; ) await this.#readGuard(stale);
+    } catch (error) {
+      // The sheet could not be read: no record can be checked.
+      for (let i = 0; i < records.length; i++) {
+        if (core[i] !== undefined) reject(i, error);
+      }
+      return out;
+    }
     for (let i = 0; i < records.length; i++) {
       const c = core[i];
       if (c === undefined) continue;
       try {
-        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c) };
+        out[i] = { status: 'fulfilled', value: this.#willChangeFinish(c, prepared[i]!.prevArg) };
       } catch (error) {
         reject(i, error);
       }
@@ -2961,8 +3196,8 @@ export class Sheet<T extends RecordLike = RecordLike> {
   }
 
   /** `willChange`'s host-side step after the core: unique-index pre-check + result. */
-  #willChangeFinish({ candidate, wc }: WillChangeCore): WillChangeResult {
-    this.#uniqueIndexPrecheck(candidate.record, candidate.path);
+  #willChangeFinish({ candidate, wc }: WillChangeCore, previousPath: string | undefined): WillChangeResult {
+    this.#uniqueIndexPrecheck(candidate.record, candidate.path, previousPath);
 
     const out: WillChangeResult = { changed: wc.changed, path: wc.path, nextText: wc.nextText };
     if (wc.currentBlobHash !== null) {
@@ -3009,12 +3244,45 @@ export class Sheet<T extends RecordLike = RecordLike> {
     // The core deletes the record file and cascade-deletes its attachment dir;
     // a missing record throws NotFoundError(record_not_found).
     callCore(() => this.#transaction!.coreTx.delete(this.#name, recordPath));
-    this.#invalidateIndexes();
+    this.#noteWrite((state) => state.guard!.set(recordPath, undefined));
   }
 
-  #invalidateIndexes(): void {
-    for (const state of this.#indexes.values()) {
-      state.built = false;
+  #guardedIndexes(): Array<IndexState<T>> {
+    return [...this.#indexes.values()].filter((state) => state.guard !== undefined);
+  }
+
+  /** The state of the sheet's records right now, as `UniqueGuard.at` names it. */
+  #position(): string | number {
+    return this.#transaction?.sheetRevision(this.#name) ?? this.#readRef ?? EMPTY_TREE_HASH;
+  }
+
+  #isStale(state: IndexState<T>): boolean {
+    return state.guard !== undefined && state.guard.at !== this.#position();
+  }
+
+  #staleIndex(): IndexState<T> | undefined {
+    return [...this.#indexes.values()].find((state) => this.#isStale(state));
+  }
+
+  /**
+   * Read a guard's keys from the sheet again. A duplicate the sheet already
+   * holds is not an error here: it must not block the write that repairs it.
+   */
+  async #readGuard(state: IndexState<T>): Promise<void> {
+    const guard = new UniqueGuard(this.#position());
+    for await (const record of this.query({}, { withBody: false })) {
+      guard.set(recordPathOf(record)!, indexKeyOf(state, record));
+    }
+    state.guard = guard;
+  }
+
+  /** Record that this tx-bound sheet staged a write, and apply it to the guards that were current. */
+  #noteWrite(apply: (state: IndexState<T>) => void): void {
+    const current = this.#guardedIndexes().filter((state) => !this.#isStale(state));
+    this.#transaction!.touchSheet(this.#name);
+    for (const state of current) {
+      apply(state);
+      state.guard!.at = this.#position();
     }
   }
 
@@ -3024,6 +3292,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     const currentHash: string | null =
       this.#transaction !== undefined ? null : this.#readRef ?? null;
     if (state.built && currentHash !== null && state.treeHashAtBuild === currentHash) return;
+    const guard = state.unique ? new UniqueGuard(this.#position()) : undefined;
 
     state.uniqueMap.clear();
     state.multiMap.clear();
@@ -3048,6 +3317,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
           );
         }
         state.uniqueMap.set(key, record);
+        guard!.set(recordPathOf(record)!, key);
       } else {
         let arr = state.multiMap.get(key);
         if (!arr) {
@@ -3059,6 +3329,7 @@ export class Sheet<T extends RecordLike = RecordLike> {
     }
     state.treeHashAtBuild = currentHash;
     state.built = true;
+    if (guard !== undefined) state.guard = guard;
   }
 
   #readRecordFromText(

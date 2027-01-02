@@ -73,6 +73,9 @@ pub struct MergeOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConflict {
     pub path: String,
+    /// The record's title, when it has one besides its key: ours, or theirs
+    /// where ours is deleted (`specs/behaviors/titles.md`).
+    pub title: Option<String>,
     /// `field` / `delete-modify` / `blob` / `tree`.
     pub kind: String,
     /// `field`: the dotted field path.
@@ -318,6 +321,17 @@ struct SheetScope {
     sheet: Sheet,
 }
 
+impl SheetScope {
+    /// The title of the record a conflict names, for its message.
+    fn title_of_blob(&mut self, repo: &gix::Repository, path: &str, id: ObjectId) -> Option<String> {
+        let under = path.strip_prefix(&format!("{}/", self.base_dir)).unwrap_or(path);
+        let key = under.strip_suffix(&self.extension).unwrap_or(under);
+        let text = blob_text(repo, id).ok()?;
+        let record = codec::parse(&text, &self.sheet.config().format).ok()?;
+        self.sheet.title_beside(&record, key)
+    }
+}
+
 /// Every sheet declared under `open_root` in `tree`, with the directory its
 /// records live under.
 fn open_sheets(repo: &gix::Repository, tree_id: ObjectId, open_root: &str) -> Result<Vec<SheetScope>> {
@@ -544,6 +558,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
                 match opts.prefer {
                     Prefer::Fail => result.conflicts.push(MergeConflict {
                         path: path.clone(),
+                        title: scope.title_of_blob(repo, path, *t_id),
                         kind: "delete-modify".into(),
                         field: None,
                         ours: ours_side.map(|i| i.to_string()),
@@ -579,9 +594,11 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
                         result.merged_records.push(path.clone());
                     }
                     None => {
+                        let title = scope.title_of_blob(repo, path, *o_id);
                         for field in merged.conflicts {
                             result.conflicts.push(MergeConflict {
                                 path: path.clone(),
+                                title: title.clone(),
                                 kind: "field".into(),
                                 field: Some(field),
                                 ours: Some(o_id.to_string()),
@@ -611,6 +628,7 @@ pub fn merge_sheets(repo: &gix::Repository, opts: &MergeOptions) -> Result<Merge
         match (opts.prefer, blob_sides) {
             (Prefer::Fail, _) | (_, false) => result.conflicts.push(MergeConflict {
                 path: path.clone(),
+                title: None,
                 kind: if blob_sides { "blob".into() } else { "tree".into() },
                 field: None,
                 ours: ours_entry.map(|e| e.id.to_string()),

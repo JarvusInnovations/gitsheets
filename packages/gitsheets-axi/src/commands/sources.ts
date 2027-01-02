@@ -17,10 +17,11 @@ import { shapeOptions, takeCommitFlags } from '../util/commit-flags.js';
 // specs/behaviors/references.md.
 
 export const RECONCILE_HELP = `usage: gitsheets-axi reconcile <source>[=<commit-ish>]... [--allow-unresolved] [--message m]
-flags[3]:
+flags[4]:
   --allow-unresolved  Commit even when moving a source loses records that
                       working records still reference (listed under unresolved)
   --message <m>       Commit message (default: Reconcile <source>, ...)
+  --title             Add a title column to the unresolved records
   + commit-shape flags (--trailer, --also-parent, --replace)
 examples:
   gitsheets-axi reconcile crm
@@ -98,9 +99,11 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
   const sources: Record<string, string | null> = {};
   let message: string | undefined;
   let allowUnresolved = false;
+  let titles = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
     if (arg === '--allow-unresolved') allowUnresolved = true;
+    else if (arg === '--title') titles = true;
     else if (arg === '--message') {
       message = rest[++i];
       if (message === undefined) throw new AxiError('--message expects a string', 'VALIDATION_ERROR');
@@ -144,8 +147,8 @@ export async function reconcileCommand(args: string[], ctx: GitsheetsContext): P
       blocks.push(
         renderList(
           'unresolved',
-          result.issues.map((i) => ({ sheet: i.sheet, record: i.record, path: i.path.join('.'), message: i.message })),
-          [field('sheet'), field('record'), field('path'), field('message')],
+          result.issues.map((i) => ({ sheet: i.sheet, record: i.record, path: i.path.join('.'), message: i.message, title: i.title ?? i.record })),
+          [field('sheet'), field('record'), field('path'), field('message'), ...(titles ? [field('title')] : [])],
         ),
       );
       blocks.push(renderHelp(['These references dangle now; fix the referring records (`gitsheets-axi check <sheet>` lists them)']));

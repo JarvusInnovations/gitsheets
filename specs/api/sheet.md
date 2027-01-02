@@ -93,6 +93,18 @@ Throws `NotFoundError` if the underlying blob is missing. Throws `TypeError` if 
 
 Returns `Promise<string>` — the path the sheet's template would render this record to (no extension). Does not write. Rendered by the core exactly as a write renders it ([behaviors/path-templates.md § Rendering](../behaviors/path-templates.md#rendering)), so the result is the path an upsert of the same record would commit to; throws `PathTemplateError` in exactly the cases a write would.
 
+### `sheet.titleOf(record)`
+
+Returns `Promise<RecordTitle>`, `{ title: string, source: 'template' | 'heading' | 'key' }`: what to call the record when showing it to a person, and which source said so ([behaviors/titles.md](../behaviors/titles.md)). The record need not be stored. Its key is its path annotation when it was read from a sheet, else `path` rendered; when the title falls to the key and `path` cannot render, it throws `PathTemplateError` as `pathForRecord` does, and so does a record holding a value no record can. A content-typed record read with `withBody: false` has its body read when the title may be its heading.
+
+### `sheet.titleFields()`
+
+Returns `Promise<string[]>`: the fields the sheet's `title` template names, in template order; `[]` without one ([behaviors/titles.md § The fields a title names](../behaviors/titles.md#the-fields-a-title-names)).
+
+### `sheet.titles()`
+
+Returns `Promise<ReadonlyMap<string, RecordTitle>>`: every record's title by key, in key order, from the sheet's [title index](../behaviors/titles.md#the-title-index). The map is a snapshot: a later change gives a new one.
+
 ### `sheet.normalizeRecord(record)`
 
 Returns `Promise<T>` — the record with canonical normalization applied (sorted keys deep, array-field sorts per [behaviors/normalization.md](../behaviors/normalization.md)). Does not write, does not validate (no JSON Schema, no consumer validator).
@@ -331,7 +343,7 @@ sheet.defineIndex(
 - `opts.eager?: boolean` — default `false` (lazy)
 - `keyFn(record): string | undefined` — return `undefined` to exclude a record from the index
 
-See [behaviors/indexing.md](../behaviors/indexing.md) for build, invalidation, and conflict semantics.
+Once built, a unique index refuses a conflicting `upsert` or `patch` through this handle with `IndexError` (`index_unique_conflict`), before anything is staged ([what it guards](../behaviors/indexing.md#what-a-unique-index-guards)). See [behaviors/indexing.md](../behaviors/indexing.md) for build, invalidation, and conflict semantics.
 
 ### `sheet.findByIndex(name, key)`
 
