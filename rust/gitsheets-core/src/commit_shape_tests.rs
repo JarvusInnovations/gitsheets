@@ -408,3 +408,97 @@ fn commit_info_round_trips() {
     assert_eq!(info.author.date, "2023-11-14T17:13:20-05:00");
     assert_eq!(history::commit_info(&repo, "nope").unwrap_err().code(), "ref_not_found");
 }
+
+// ── "Moving a branch other than the parent ref" (#413) ──────────────────────
+
+/// main: c0 → c1 → c2; returns the setup plus c1 and c2.
+fn three_commits() -> (tempfile::TempDir, String, gix::Repository, [ObjectId; 3]) {
+    let (dir, git_dir, repo, c0) = setup();
+    let c1 = raw(&repo, &[c0], &[("a.txt", "1\n")], "c1\n");
+    let c2 = raw(&repo, &[c1], &[("b.txt", "2\n")], "c2\n");
+    holo_repo::update_ref(&repo, "refs/heads/main", c2, Some(c0)).unwrap();
+    (dir, git_dir, repo, [c0, c1, c2])
+}
+
+#[test]
+fn an_older_commit_as_parent_never_moves_the_branch_back() {
+    let (_d, git_dir, repo, [_, c1, c2]) = three_commits();
+    let o = TransactionOptions { parent: Some(c1.to_string()), branch: Some("main".into()), ..opts("stale") };
+    let err = commit(&git_dir, o, &[("x.txt", "x\n")]).unwrap_err();
+    assert_eq!(err.code(), "parent_moved");
+    let msg = err.to_string();
+    assert!(msg.contains(&c1.to_string()) && msg.contains(&c2.to_string()), "{msg}");
+    assert_eq!(tip(&repo, "refs/heads/main"), c2);
+    // The single-writer slot is free again, and the tip itself is accepted.
+    let o = TransactionOptions { parent: Some(c2.to_string()), branch: Some("main".into()), ..opts("fresh") };
+    let r = commit(&git_dir, o, &[("x.txt", "x\n")]).unwrap();
+    assert_eq!(parents(&repo, tip(&repo, "refs/heads/main")), vec![c2]);
+    assert_eq!(r.ref_name.as_deref(), Some("refs/heads/main"));
+}
+
+#[test]
+fn a_diverged_branch_is_refused_whichever_way_the_parent_is_named() {
+    let (_d, git_dir, repo, [_, c1, c2]) = three_commits();
+    let side = raw(&repo, &[c1], &[("side.txt", "s\n")], "side\n");
+    holo_repo::update_ref(&repo, "refs/heads/side", side, None).unwrap();
+    for parent in [None, Some("main".to_string()), Some(c2.to_string())] {
+        let o = TransactionOptions { parent, branch: Some("side".into()), ..opts("fork") };
+        assert_eq!(begin_err(&git_dir, o).code(), "parent_moved");
+    }
+    // A history that shares nothing is no different.
+    let island = raw(&repo, &[], &[("i.txt", "i\n")], "island\n");
+    holo_repo::update_ref(&repo, "refs/heads/island", island, None).unwrap();
+    let o = TransactionOptions { parent: Some("main".into()), branch: Some("island".into()), ..opts("fork") };
+    assert_eq!(begin_err(&git_dir, o).code(), "parent_moved");
+    // Any parent of the new commit that contains the tip keeps it on the branch.
+    let o = TransactionOptions {
+        parent: Some("main".into()),
+        branch: Some("side".into()),
+        also_parents: Some(vec![side.to_string()]),
+        ..opts("join")
+    };
+    commit(&git_dir, o, &[("x.txt", "x\n")]).unwrap();
+    assert_eq!(parents(&repo, tip(&repo, "refs/heads/side")), vec![c2, side]);
+}
+
+#[test]
+fn a_branch_behind_the_parent_fast_forwards_to_the_new_commit() {
+    let (_d, git_dir, repo, [_, c1, c2]) = three_commits();
+    holo_repo::update_ref(&repo, "refs/heads/release", c1, None).unwrap();
+    let o = TransactionOptions { parent: Some("main".into()), branch: Some("release".into()), ..opts("rel") };
+    commit(&git_dir, o, &[("x.txt", "x\n")]).unwrap();
+    assert_eq!(parents(&repo, tip(&repo, "refs/heads/release")), vec![c2]);
+    assert_eq!(tip(&repo, "refs/heads/main"), c2);
+}
+
+#[test]
+fn a_branch_moved_or_created_during_the_transaction_is_not_overwritten() {
+    let (_d, git_dir, repo, [_, _, c2]) = three_commits();
+    let outside = raw(&repo, &[c2], &[("o.txt", "o\n")], "outside\n");
+    // Moved: the parent is a commit, so only the branch's own check can see it.
+    let o = TransactionOptions { parent: Some(c2.to_string()), branch: Some("main".into()), ..opts("mine") };
+    let mut tx = Transaction::begin(&git_dir, o).unwrap();
+    tx.mark_mutated();
+    {
+        let (ctx, tree) = tx.split();
+        tree.write_child(&ctx, "x.txt", "x\n").unwrap();
+    }
+    holo_repo::update_ref(&repo, "refs/heads/main", outside, Some(c2)).unwrap();
+    assert_eq!(tx.finalize().unwrap_err().code(), "parent_moved");
+    assert_eq!(tip(&repo, "refs/heads/main"), outside);
+    // Created: absent at open, there at commit.
+    for (orphan, code) in [(false, "parent_moved"), (true, "commit_failed")] {
+        let name = format!("refs/heads/new-{orphan}");
+        let parent = (!orphan).then(|| "main".to_string());
+        let o = TransactionOptions { parent, orphan, branch: Some(name.clone()), ..opts("new") };
+        let mut tx = Transaction::begin(&git_dir, o).unwrap();
+        tx.mark_mutated();
+        {
+            let (ctx, tree) = tx.split();
+            tree.write_child(&ctx, "x.txt", "x\n").unwrap();
+        }
+        holo_repo::update_ref(&repo, &name, outside, None).unwrap();
+        assert_eq!(tx.finalize().unwrap_err().code(), code);
+        assert_eq!(tip(&repo, &name), outside);
+    }
+}

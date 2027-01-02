@@ -273,6 +273,18 @@ app.post('/api/users', async (req, reply) => {
 });
 ```
 
+If your checks run before the transaction opens, pass the commit you checked as the parent and name the branch:
+
+```typescript
+await withRetry(async () => {
+  const tip = (await repo.readCommit())!.hash;
+  await runChecksAgainst(tip);
+  await repo.transact({ parent: tip, branch: 'main', message }, handler);
+});
+```
+
+A branch that has moved on since is refused with the same `parent_moved`, before the handler runs, and no commit is ever dropped from it. Read the tip inside the retried function: the same stale commit is refused every time.
+
 This is only useful when multiple processes write the same repo. For a single-process consumer, the in-process mutex already serializes you.
 
 ## Trailer conventions

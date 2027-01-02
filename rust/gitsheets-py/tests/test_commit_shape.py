@@ -100,3 +100,24 @@ def test_commit_read_unborn_is_none():
     d = tempfile.mkdtemp(prefix="gs-unborn-")
     _git(d, "init", "-q", "-b", "main")
     assert gitsheets.commit_read(os.path.join(d, ".git")) is None
+
+
+def test_a_branch_never_moves_to_a_commit_that_does_not_contain_its_tip(repo):
+    """specs/behaviors/transactions.md "Moving another branch" (#413)."""
+    gd = os.path.join(repo, ".git")
+    checked = _git(repo, "rev-parse", "main")
+    tip = _tx(gd, "theirs", allow_empty=True)["commit_hash"]
+    with pytest.raises(gitsheets.TransactionError) as e:
+        _tx(gd, "stale", parent=checked, branch="main", allow_empty=True)
+    assert e.value.code == "parent_moved"
+    assert _git(repo, "rev-parse", "main") == tip
+    r = _tx(gd, "fresh", parent=tip, branch="main", allow_empty=True)
+    assert _git(repo, "rev-parse", "main") == r["commit_hash"]
+    # Diverged, with the default parent: refused. Behind the parent: fast-forwarded.
+    _tx(gd, "side", parent=checked, branch="side", allow_empty=True)
+    with pytest.raises(gitsheets.TransactionError) as e:
+        _tx(gd, "fork", branch="side", allow_empty=True)
+    assert e.value.code == "parent_moved"
+    _git(repo, "branch", "release", checked)
+    r = _tx(gd, "rel", parent="main", branch="release", allow_empty=True)
+    assert _git(repo, "rev-parse", "release") == r["commit_hash"]

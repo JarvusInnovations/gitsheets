@@ -112,7 +112,7 @@ const result = await repo.transact(
 // result: { value, commitHash, treeHash, ref, parentCommitHash }
 ```
 
-`tx.writeFile(path, content)` / `tx.deleteFile(path)` stage raw files (a sheet config, a vendored contract, a fixture) beside record changes, unvalidated and unnormalized. `parent: null` opens an **orphan** root commit — empty starting tree, no parents — for snapshots and scrubbed exports; `branch` may name a branch that does not exist yet and it is created.
+`tx.writeFile(path, content)` / `tx.deleteFile(path)` stage raw files (a sheet config, a vendored contract, a fixture) beside record changes, unvalidated and unnormalized. `parent: null` opens an **orphan** root commit — empty starting tree, no parents — for snapshots and scrubbed exports; `branch` may name a branch that does not exist yet and it is created. An existing `branch` moves only to a commit that descends from its tip; anything else is `TransactionError` (`parent_moved`), so a stale `parent` hash never drops commits.
 
 **Mutations outside a transaction** (permissive mode, the default) implicitly open and commit a single-mutation transaction with an auto-generated message. The transaction model is the same either way; only the explicit-vs-implicit framing differs.
 
